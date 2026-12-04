@@ -40,6 +40,7 @@ use rf_win::sysstatus::power::{self, BatterySnapshot};
 use rf_win::weather::{Observation, Outcome};
 use rf_win::sysstatus::media::{self, Artwork, Media, MediaSnapshot, Transport};
 
+use crate::t;
 use super::acts::{self, Act};
 use super::bubble::{self, BubbleWin};
 use super::clips::{self, Content, History};
@@ -1465,6 +1466,65 @@ fn show_in_rustyfiles(path: std::path::PathBuf) {
     });
 }
 
+/// The island's icon in the notification area (a portable rustyfiles has no other while its windows are closed): a click opens
+/// rustyfiles; its menu opens Settings › Islet, or quits. Quit ends the main rustyfiles as its own Exit does (which ends the island and
+/// the Dock); with no main rustyfiles running the island ends itself. While the main rustyfiles has its own icon (background mode) the
+/// island's stays away: one icon, as DirectLook does.
+fn start_tray(cx: &mut App) {
+    use rf_win::tray::{Labels, TrayEvent};
+    let (tx, mut rx) = futures::channel::mpsc::unbounded::<TrayEvent>();
+    rf_win::tray::set_handler(move |e| {
+        let _ = tx.unbounded_send(e);
+    });
+    let labels = Labels {
+        tooltip: "Rustyfiles Islet".into(),
+        open: t!("Open Rustyfiles").into(),
+        new_window: String::new(),
+        settings: t!("Islet settings").into(),
+        quit: t!("Exit").into(),
+    };
+    cx.spawn(async move |cx| {
+        let mut shown = None;
+        loop {
+            let main_has_one = cx.background_executor().spawn(async { rf_win::single_instance::is_announced(&crate::background::tray_sign()) }).await;
+            if shown != Some(!main_has_one) {
+                shown = Some(!main_has_one);
+                if main_has_one { rf_win::tray::hide() } else { rf_win::tray::show(labels.clone()) }
+            }
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+        }
+    })
+    .detach();
+    cx.spawn(async move |_| {
+        while let Some(e) = rx.next().await {
+            match e {
+                TrayEvent::Open | TrayEvent::NewWindow => {
+                    rf_win::look::win::allow_any_foreground();
+                    crate::dock::actions::run_rustyfiles(Vec::new());
+                }
+                TrayEvent::Settings => {
+                    rf_win::look::win::allow_any_foreground();
+                    crate::dock::actions::run_rustyfiles(vec!["--settings=islet".to_string()]);
+                }
+                TrayEvent::Quit => {
+                    std::thread::spawn(|| {
+                        if !crate::search_pipe::ask_quit() {
+                            control::stop_now();
+                        }
+                    });
+                }
+            }
+        }
+    })
+    .detach();
+}
+
+/// Takes the icon away before the process ends (else it stays in the notification area until the pointer goes over it).
+fn leave_tray() {
+    rf_win::tray::hide();
+    std::thread::sleep(Duration::from_millis(150));
+}
+
 /// The timer's chime (the user's sound scheme's "Notification" sound).
 fn chime() {
     rf_win::sound::notify();
@@ -1621,6 +1681,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     let hwnd = view.read(cx).hwnd;
     let wins: Vec<BubbleWin> = (0..acts::MAX_BUBBLES).filter_map(|i| bubble::open(view.downgrade(), i, dev, s.light, cx)).collect();
     view.update(cx, |me, _| me.bubbles = wins);
+    start_tray(cx);
     view.update(cx, |me, cx| me.follow_weather(city, location, cx));
     let g = shape::in_window(pill, k);
     let first_shape = [g[0] * dev, g[1] * dev, g[2] * dev, g[3] * dev];
@@ -1702,6 +1763,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                             me.close_note(cx);
                             me.stop_lan();
                             me.release_bubbles();
+                            leave_tray();
                         }));
                         glass.borrow_mut().release();
                         cx.update(|cx| cx.quit());
@@ -1726,6 +1788,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                             me.close_note(cx);
                             me.stop_lan();
                             me.release_bubbles();
+                            leave_tray();
                         }));
                             glass.borrow_mut().release();
                             cx.update(|cx| cx.quit());
