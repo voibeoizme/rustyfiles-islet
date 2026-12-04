@@ -45,7 +45,8 @@ impl Section {
         match self {
             Section::Island => t!("Size, screen, speed and the light island work now; a full-screen program always hides the island. The other switches here work as their parts arrive."),
             Section::Music => t!("Works now. Of the effects, Neon, Breathe, Pulse and the bars (EQ) are drawn; the others show Neon for now."),
-            Section::Clock | Section::Battery => t!("Works from stage 3."),
+            Section::Clock => t!("Works now. The weather is that of the city set in Settings › Dock (or of this PC's position when that is on there). Right-click the island for the clock card: timer and stopwatch."),
+            Section::Battery => t!("Works now: the clock card shows the batteries, and a card comes up once when one goes down to 15 %."),
             Section::Sharing => t!("Works from stage 4."),
             Section::Clipboard => t!("Works from stage 5."),
             Section::Capture => t!("Comes later (stage 6)."),

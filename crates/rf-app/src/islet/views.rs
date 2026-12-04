@@ -8,7 +8,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_win::sysstatus::media::{self, Transport};
 
-use super::island::{Island, View};
+use super::clock;
+use super::island::{Island, Notice, View};
 use super::lyrics;
 use super::settings::MusicColors;
 use super::shape::{self, Size};
@@ -56,6 +57,8 @@ pub(super) fn island(me: &mut Island, pal: Palette, fallback: bool, f: Size, g: 
         .overflow_hidden()
         .text_color(look.text)
         .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| me.on_press(cx)))
+        // a right click opens the clock card whatever plays (the timer, the stopwatch, the batteries)
+        .on_mouse_down(MouseButton::Right, cx.listener(|me, _, _, cx| me.open_clock(cx)))
         // dragging the progress bar: followed while the button is held, the track goes there when it is let go
         .on_mouse_move(cx.listener(|me, ev: &MouseMoveEvent, _, cx| {
             if me.seeking.is_some() {
@@ -97,8 +100,9 @@ fn content(me: &mut Island, view: View, f: Size, g: [f32; 4], a: f32, current: b
     let k = me.k;
     let inner = match view {
         View::Rest if me.has_music() => music_pill(me, size, look, now, window),
-        View::Rest => time_pill(me, size),
-        View::Clock => clock_card(me, size, look),
+        View::Rest => time_pill(me, size, look, now),
+        View::Clock => clock_card(me, size, look, now, cx),
+        View::Notice => notice(me, size, look, now, cx),
         View::Player => {
             let pad = 18. * k;
             if current {
@@ -117,30 +121,188 @@ fn content(me: &mut Island, view: View, f: Size, g: [f32; 4], a: f32, current: b
     div().absolute().left(px(left)).top(px(0.)).w(px(size.w)).h(px(size.h)).opacity(a).child(inner)
 }
 
-fn time_pill(me: &Island, size: Size) -> Div {
-    div()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(px(size.h * 0.39))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .whitespace_nowrap()
-        .child(me.time.clone())
+/// The pill with nothing playing: the time; the weather (Settings › Islet › Clock and weather); a running timer or stopwatch.
+fn time_pill(me: &Island, size: Size, look: Look, now: u64) -> Div {
+    let k = me.k;
+    let fs = size.h * 0.39;
+    let mut row = h_flex().size_full().items_center().justify_center().gap(px(12. * k)).text_size(px(fs)).whitespace_nowrap();
+    row = row.child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(me.time.clone()));
+    if me.s.rest_weather {
+        if let Some(w) = me.weather {
+            row = row.child(h_flex().gap(px(4. * k)).items_center().text_color(look.dim).child(Icon::new(weather_icon(w.code, w.is_day)).size(px(fs * 1.1))).child(w.text()));
+        }
+    }
+    if me.timer.running() {
+        row = row.child(h_flex().gap(px(4. * k)).items_center().text_color(look.effect).child(Icon::new(L::Timer).size(px(fs * 1.1))).child(clock::countdown_text(me.timer.left(now))));
+    } else if me.stopwatch.running() {
+        row = row.child(h_flex().gap(px(4. * k)).items_center().text_color(look.effect).child(Icon::new(L::Watch).size(px(fs * 1.1))).child(clock::stopwatch_text(me.stopwatch.shown(now))));
+    }
+    row
 }
 
-fn clock_card(me: &Island, size: Size, look: Look) -> Div {
+fn weather_icon(code: u8, day: bool) -> L {
+    use rf_win::weather::Condition as C;
+    match rf_win::weather::condition(code) {
+        C::Clear | C::MainlyClear => if day { L::Sun } else { L::Moon },
+        C::PartlyCloudy => if day { L::CloudSun } else { L::CloudMoon },
+        C::Overcast | C::Unknown => L::Cloud,
+        C::Fog => L::CloudFog,
+        C::Drizzle => L::CloudDrizzle,
+        C::Rain | C::RainShowers | C::FreezingRain => L::CloudRain,
+        C::Snow | C::SnowGrains | C::SnowShowers => L::CloudSnow,
+        C::Thunderstorm | C::ThunderstormHail => L::CloudLightning,
+    }
+}
+
+fn battery_icon(percent: Option<u8>, charging: bool) -> L {
+    match percent {
+        _ if charging => L::BatteryCharging,
+        Some(p) if p <= clock::LOW_PERCENT => L::BatteryLow,
+        Some(p) if p < 60 => L::BatteryMedium,
+        Some(_) => L::BatteryFull,
+        None => L::Battery,
+    }
+}
+
+/// The clock card: the time and date with the weather; the timer (quick lengths, start / pause, clear); the stopwatch; the batteries
+/// (this PC, connected Bluetooth devices).
+fn clock_card(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island>) -> Div {
     let k = me.k;
-    let line = |s: f32| div().w_full().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(s * k));
+    let pad = 20. * k;
+    let iw = size.w - 2. * pad;
+    let line = |s: f32| div().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(s * k));
+    let mut top = h_flex().w(px(iw)).items_center().justify_between().child(
+        v_flex()
+            .child(line(38.).font_weight(gpui::FontWeight::SEMIBOLD).child(me.time.clone()))
+            .child(line(13.).text_color(look.dim).child(me.date.clone())),
+    );
+    if let Some(w) = me.weather.filter(|_| me.s.rest_weather) {
+        top = top.child(h_flex().gap(px(6. * k)).items_center().child(Icon::new(weather_icon(w.code, w.is_day)).size(px(26. * k))).child(line(22.).child(w.text())));
+    }
+    let b = 28. * k;
+    let label = |s: &'static str| line(12.).w(px(78. * k)).text_color(look.dim).child(s);
+    // the timer: what is left (or the quick lengths when none is set), start / pause, clear
+    let mut timer = h_flex().w(px(iw)).h(px(34. * k)).items_center().gap(px(6. * k)).child(label(t!("Timer")));
+    timer = timer.child(line(17.).w(px(84. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(if me.timer.running() { look.effect } else { look.text }).child(if me.timer.is_set() {
+        clock::countdown_text(me.timer.left(now))
+    } else {
+        "–:––".to_string()
+    }));
+    for (i, m) in clock::PRESETS_MIN.iter().copied().enumerate() {
+        timer = timer.child(chip(("islet-preset", i), format!("+{m}"), look, k, cx, move |me, cx| me.timer_add(m, cx)));
+    }
+    timer = timer.child(div().flex_1()).child(button("islet-timer-go", if me.timer.running() { L::Pause } else { L::Play }, b, me.timer.is_set(), look, cx, |me, cx| me.timer_toggle(cx))).child(button(
+        "islet-timer-x",
+        L::X,
+        b,
+        me.timer.is_set(),
+        look,
+        cx,
+        |me, cx| me.timer_clear(cx),
+    ));
+    let watch = h_flex()
+        .w(px(iw))
+        .h(px(34. * k))
+        .items_center()
+        .gap(px(6. * k))
+        .child(label(t!("Stopwatch")))
+        .child(line(17.).font_weight(gpui::FontWeight::SEMIBOLD).text_color(if me.stopwatch.running() { look.effect } else { look.text }).child(clock::stopwatch_text(me.stopwatch.shown(now))))
+        .child(div().flex_1())
+        .child(button("islet-watch-go", if me.stopwatch.running() { L::Pause } else { L::Play }, b, true, look, cx, |me, cx| me.stopwatch_toggle(cx)))
+        .child(button("islet-watch-x", L::TimerReset, b, me.stopwatch.is_used(), look, cx, |me, cx| me.stopwatch_clear(cx)));
+    // the batteries: this PC, then the connected Bluetooth devices that tell theirs
+    let mut batteries = h_flex().w(px(iw)).h(px(24. * k)).items_center().gap(px(14. * k)).text_size(px(12. * k)).text_color(look.dim).overflow_hidden();
+    if me.battery.present {
+        let pc = me.battery.percent.map_or("–".to_string(), |p| format!("{p}%"));
+        batteries = batteries.child(
+            h_flex()
+                .gap(px(4. * k))
+                .items_center()
+                .flex_shrink_0()
+                .child(Icon::new(battery_icon(me.battery.percent, me.battery.charging)).size(px(16. * k)))
+                .child(format!("{} {pc}", t!("This PC"))),
+        );
+    }
+    if me.s.device_batteries {
+        for (name, p) in me.bt_batteries.iter().take(3) {
+            batteries = batteries.child(
+                h_flex()
+                    .gap(px(4. * k))
+                    .items_center()
+                    .min_w_0()
+                    .child(Icon::new(L::Bluetooth).size(px(14. * k)))
+                    .child(div().max_w(px(110. * k)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(name.clone()))
+                    .child(format!("{p}%")),
+            );
+        }
+    }
     v_flex()
         .w(px(size.w))
         .h(px(size.h))
-        .justify_center()
-        .px(px(24. * k))
-        .gap(px(2. * k))
-        .child(line(40.).font_weight(gpui::FontWeight::SEMIBOLD).child(me.time.clone()))
-        .child(line(14.).text_color(look.dim).child(me.date.clone()))
-        .child(line(12.).mt(px(8. * k)).text_color(look.dim).child(t!("Battery, file sharing and more come in the next versions.")))
+        .px(px(pad))
+        .py(px(16. * k))
+        .justify_between()
+        .child(top)
+        .child(v_flex().child(timer).child(watch))
+        .child(batteries)
+}
+
+/// A notice: the timer ran out (it chimes until clicked), or a battery is low.
+fn notice(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let (icon, title, detail, color) = match &me.notice {
+        Some(Notice::TimerDone) => (L::AlarmClock, t!("Time is up").to_string(), t!("Click to stop").to_string(), look.effect),
+        Some(Notice::LowBattery(name, p)) => (
+            L::BatteryLow,
+            match name {
+                Some(n) => format!("{n}: {p}%"),
+                None => format!("{}: {p}%", t!("This PC")),
+            },
+            t!("Low battery").to_string(),
+            gpui_kit::rgb(0xFF453A).into(),
+        ),
+        None => (L::Bell, String::new(), String::new(), look.text),
+    };
+    // the timer's bell swings while it rings
+    let swing = if matches!(me.notice, Some(Notice::TimerDone)) { 0.6 + 0.4 * ((now as f32 / 180.0).sin().abs()) } else { 1.0 };
+    let _ = cx;
+    h_flex()
+        .w(px(size.w))
+        .h(px(size.h))
+        .px(px(18. * k))
+        .gap(px(12. * k))
+        .items_center()
+        .child(div().size(px(36. * k)).rounded_full().bg(alpha(color, 0.18)).flex().items_center().justify_center().child(Icon::new(icon).size(px(20. * k)).text_color(alpha(color, swing))))
+        .child(
+            v_flex()
+                .min_w_0()
+                .child(div().text_size(px(15. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(title))
+                .child(div().text_size(px(12. * k)).text_color(look.dim).whitespace_nowrap().child(detail)),
+        )
+}
+
+/// A small rounded text button (the timer's quick lengths).
+fn chip(id: (&'static str, usize), text: String, look: Look, k: f32, cx: &mut Context<Island>, on: impl Fn(&mut Island, &mut Context<Island>) + 'static) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px(px(8. * k))
+        .h(px(24. * k))
+        .rounded_full()
+        .bg(look.hover)
+        .flex()
+        .items_center()
+        .text_size(px(12. * k))
+        .cursor_pointer()
+        .hover(|s| s.bg(look.track))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |me, _, _, cx| {
+                cx.stop_propagation();
+                on(me, cx);
+                cx.notify();
+            }),
+        )
+        .child(text)
 }
 
 fn music_pill(me: &Island, size: Size, look: Look, now: u64, window: &mut Window) -> Div {
@@ -220,7 +382,7 @@ fn big(me: &Island, size: Size, pad: f32, look: Look, now: u64, window: &mut Win
     let art = 48. * k;
     let b = 30. * k;
     let since = now.saturating_sub(me.track_since);
-    let text_w = iw - art - 12. * k - 3. * b - 8. * k;
+    let text_w = iw - art - 2. * 12. * k - (3. * b + 2. * 4. * k) - 4. * k;
     let head = h_flex()
         .w(px(iw))
         .h(px(art))
@@ -300,7 +462,7 @@ fn progress(me: &Island, w: f32, look: Look, cx: &mut Context<Island>) -> Div {
             )
         })
         .child(div().absolute().left_0().top(px((14. * k - thick) / 2.)).w(px(w)).h(px(thick)).rounded_full().bg(look.track))
-        .child(div().absolute().left_0().top(px((14. * k - thick) / 2.)).w(px(w * frac)).h(px(thick)).rounded_full().bg(look.text))
+        .child(div().absolute().left_0().top(px((14. * k - thick) / 2.)).w(px(w * frac)).h(px(thick)).rounded_full().bg(effect_fill(me, look)))
         .when(len > 0, |d| d.child(div().absolute().left(px(w * frac - knob / 2.)).top(px((14. * k - knob) / 2.)).size(px(knob)).rounded_full().bg(look.text)));
     let times = h_flex()
         .w(px(w))
@@ -391,27 +553,21 @@ fn art_box(me: &Island, size: f32, radius: f32, look: Look, now: u64, glow: bool
             .child(Icon::new(L::Music).size(px(size * 0.45)).text_color(look.dim))
             .into_any_element(),
     };
-    let effect = me.s.effect();
-    if !glow || effect == "none" || effect == "eq" {
-        return div().flex_shrink_0().child(pic);
-    }
+    let _ = (now, glow);
+    div().flex_shrink_0().child(pic)
+}
+
+/// The progress bar's fill with the music effect: none / EQ the text colour; Neon the effect colour; Breathe a slow swell of it; Pulse
+/// a quick beat. (The other effects use Neon's until they are made.)
+fn effect_fill(me: &Island, look: Look) -> Hsla {
+    let wave = |period: f32| ((crate::dock::backdrop::now_ms() as f32 / period).sin() + 1.0) / 2.0;
     let playing = me.playing();
-    let wave = |period: f32| ((now as f32 / period).sin() + 1.0) / 2.0;
-    // neon: a steady ring; breathe: a slow swell; pulse: a quick beat; the other effects use the neon ring until they are made
-    let strength = match effect {
-        "breathe" if playing => 0.25 + 0.5 * wave(900.0),
-        "pulse" if playing => 0.25 + 0.6 * wave(260.0),
-        _ => 0.8,
-    };
-    let ring = 2.0 * me.k;
-    div()
-        .flex_shrink_0()
-        .p(px(ring + me.k))
-        .rounded(px(radius + ring + me.k))
-        .border(px(ring))
-        .border_color(alpha(look.effect, strength))
-        .bg(alpha(look.effect, 0.18 * strength))
-        .child(pic)
+    match me.s.effect() {
+        "none" | "eq" => look.text,
+        "breathe" if playing => alpha(look.effect, 0.55 + 0.45 * wave(900.0)),
+        "pulse" if playing => alpha(look.effect, 0.5 + 0.5 * wave(260.0)),
+        _ => look.effect,
+    }
 }
 
 /// The "now playing" bars: they move while the music plays and rest low while it is paused.

@@ -26,8 +26,12 @@ use rf_win::dock::layout::Rect;
 use rf_win::dock::{MonitorInfo, hit, island};
 use rf_win::sysstatus::Subscription;
 use rf_win::sysstatus::audio::{self, AudioSnapshot};
+use rf_win::sysstatus::bluetooth::{self, BluetoothSnapshot};
+use rf_win::sysstatus::power::{self, BatterySnapshot};
+use rf_win::weather::{Observation, Outcome};
 use rf_win::sysstatus::media::{self, Artwork, Media, MediaSnapshot, Transport};
 
+use super::clock::{self, Stopwatch, Timer};
 use super::control::{self, Command};
 use super::lyrics::{self, Line};
 use super::settings::{IsletScreen, IsletSettings};
@@ -46,12 +50,24 @@ pub(super) enum View {
     Player,
     /// The big island with the lyrics (the second click).
     Big,
+    /// A notice: the timer ran out, or a battery is low.
+    Notice,
+}
+
+/// What a notice says.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Notice {
+    TimerDone,
+    /// A battery at 15 % or less: the device's name (`None`: this PC) and the percent.
+    LowBattery(Option<String>, u8),
 }
 
 /// What the other threads tell the island.
 pub(super) enum Event {
     Media(MediaSnapshot),
     Audio(AudioSnapshot),
+    Power(BatterySnapshot),
+    Bluetooth(BluetoothSnapshot),
 }
 
 /// A press on the island, followed until the button is let go (the pointer is read from the system, so a drag that leaves the window
@@ -110,6 +126,23 @@ pub struct Island {
     pub(super) devices_open: bool,
     /// When the song shown last changed (`backdrop::now_ms`): a running title starts still for a moment.
     pub(super) track_since: u64,
+    // ---- clock, weather, batteries
+    pub(super) timer: Timer,
+    pub(super) stopwatch: Stopwatch,
+    pub(super) notice: Option<Notice>,
+    /// When the notice came (a battery notice goes by itself after a while; the timer's rings until it is clicked).
+    notice_since: u64,
+    pub(super) weather: Option<Observation>,
+    /// Which weather task is the current one (a settings change starts another; the old one stops at its next turn).
+    weather_gen: u64,
+    weather_src: (String, bool),
+    power_sub: Option<Subscription>,
+    bt_sub: Option<Subscription>,
+    pub(super) battery: BatterySnapshot,
+    /// Connected Bluetooth devices that report a battery: name, percent.
+    pub(super) bt_batteries: Vec<(String, u8)>,
+    /// The low-battery card was shown for this battery (the PC's is ""), until it is charged above the line.
+    low_told: std::collections::HashMap<String, bool>,
     /// A redraw is booked (the bars, the marquee and the progress move ~30 times a second while music shows).
     ticking: bool,
 }
@@ -131,12 +164,19 @@ impl Island {
     pub(super) fn size_of(&self, view: View) -> Size {
         match view {
             View::Rest if self.has_music() => shape::MUSIC_PILL,
+            View::Rest if self.rest_extras() => shape::WIDE_PILL,
             View::Rest => shape::PILL,
             View::Clock => shape::CLOCK_CARD,
             View::Player => shape::PLAYER,
             View::Big => shape::BIG,
+            View::Notice => shape::NOTICE,
         }
         .at(self.k)
+    }
+
+    /// The pill shows more than the time: a running timer or stopwatch, or the weather.
+    pub(super) fn rest_extras(&self) -> bool {
+        self.timer.running() || self.stopwatch.running() || (self.s.rest_weather && self.weather.is_some())
     }
 
     /// The shape now, how far the move is (0 to 1), and whether it is still moving.
@@ -177,7 +217,7 @@ impl Island {
             View::Rest if self.has_music() => View::Player,
             View::Rest => View::Clock,
             View::Player => View::Big,
-            View::Clock | View::Big => View::Rest,
+            View::Clock | View::Big | View::Notice => View::Rest,
         }
     }
 
@@ -251,6 +291,8 @@ impl Island {
         } else if self.devices_open {
             // a click beside the list closes it
             self.devices_open = false;
+        } else if self.view == View::Notice {
+            self.dismiss_notice(cx);
         } else {
             let next = self.next_view();
             self.go(next, cx);
@@ -321,6 +363,131 @@ impl Island {
         .detach();
     }
 
+    // ---- the clock card's timer and stopwatch
+
+    pub(super) fn timer_add(&mut self, minutes: u64, cx: &mut Context<Self>) {
+        self.timer = self.timer.add(minutes, backdrop::now_ms());
+        self.retarget(cx);
+    }
+
+    pub(super) fn timer_toggle(&mut self, cx: &mut Context<Self>) {
+        let now = backdrop::now_ms();
+        self.timer = if self.timer.running() { self.timer.pause(now) } else { self.timer.start(now) };
+        self.retarget(cx);
+    }
+
+    pub(super) fn timer_clear(&mut self, cx: &mut Context<Self>) {
+        self.timer = Timer::default();
+        self.retarget(cx);
+    }
+
+    pub(super) fn stopwatch_toggle(&mut self, cx: &mut Context<Self>) {
+        self.stopwatch = self.stopwatch.toggle(backdrop::now_ms());
+        self.retarget(cx);
+    }
+
+    pub(super) fn stopwatch_clear(&mut self, cx: &mut Context<Self>) {
+        self.stopwatch = Stopwatch::default();
+        self.retarget(cx);
+    }
+
+    /// Opens the clock card whatever plays (a right click on the island).
+    pub(super) fn open_clock(&mut self, cx: &mut Context<Self>) {
+        if self.view != View::Clock {
+            self.go(View::Clock, cx);
+        } else {
+            self.go(View::Rest, cx);
+        }
+    }
+
+    fn show_notice(&mut self, n: Notice, cx: &mut Context<Self>) {
+        self.notice = Some(n);
+        self.notice_since = backdrop::now_ms();
+        self.go(View::Notice, cx);
+    }
+
+    pub(super) fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
+        self.notice = None;
+        self.go(View::Rest, cx);
+    }
+
+    /// Looks at one battery: the low-battery card once when it goes down to 15 % (Settings › Islet › Battery).
+    fn check_battery(&mut self, key: &str, name: Option<String>, percent: Option<u8>, charging: bool, cx: &mut Context<Self>) {
+        let told = self.low_told.get(key).copied().unwrap_or(false);
+        let (show, told) = clock::low_battery(percent, charging, told);
+        self.low_told.insert(key.to_string(), told);
+        if show && self.s.low_battery && !self.hidden && self.notice != Some(Notice::TimerDone) {
+            self.show_notice(Notice::LowBattery(name, percent.unwrap_or(0)), cx);
+        }
+    }
+
+    fn start_batteries(&mut self) {
+        let tx = self.events.clone();
+        self.power_sub = Some(power::subscribe(move |b| {
+            let _ = tx.unbounded_send(Event::Power(b));
+        }));
+        if self.s.device_batteries && self.bt_sub.is_none() {
+            let tx = self.events.clone();
+            self.bt_sub = Some(bluetooth::subscribe(move |b| {
+                let _ = tx.unbounded_send(Event::Bluetooth(b.clone()));
+            }));
+        } else if !self.s.device_batteries {
+            self.bt_sub = None;
+            self.bt_batteries.clear();
+        }
+    }
+
+    /// Follows the weather of the city set for the Dock (Settings › Dock), or of the PC's position when that is on there, every 30
+    /// minutes (sooner after a failure). A change of the place starts a new task; the old one ends at its next turn.
+    fn follow_weather(&mut self, city: String, location: bool, cx: &mut Context<Self>) {
+        let want = self.s.rest_weather && (!city.trim().is_empty() || location);
+        let src = (city.trim().to_string(), location && self.s.rest_weather);
+        if want && src == self.weather_src && self.weather_gen != 0 {
+            return;
+        }
+        self.weather_gen += 1;
+        self.weather_src = src;
+        self.weather = None;
+        if !want {
+            self.retarget(cx);
+            return;
+        }
+        let generation = self.weather_gen;
+        cx.spawn(async move |this, cx| {
+            let mut feed = rf_win::weather_location::LocatedWeather::new(&city, location);
+            loop {
+                if !matches!(this.update(cx, |me, _| me.weather_gen == generation), Ok(true)) {
+                    break;
+                }
+                let (back, outcome) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let o = feed.poll();
+                        (feed, o)
+                    })
+                    .await;
+                feed = back;
+                let alive = this.update(cx, |me, cx| {
+                    if me.weather_gen != generation {
+                        return false;
+                    }
+                    if let Some(o) = outcome.observation() {
+                        me.weather = Some(o);
+                        me.retarget(cx);
+                        cx.notify();
+                    }
+                    true
+                });
+                if !matches!(alive, Ok(true)) {
+                    break;
+                }
+                let wait = if matches!(outcome, Outcome::Weather(_)) { 30 * 60 } else { 5 * 60 };
+                cx.background_executor().timer(Duration::from_secs(wait)).await;
+            }
+        })
+        .detach();
+    }
+
     // ---- music
 
     fn start_music(&mut self) {
@@ -350,6 +517,18 @@ impl Island {
     fn on_event(&mut self, e: Event, cx: &mut Context<Self>) {
         match e {
             Event::Audio(a) => self.audio = a,
+            Event::Power(b) => {
+                self.battery = b;
+                if b.present {
+                    self.check_battery("", None, b.percent, b.charging || b.on_ac, cx);
+                }
+            }
+            Event::Bluetooth(b) => {
+                self.bt_batteries = b.devices.iter().filter(|d| d.connected).filter_map(|d| d.battery.map(|p| (d.name.clone(), p))).collect();
+                for (name, p) in self.bt_batteries.clone() {
+                    self.check_battery(&format!("bt:{name}"), Some(name.clone()), Some(p), false, cx);
+                }
+            }
             Event::Media(snap) => {
                 let art_id = snap.session.as_ref().and_then(|s| s.artwork.as_ref()).map(|a| a.id);
                 if art_id != self.art.as_ref().map(|(id, ..)| *id) {
@@ -406,6 +585,26 @@ impl Island {
 
     /// Every quarter second: the clock's text, a full-screen program in front, and an open card closing when the pointer has left it.
     fn housekeeping(&mut self, cx: &mut Context<Self>) {
+        let now = backdrop::now_ms();
+        if self.timer.rang(now) {
+            self.timer = Timer::default();
+            self.show_notice(Notice::TimerDone, cx);
+        }
+        match &self.notice {
+            // the timer's notice chimes every 2 s for a minute, until it is clicked
+            Some(Notice::TimerDone) => {
+                let since = now.saturating_sub(self.notice_since);
+                if since < 60_000 && since % 2000 < 250 {
+                    chime();
+                }
+            }
+            Some(Notice::LowBattery(..)) if now.saturating_sub(self.notice_since) > 8000 && self.view == View::Notice => self.dismiss_notice(cx),
+            _ => {}
+        }
+        // the running timer and stopwatch on the pill
+        if self.view == View::Rest && (self.timer.running() || self.stopwatch.running()) {
+            cx.notify();
+        }
         let lines = rf_win::dock::clock::system_lines(false);
         if lines.time != self.time || lines.date != self.date {
             self.time = lines.time;
@@ -420,7 +619,7 @@ impl Island {
                 self.go(View::Rest, cx);
             }
         }
-        if self.view != View::Rest && self.press.is_none() && self.seeking.is_none() && !self.devices_open {
+        if !matches!(self.view, View::Rest | View::Notice) && self.press.is_none() && self.seeking.is_none() && !self.devices_open {
             let now = backdrop::now_ms();
             let on = rf_win::dock::zoomwatch::pointer().is_some_and(|(x, y, _)| {
                 let r = self.island_on_screen(now);
@@ -437,7 +636,7 @@ impl Island {
     }
 
     /// The settings were read again.
-    fn apply(&mut self, s: IsletSettings, cx: &mut Context<Self>) {
+    fn apply(&mut self, s: IsletSettings, city: String, location: bool, cx: &mut Context<Self>) {
         let music_was = self.s.music;
         let lyrics_were = self.s.lyrics;
         self.k = shape::factor(s.scale);
@@ -462,6 +661,8 @@ impl Island {
         if !self.has_music() && matches!(self.view, View::Player | View::Big) {
             self.view = View::Rest;
         }
+        self.start_batteries();
+        self.follow_weather(city, location, cx);
         self.place();
         // the shapes are in the new size: start from there
         self.from = self.size_of(self.view);
@@ -528,6 +729,11 @@ fn art_image(a: &Artwork) -> Option<(Arc<RenderImage>, Hsla)> {
     color.l = color.l.clamp(0.45, 0.7);
     let buf = image::RgbaImage::from_raw(a.size, a.size, a.bgra.clone())?;
     Some((Arc::new(RenderImage::new(vec![image::Frame::new(buf)])), color))
+}
+
+/// The timer's chime (the user's sound scheme's "Notification" sound).
+fn chime() {
+    rf_win::sound::notify();
 }
 
 /// The monitor the island stands on: the primary one, or the one under the pointer.
@@ -601,11 +807,28 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         bar: None,
         devices_open: false,
         track_since: 0,
+        timer: Timer::default(),
+        stopwatch: Stopwatch::default(),
+        notice: None,
+        notice_since: 0,
+        weather: None,
+        weather_gen: 0,
+        weather_src: (String::new(), false),
+        power_sub: None,
+        bt_sub: None,
+        battery: BatterySnapshot::default(),
+        bt_batteries: Vec::new(),
+        low_told: Default::default(),
         ticking: false,
     };
     if s.music {
         me.start_music();
     }
+    me.start_batteries();
+    let (city, location) = {
+        let all = cx.global::<Settings>();
+        (all.dock_weather_city.clone(), all.dock_weather_location)
+    };
     let rect = me.window_rect();
     let (x, y, w, h) = (rect.left as f32 / dev, rect.top as f32 / dev, rect.width() as f32 / dev, rect.height() as f32 / dev);
     let opts = WindowOptions {
@@ -637,6 +860,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         return;
     };
     let hwnd = view.read(cx).hwnd;
+    view.update(cx, |me, cx| me.follow_weather(city, location, cx));
     let g = shape::in_window(pill, k);
     let first_shape = [g[0] * dev, g[1] * dev, g[2] * dev, g[3] * dev];
     // style, place and region first, then the glass (as the Dock's `start_windows`), from the message loop
@@ -722,11 +946,12 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                         let off = cx.update(|cx| {
                             fresh.apply_side_effects();
                             let islet = fresh.islet.clone();
+                            let (city, location) = (fresh.dock_weather_city.clone(), fresh.dock_weather_location);
                             cx.set_global(fresh);
                             if !islet.enabled {
                                 return true;
                             }
-                            view.update(cx, |me, cx| me.apply(islet, cx));
+                            view.update(cx, |me, cx| me.apply(islet, city, location, cx));
                             false
                         });
                         if off {

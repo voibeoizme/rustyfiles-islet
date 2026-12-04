@@ -8,10 +8,12 @@
 //! screen and the Dock's glass (`island.rs`); its shape and motion are pure and tested (`shape.rs`).
 //! STAGE 2 (0.3.0): the music: the song on the pill, the player (seek, -10 s / +10 s, the output device) and the big island with the
 //! lyrics (`lyrics.rs`: LRCLIB, then NetEase); drawn in `views.rs`.
+//! STAGE 3 (0.4.0): the clock card (timer, stopwatch: `clock.rs`), the weather on the pill, the batteries and the low-battery notice.
 
 /// The Islet part's own version (3 numbers; the 2nd and 3rd go up to 10, then carry: 0.1.10 -> 0.2.0).
-pub(crate) const VERSION: &str = "0.3.0";
+pub(crate) const VERSION: &str = "0.4.0";
 
+pub(crate) mod clock;
 pub(crate) mod control;
 pub(crate) mod island;
 pub(crate) mod lyrics;
