@@ -1185,21 +1185,26 @@ pub(super) fn bubble(me: &Island, act: Act, size: Size, pal: Palette, fallback: 
         Act::Stopwatch => (me.stopwatch.shown(now) % 60_000) as f32 / 60_000.0,
     };
     let inner = size.h - 2. * (inset + stroke + 2. * k);
+    let glyph = size.h * 0.42;
     let middle = match act {
         Act::Music => art_box(me, inner, inner / 2., look, now, false).into_any_element(),
-        Act::Timer => Icon::new(L::Timer).size(px(size.h * 0.42)).text_color(look.effect).into_any_element(),
-        Act::Stopwatch => Icon::new(L::Watch).size(px(size.h * 0.42)).text_color(look.effect).into_any_element(),
+        // Lucide's timer face sits 2/24 below the middle of its box (the knob is on top): lift it so the face is centred in the ring
+        Act::Timer => Icon::new(L::Timer).size(px(glyph)).relative().top(px(-glyph * 2. / 24.)).text_color(look.effect).into_any_element(),
+        Act::Stopwatch => Icon::new(L::Watch).size(px(glyph)).text_color(look.effect).into_any_element(),
     };
-    b.child(middle).child(ring(size.h, inset, stroke, fraction, effect_fill(me, look), alpha(look.track, 0.9)))
+    // the ring and what it holds are centred on the same box: the whole bubble, whatever size its window ends up
+    let holder = div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(middle);
+    b.child(holder).child(ring(inset, stroke, fraction, effect_fill(me, look), alpha(look.track, 0.9)))
 }
 
 /// A ring of light around a round bubble: the track all round, the part done from the top, clockwise.
-fn ring(d: f32, inset: f32, stroke: f32, fraction: f32, color: Hsla, track: Hsla) -> impl IntoElement {
+fn ring(inset: f32, stroke: f32, fraction: f32, color: Hsla, track: Hsla) -> impl IntoElement {
     let fraction = fraction.clamp(0.0, 1.0);
     gpui::canvas(
         |_, _, _| (),
         move |bounds: Bounds<Pixels>, _, window: &mut Window, _| {
             let c = bounds.center();
+            let d = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
             let r = d / 2. - inset - stroke / 2.;
             let arc = |to: f32| {
                 let n = ((to * 96.).ceil() as usize).max(2);
@@ -1224,7 +1229,7 @@ fn ring(d: f32, inset: f32, stroke: f32, fraction: f32, color: Hsla, track: Hsla
     .absolute()
     .top_0()
     .left_0()
-    .size(px(d))
+    .size_full()
 }
 
 #[allow(clippy::too_many_arguments)]
