@@ -128,12 +128,13 @@ impl IslandGlass {
         o
     }
 
-    /// Islet's island: the glass's corner radius in logical px (the same glass, only rounder). Sent with the shape at the next change of
-    /// either; call it before [`IslandGlass::set_shape`] in a frame.
-    pub fn set_radius(&mut self, radius: f32) {
-        if self.radius == Some(radius) {
+    /// Islet's island: the glass's shape (device px, as [`IslandGlass::set_shape`]) and corner radius (logical px) for one frame of its
+    /// animation, sent to the engine as ONE change (both together are the engine's cheap redraw: no new picture of the backdrop).
+    pub fn set_frame(&mut self, shape: [f32; 4], radius: f32) {
+        if shape == self.shape && self.radius == Some(radius) {
             return;
         }
+        self.shape = shape;
         self.radius = Some(radius);
         if self.attached && !self.hidden && !self.plain {
             rf_win::glass::set_options(self.hwnd, self.engine_options());

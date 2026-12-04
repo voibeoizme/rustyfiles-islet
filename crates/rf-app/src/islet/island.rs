@@ -233,26 +233,24 @@ impl Render for Island {
         let k = self.k;
         let f = shape::frame(p, k);
         let g = shape::glass_in_window(f, k);
-        // the glass and the region follow the island: from the message loop, outside this draw (the region first, as the Dock does)
+        // The glass follows the island at every frame, from here: it is one message to the glass engine's thread (no window message),
+        // and sent in the same frame as the content it sits under, its edge never lags the island. Shape and radius go as one change.
         let d = self.dev;
         let shape_px = [g[0] * d, g[1] * d, g[2] * d, g[3] * d];
+        self.glass.borrow_mut().set_frame(shape_px, f.r);
+        // The region (what takes the pointer) is a window change Windows redraws for: while the island moves it is the biggest the move
+        // makes it, and fitted to the island once it has settled.
+        let held = if moving { shape::frame(shape::envelope(self.from, self.to), k) } else { f };
+        let hg = shape::glass_in_window(held, k);
         let (ww, wh) = shape::window_size(k);
-        let parts = hit::parts(shape_px, f.r * d, &[], (ww * d).round() as i32, (wh * d).round() as i32);
-        let region_moved = self.region.as_ref() != Some(&parts);
-        let glass_moved = self.glass.borrow().shape() != shape_px;
-        if region_moved || glass_moved {
-            if region_moved {
-                self.region = Some(parts.clone());
-            }
-            let (hwnd, glass, radius) = (self.hwnd, self.glass.clone(), f.r);
+        let parts = hit::parts([hg[0] * d, hg[1] * d, hg[2] * d, hg[3] * d], held.r * d, &[], (ww * d).round() as i32, (wh * d).round() as i32);
+        if self.region.as_ref() != Some(&parts) {
+            self.region = Some(parts.clone());
+            let hwnd = self.hwnd;
+            // (from the message loop, outside this draw: setting a region sends the window messages)
             cx.foreground_executor()
                 .spawn(async move {
-                    if region_moved {
-                        hit::set_region(hwnd, &parts);
-                    }
-                    let mut g = glass.borrow_mut();
-                    g.set_radius(radius);
-                    g.set_shape(shape_px);
+                    hit::set_region(hwnd, &parts);
                 })
                 .detach();
         }
@@ -280,32 +278,44 @@ fn island_view(me: &Island, pal: Palette, fallback: bool, p: f32, f: shape::Fram
     if fallback {
         body = body.bg(pal.fallback_fill().hsla());
     }
+    // The content is laid out at the size it has at rest (the pill's, the card's) and the island only uncovers it: nothing in it
+    // reflows or wraps while the island grows, which is what made the opening look stepped.
+    let pill = shape::frame(0.0, k);
+    let card = shape::frame(1.0, k);
     if pill_a > 0.0 {
         body = body.child(
             div()
                 .absolute()
-                .size_full()
+                .left(px((f.w - pill.w) / 2.0))
+                .top(px(0.))
+                .w(px(pill.w))
+                .h(px(pill.h))
                 .flex()
                 .items_center()
                 .justify_center()
                 .opacity(pill_a)
                 .text_size(px(14. * k))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
+                .whitespace_nowrap()
                 .child(me.time.clone()),
         );
     }
     if card_a > 0.0 {
+        let line = |size: f32| div().w_full().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(size * k));
         body = body.child(
             v_flex()
                 .absolute()
-                .size_full()
+                .left(px((f.w - card.w) / 2.0))
+                .top(px(0.))
+                .w(px(card.w))
+                .h(px(card.h))
+                .justify_center()
                 .px(px(24. * k))
-                .py(px(16. * k))
                 .gap(px(2. * k))
                 .opacity(card_a)
-                .child(div().text_size(px(40. * k)).font_weight(gpui::FontWeight::SEMIBOLD).child(me.time.clone()))
-                .child(div().text_size(px(14. * k)).text_color(dim).child(me.date.clone()))
-                .child(div().mt(px(10. * k)).text_size(px(12. * k)).text_color(dim).child(t!("Music, battery, file sharing and more come in the next versions."))),
+                .child(line(40.).font_weight(gpui::FontWeight::SEMIBOLD).child(me.time.clone()))
+                .child(line(14.).text_color(dim).child(me.date.clone()))
+                .child(line(12.).mt(px(8. * k)).text_color(dim).child(t!("Music, battery, file sharing and more come in the next versions."))),
         );
     }
     div().size_full().relative().child(body)
@@ -420,8 +430,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                 let (ww, wh) = (rect.width(), rect.height());
                 hit::set_region(hwnd, &hit::parts(shape_px, r * dev, &[], ww, wh));
                 let mut g = glass.borrow_mut();
-                g.set_radius(r);
-                g.set_shape(shape_px);
+                g.set_frame(shape_px, r);
                 g.start(hwnd, !light, dev, backdrop::now_ms());
             })
             .detach();

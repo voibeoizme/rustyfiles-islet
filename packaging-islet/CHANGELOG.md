@@ -2,6 +2,17 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.2.1 (04/12/2026), trên rustyfiles 1.1.0
+
+Sửa lỗi của 0.2.0.
+
+- Chữ trong thẻ lớn không còn tự xuống dòng khi vẫn còn chỗ; dòng quá dài thì hiện "..." thay vì tràn ra ngoài.
+- Animation mượt hơn:
+  - Kính đi theo đảo ngay trong cùng khung hình (trước đây chậm một nhịp nên mép kính bị giật).
+  - Hình dạng và độ bo góc của kính gửi cho bộ máy kính một lần mỗi khung hình thay vì hai lần.
+  - Vùng nhận chuột của cửa sổ chỉ đổi 2 lần mỗi lần mở/thu (trước đây đổi ở mọi khung hình, Windows phải vẽ lại cả cửa sổ).
+  - Chữ trong đảo được dàn sẵn ở kích thước cuối, đảo chỉ "mở dần" ra nên chữ không nhảy dòng giữa chừng.
+
 ## Islet 0.2.0 (04/12/2026), trên rustyfiles 1.1.0
 
 Giai đoạn 1: khung đảo.

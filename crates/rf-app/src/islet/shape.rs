@@ -82,6 +82,13 @@ pub fn frame(p: f32, k: f32) -> Frame {
     Frame { w, h, r }
 }
 
+/// How open the island gets at most during a move from `from` to `to` (the opening's spring overshoots a little): the window's region
+/// is made this big for the whole move and fitted to the island only when it has settled, so the region (a costly change for Windows)
+/// is set twice per move, not at every frame.
+pub fn envelope(from: f32, to: f32) -> f32 {
+    if to > from { to + 0.06 } else { from.max(to) }
+}
+
 /// Where the glass is in the window (logical px: x, y, w, h): centred, below the gap.
 pub fn glass_in_window(f: Frame, k: f32) -> [f32; 4] {
     let (ww, _) = window_size(k);
@@ -145,6 +152,14 @@ mod tests {
         let g = glass_in_window(over, 1.0);
         let (ww, wh) = window_size(1.0);
         assert!(g[0] >= 0.0 && g[0] + g[2] <= ww && g[1] + g[3] <= wh);
+    }
+
+    #[test]
+    fn the_envelope_holds_every_frame_of_a_move() {
+        for (from, to) in [(0.0, 1.0), (1.0, 0.0), (0.4, 1.0), (0.7, 0.0)] {
+            let e = envelope(from, to);
+            assert!((0..=50).all(|i| openness(from, to, i * 10, 400) <= e + 1e-4), "{from} -> {to}");
+        }
     }
 
     #[test]
