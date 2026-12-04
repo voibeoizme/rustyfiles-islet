@@ -1350,7 +1350,16 @@ impl Island {
             }
         }
         self.glass.borrow_mut().sync(!s.light, self.dev, backdrop::now_ms());
+        // the Dock's "Solid background", as the Dock's islands follow it (`dock::host::apply_opaque`)
+        let plain = crate::dock::look::plain();
+        self.glass.borrow_mut().set_plain(plain);
         for b in &mut self.bubbles {
+            b.glass.borrow_mut().set_plain(plain);
+            let v = b.view.downgrade();
+            cx.spawn(async move |_, cx| {
+                let _ = v.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
             b.glass.borrow_mut().sync(!s.light, self.dev, backdrop::now_ms());
             b.placed = b.placed.map(|(r, shown)| (Rect::from_xywh(r.left, r.top, 0, 0), shown));
         }
@@ -1562,6 +1571,11 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     }
     // the island's tone is its own setting (Islet: dark unless "light" is on), not the brightness behind it
     backdrop::set_adaptive(false);
+    // the Dock's "Solid background" (Settings › Dock) is the island's too: no glass, an opaque fill (before the glass is made)
+    {
+        let all = cx.global::<Settings>();
+        crate::dock::look::set_plain(all.dock_opaque || all.dock_performance);
+    }
     let Some(mon) = monitor_for(s.screen) else {
         log::error!("islet: no monitor to stand on");
         cx.quit();
@@ -1775,6 +1789,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                             fresh.apply_side_effects();
                             let islet = fresh.islet.clone();
                             let (city, location) = (fresh.dock_weather_city.clone(), fresh.dock_weather_location);
+                            crate::dock::look::set_plain(fresh.dock_opaque || fresh.dock_performance);
                             cx.set_global(fresh);
                             if !islet.enabled {
                                 return true;
