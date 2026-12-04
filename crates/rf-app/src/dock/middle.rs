@@ -822,6 +822,26 @@ impl MiddleIsland {
         if self.right.icon_up() || self.drag.is_some() {
             return;
         }
+        // the Recycle Bin: open it, empty it (a request of 2026-12-04: its icon had no menu at all)
+        if let (Some(DockItem::Place(Place::RecycleBin)), Some(anchor_x)) = (self.items.get(ix), self.icon_anchor_x(ix, cx)) {
+            if !host::claim_active(self.mon, cx) {
+                super::panel::close(rf_win::dock::panel::CloseCause::ClickOutside, cx);
+                host::force_active(self.mon, cx);
+            }
+            super::island_menu::open(
+                super::island_menu::MenuRequest {
+                    kind: host::Kind::Middle,
+                    spot: super::island_menu::Spot::Bin,
+                    mon: self.mon,
+                    offered: Vec::new(),
+                    tray: false,
+                    anchor_x,
+                    glass: self.glass.clone(),
+                },
+                cx,
+            );
+            return;
+        }
         if !cx.global::<Settings>().dock_app_menu {
             return;
         }
