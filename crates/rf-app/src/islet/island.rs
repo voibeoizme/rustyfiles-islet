@@ -214,6 +214,8 @@ pub struct Island {
     bubbles: Vec<BubbleWin>,
     /// The resting pill's width with a timer, a stopwatch or the weather (logical px at 100 %; 0 before it is measured).
     pub(super) rest_w: f32,
+    /// Notes open in windows of their own (`note_window.rs`).
+    note_windows: Vec<(u64, AnyWindowHandle)>,
 }
 
 impl Island {
@@ -849,6 +851,45 @@ impl Island {
         }
         self.front_before = 0;
         cx.notify();
+    }
+
+    /// Opens a note in a window of its own (`None`: a new one); the one written on the island goes there. A note already open in a
+    /// window comes forward. The island goes back to its pill.
+    pub(super) fn open_note_window(&mut self, id: Option<u64>, cx: &mut Context<Self>) {
+        let id = match (id, &self.editing) {
+            (None, Some((open, _))) => Some(*open),
+            _ => id,
+        };
+        if self.editing.is_some() {
+            self.close_note(cx);
+        }
+        self.note_windows.retain(|(_, h)| h.update(cx, |_, _, _| ()).is_ok());
+        if let Some(id) = id
+            && let Some((_, h)) = self.note_windows.iter().find(|(n, _)| *n == id)
+        {
+            let _ = h.update(cx, |_, window, _| window.activate_window());
+            return;
+        }
+        let id = id.unwrap_or_else(|| self.notebook.notes.iter().map(|n| n.id).chain(self.note_windows.iter().map(|(n, _)| *n)).max().unwrap_or(0) + 1);
+        let note = self.notebook.get(id).cloned();
+        rf_win::look::win::allow_any_foreground();
+        if let Some(h) = super::note_window::open(cx.entity().downgrade(), id, note, cx) {
+            self.note_windows.push((id, h));
+        }
+        let v = self.rest_view();
+        self.go(v, cx);
+    }
+
+    /// A note window saved its note.
+    pub(super) fn note_from_window(&mut self, id: u64, title: &str, text: &str, checks: &[notes::Check], cx: &mut Context<Self>) {
+        if self.notebook.set_all(id, title, text, checks, chrono::Utc::now().timestamp_millis()) {
+            self.save_notes();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn note_window_closed(&mut self, id: u64) {
+        self.note_windows.retain(|(n, _)| *n != id);
     }
 
     pub(super) fn delete_note(&mut self, cx: &mut Context<Self>) {
@@ -1661,6 +1702,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         picked: None,
         bubbles: Vec::new(),
         rest_w: 0.,
+        note_windows: Vec::new(),
     };
     me.restore_clips();
     me.sync_quick_paste();

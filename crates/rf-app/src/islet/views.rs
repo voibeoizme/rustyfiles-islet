@@ -500,6 +500,8 @@ fn notes_tab(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> D
             .gap(px(6. * k))
             .child(row_button(("islet-note-back", 0), L::ArrowLeft, look.text, look, k, cx, |me, cx| me.close_note(cx)))
             .child(div().flex_1().text_size(px(11. * k)).text_color(look.dim).child(t!("Saved when you go back")))
+            // (on in a window of its own: the island can go back to its pill)
+            .child(row_button(("islet-note-pop", 0), L::SquareArrowOutUpRight, look.text, look, k, cx, |me, cx| me.open_note_window(None, cx)))
             .child(row_button(("islet-note-del", 0), L::Trash, look.dim, look, k, cx, |me, cx| me.delete_note(cx)));
         let editor = div()
             .w(px(iw))
@@ -522,6 +524,10 @@ fn notes_tab(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> D
         .child(format!("{} · {}", t!("Notes"), notes.len()))
         .child(
             h_flex()
+                .gap(px(4. * k))
+                .child(row_button(("islet-note-new-window", 0), L::SquareArrowOutUpRight, look.text, look, k, cx, |me, cx| me.open_note_window(None, cx)))
+                .child(
+            h_flex()
                 .id("islet-note-new")
                 .h(px(24. * k))
                 .px(px(10. * k))
@@ -540,6 +546,7 @@ fn notes_tab(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> D
                         cx.stop_propagation();
                         me.open_note(None, window, cx);
                     }),
+                ),
                 ),
         );
     let mut list = v_flex().id("islet-notes").w(px(iw)).h(px(size.h - 26. * k - 16. * k)).overflow_y_scroll().gap(px(3. * k));
@@ -564,7 +571,14 @@ fn notes_tab(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> D
                         .justify_between()
                         .gap(px(8. * k))
                         .child(div().min_w_0().text_size(px(13. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(n.title(60).unwrap_or_default()))
-                        .child(div().flex_shrink_0().text_size(px(10. * k)).text_color(look.dim).child(when)),
+                        .child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .gap(px(4. * k))
+                                .items_center()
+                                .child(div().text_size(px(10. * k)).text_color(look.dim).child(when))
+                                .child(row_button(("islet-note-row-pop", i), L::SquareArrowOutUpRight, look.dim, look, k, cx, move |me, cx| me.open_note_window(Some(id), cx))),
+                        ),
                 )
                 .child(div().text_size(px(11. * k)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(n.rest(80)))
                 .on_mouse_down(

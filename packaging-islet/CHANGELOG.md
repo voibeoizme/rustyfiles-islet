@@ -11,6 +11,10 @@ Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfil
 - **Bong bóng tròn đều, có vòng sáng:** bong bóng nào cũng là hình tròn cố định. Ở giữa là icon theo việc (hẹn giờ, bấm giờ) hoặc ảnh bìa (nhạc). Quanh viền có vòng sáng chạy theo thời gian: hẹn giờ thì vòng ngắn dần theo thời gian còn lại, bấm giờ thì vòng chạy hết một vòng mỗi phút, nhạc thì vòng chạy theo tiến độ bài hát. Không còn hiện số giây trong bong bóng.
 - **Viên đảo vừa khít nội dung:** khi có hẹn giờ, bấm giờ hoặc thời tiết, viên đảo chỉ rộng vừa đủ cho giờ và phần đang đếm, không còn khoảng trống thừa hai bên.
 - **Sửa:** đang hẹn giờ (đồng hồ ở đảo chính, nhạc ở bong bóng) mà bấm mở đảo thì trước đây mất tab Nhạc. Giờ cứ có nhạc là đảo mở ra có đủ tab Nhạc / Đồng hồ / Clipboard / Ghi chú, với kích thước đảo to.
+- **Ghi chú trong cửa sổ riêng:** trên tab Ghi chú có nút mở ra cửa sổ (icon ↗): ở đầu danh sách để viết ghi chú mới, ở mỗi ghi chú, và lúc đang viết trên đảo. Cửa sổ di chuyển, đổi cỡ và thu nhỏ được như cửa sổ thường, đảo thì thu lại bình thường. Mỗi ghi chú chỉ mở một cửa sổ, mở lại thì cửa sổ cũ hiện lên.
+  - Cửa sổ có **tiêu đề riêng**, ô nội dung, và **Việc cần làm** (bấm vòng tròn để tích hoặc bỏ tích, X để xoá, gõ rồi Enter hoặc + để thêm).
+  - **Lưu** ghi lại rồi đóng, **Huỷ** đóng mà không ghi. Bấm nút X của cửa sổ thì vẫn lưu, để không mất chữ.
+  - Trong danh sách trên đảo, ghi chú có việc cần làm hiện số việc đã xong, ví dụ "☑ 1/3". Ghi chú cũ vẫn đọc bình thường.
 
 ## Islet 0.6.1 (04/12/2026), trên rustyfiles 1.1.0
 

@@ -19,6 +19,7 @@ pub(crate) const VERSION: &str = "0.6.2";
 
 pub(crate) mod acts;
 mod bubble;
+mod note_window;
 pub(crate) mod clips;
 pub(crate) mod clock;
 pub(crate) mod control;
