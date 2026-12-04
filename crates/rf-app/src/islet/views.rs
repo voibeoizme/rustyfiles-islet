@@ -9,7 +9,8 @@ use gpui_kit::*;
 use rf_win::sysstatus::media::{self, Transport};
 
 use super::clock;
-use super::island::{Island, Notice, View};
+use super::clips::{self, Content};
+use super::island::{Island, Notice, Tab, View};
 use super::lyrics;
 use super::settings::MusicColors;
 use super::shape::{self, Size};
@@ -103,9 +104,11 @@ fn content(me: &mut Island, view: View, f: Size, g: [f32; 4], a: f32, current: b
     let left = (f.w - size.w) / 2.0;
     let k = me.k;
     let inner = match view {
+        View::Rest if me.copied_at != 0 && now.saturating_sub(me.copied_at) < 1500 => copied_pill(me, look),
         View::Rest if me.has_music() => music_pill(me, size, look, now, window),
         View::Rest => time_pill(me, size, look, now),
-        View::Clock => clock_card(me, size, look, now, cx),
+        View::Clock => hub(me, size, look, now, cx),
+        View::Paste => paste_card(me, size, look, cx),
         View::Notice => notice(me, size, look, now, cx),
         View::Share => share_card(me, size, look, cx),
         View::Offer => offer_card(me, size, look, cx),
@@ -285,6 +288,292 @@ fn notice(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island
                 .child(div().text_size(px(15. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(title))
                 .child(div().text_size(px(12. * k)).text_color(look.dim).whitespace_nowrap().child(detail)),
         )
+}
+
+/// "Copied" on the pill for a moment after a copy (never what was copied).
+fn copied_pill(me: &Island, look: Look) -> Div {
+    let k = me.k;
+    h_flex()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .gap(px(8. * k))
+        .text_size(px(13. * k))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .child(Icon::new(L::Check).size(px(15. * k)).text_color(gpui_kit::rgb(0x30D158)))
+        .child(t!("Copied"))
+        .text_color(look.text)
+}
+
+/// The clock card with its tabs: the clock, the clipboard's history, the notes.
+fn hub(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let tabs_h = 40. * k;
+    let mut tabs = h_flex().w(px(size.w)).h(px(tabs_h)).pt(px(12. * k)).px(px(20. * k)).gap(px(6. * k)).items_center();
+    for (i, (tab, label, icon)) in [(Tab::Clock, t!("Clock"), L::AlarmClock), (Tab::Clipboard, t!("Clipboard"), L::ClipboardList), (Tab::Notes, t!("Notes"), L::StickyNote)].into_iter().enumerate() {
+        let on = me.tab == tab;
+        tabs = tabs.child(
+            h_flex()
+                .id(("islet-tab", i))
+                .h(px(26. * k))
+                .px(px(10. * k))
+                .gap(px(5. * k))
+                .items_center()
+                .rounded_full()
+                .text_size(px(12. * k))
+                .when(on, |d| d.bg(look.hover).text_color(look.text))
+                .when(!on, |d| d.text_color(look.dim).cursor_pointer().hover(|s| s.bg(look.hover)))
+                .child(Icon::new(icon).size(px(13. * k)))
+                .child(label)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |me, _, _, cx| {
+                        cx.stop_propagation();
+                        me.set_tab(tab, cx);
+                    }),
+                ),
+        );
+    }
+    let body = Size { h: size.h - tabs_h, ..size };
+    let inner = match me.tab {
+        Tab::Clock => clock_card(me, body, look, now, cx),
+        Tab::Clipboard => clipboard_tab(me, body, look, cx),
+        Tab::Notes => notes_tab(me, body, look, cx),
+    };
+    v_flex().w(px(size.w)).h(px(size.h)).child(tabs).child(inner)
+}
+
+/// A small icon button in a row.
+fn row_button(id: (&'static str, usize), icon: L, color: Hsla, look: Look, k: f32, cx: &mut Context<Island>, on: impl Fn(&mut Island, &mut Context<Island>) + 'static) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .size(px(24. * k))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|s| s.bg(look.track))
+        .child(Icon::new(icon).size(px(13. * k)).text_color(color))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |me, _, _, cx| {
+                cx.stop_propagation();
+                on(me, cx);
+            }),
+        )
+}
+
+/// What a clip looks like in a row: its icon (or the picture) and a line of text.
+fn clip_face(me: &Island, content: &Content, look: Look, k: f32) -> (AnyElement, String) {
+    match content {
+        Content::Text(t) => (Icon::new(L::Type).size(px(15. * k)).text_color(look.dim).into_any_element(), clips::one_line(t, 80)),
+        Content::Files(f) => {
+            let names: Vec<&str> = f.iter().filter_map(|p| p.file_name().and_then(|n| n.to_str())).collect();
+            (Icon::new(L::Files).size(px(15. * k)).text_color(look.dim).into_any_element(), super::share::names_line(&names, 2))
+        }
+        Content::Picture { key, .. } => {
+            let face = match me.pictures.get(key) {
+                Some(p) => img(p.clone()).w(px(28. * k)).h(px(20. * k)).rounded(px(4. * k)).object_fit(ObjectFit::Cover).into_any_element(),
+                None => Icon::new(L::Image).size(px(15. * k)).text_color(look.dim).into_any_element(),
+            };
+            (face, t!("Picture").to_string())
+        }
+    }
+}
+
+/// The clipboard's history: a click copies a row again; pin, remove; clear what is not pinned.
+fn clipboard_tab(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let pad = 20. * k;
+    let iw = size.w - 2. * pad;
+    let items = me.clips.items();
+    if !me.s.clipboard {
+        return v_flex().w(px(size.w)).h(px(size.h)).items_center().justify_center().text_size(px(12. * k)).text_color(look.dim).child(t!("The clipboard history is off in Settings › Islet."));
+    }
+    let head = h_flex()
+        .w(px(iw))
+        .h(px(26. * k))
+        .items_center()
+        .justify_between()
+        .text_size(px(11. * k))
+        .text_color(look.dim)
+        .child(format!("{} · {}", t!("Recent copies"), items.len()))
+        .when(items.iter().any(|c| !c.pinned), |d| d.child(chip(("islet-clips-clear", 0), t!("Clear").to_string(), look, k, cx, |me, cx| me.clear_clips(cx))));
+    let mut list = v_flex().id("islet-clips").w(px(iw)).h(px(size.h - 26. * k - 16. * k)).overflow_y_scroll().gap(px(3. * k));
+    if items.is_empty() {
+        list = list.child(div().pt(px(40. * k)).w_full().flex().justify_center().text_size(px(12. * k)).text_color(look.dim).child(t!("Copy something: it shows here.")));
+    }
+    for (i, c) in items.iter().enumerate() {
+        let id = c.id;
+        let (face, line) = clip_face(me, &c.content, look, k);
+        let can_pin = !c.content.is_picture();
+        list = list.child(
+            h_flex()
+                .id(("islet-clip", i))
+                .w(px(iw))
+                .h(px(32. * k))
+                .flex_shrink_0()
+                .px(px(8. * k))
+                .gap(px(8. * k))
+                .items_center()
+                .rounded(px(10. * k))
+                .cursor_pointer()
+                .hover(|s| s.bg(look.hover))
+                .child(div().w(px(28. * k)).flex().justify_center().child(face))
+                .child(div().flex_1().min_w_0().text_size(px(12. * k)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(line))
+                .when(can_pin, |d| d.child(row_button(("islet-clip-pin", i), if c.pinned { L::PinOff } else { L::Pin }, if c.pinned { look.effect } else { look.dim }, look, k, cx, move |me, cx| me.pin_clip(id, cx))))
+                .child(row_button(("islet-clip-x", i), L::X, look.dim, look, k, cx, move |me, cx| me.remove_clip(id, cx)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |me, _, _, cx| {
+                        cx.stop_propagation();
+                        me.copy_clip(id, cx);
+                    }),
+                ),
+        );
+    }
+    v_flex().w(px(size.w)).h(px(size.h)).px(px(pad)).pt(px(6. * k)).child(head).child(list)
+}
+
+/// The notes: the list (a click opens one, "New note"), or the note being written.
+fn notes_tab(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let pad = 20. * k;
+    let iw = size.w - 2. * pad;
+    if let Some((_, state)) = &me.editing {
+        let head = h_flex()
+            .w(px(iw))
+            .h(px(28. * k))
+            .items_center()
+            .gap(px(6. * k))
+            .child(row_button(("islet-note-back", 0), L::ArrowLeft, look.text, look, k, cx, |me, cx| me.close_note(cx)))
+            .child(div().flex_1().text_size(px(11. * k)).text_color(look.dim).child(t!("Saved when you go back")))
+            .child(row_button(("islet-note-del", 0), L::Trash, look.dim, look, k, cx, |me, cx| me.delete_note(cx)));
+        let editor = div()
+            .w(px(iw))
+            .h(px(size.h - 28. * k - 22. * k))
+            .rounded(px(12. * k))
+            .bg(look.hover)
+            .p(px(8. * k))
+            .text_size(px(13. * k))
+            .child(gpui_kit::component::input::Textarea::new(state).h_full().appearance(false));
+        return v_flex().w(px(size.w)).h(px(size.h)).px(px(pad)).pt(px(6. * k)).gap(px(6. * k)).child(head).child(editor);
+    }
+    let notes = &me.notebook.notes;
+    let head = h_flex()
+        .w(px(iw))
+        .h(px(26. * k))
+        .items_center()
+        .justify_between()
+        .text_size(px(11. * k))
+        .text_color(look.dim)
+        .child(format!("{} · {}", t!("Notes"), notes.len()))
+        .child(
+            h_flex()
+                .id("islet-note-new")
+                .h(px(24. * k))
+                .px(px(10. * k))
+                .gap(px(4. * k))
+                .items_center()
+                .rounded_full()
+                .bg(look.hover)
+                .text_color(look.text)
+                .cursor_pointer()
+                .hover(|s| s.bg(look.track))
+                .child(Icon::new(L::Plus).size(px(12. * k)))
+                .child(t!("New note"))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|me, _, window, cx| {
+                        cx.stop_propagation();
+                        me.open_note(None, window, cx);
+                    }),
+                ),
+        );
+    let mut list = v_flex().id("islet-notes").w(px(iw)).h(px(size.h - 26. * k - 16. * k)).overflow_y_scroll().gap(px(3. * k));
+    if notes.is_empty() {
+        list = list.child(div().pt(px(40. * k)).w_full().flex().justify_center().text_size(px(12. * k)).text_color(look.dim).child(t!("No notes yet.")));
+    }
+    for (i, n) in notes.iter().enumerate() {
+        let id = n.id;
+        let when = chrono::DateTime::from_timestamp_millis(n.changed_ms).map(|d| d.with_timezone(&chrono::Local).format("%d/%m %H:%M").to_string()).unwrap_or_default();
+        list = list.child(
+            v_flex()
+                .id(("islet-note", i))
+                .w(px(iw))
+                .flex_shrink_0()
+                .px(px(10. * k))
+                .py(px(6. * k))
+                .rounded(px(10. * k))
+                .cursor_pointer()
+                .hover(|s| s.bg(look.hover))
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .gap(px(8. * k))
+                        .child(div().min_w_0().text_size(px(13. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(n.title(60).unwrap_or_default()))
+                        .child(div().flex_shrink_0().text_size(px(10. * k)).text_color(look.dim).child(when)),
+                )
+                .child(div().text_size(px(11. * k)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(n.rest(80)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |me, _, window, cx| {
+                        cx.stop_propagation();
+                        me.open_note(Some(id), window, cx);
+                    }),
+                ),
+        );
+    }
+    v_flex().w(px(size.w)).h(px(size.h)).px(px(pad)).pt(px(6. * k)).child(head).child(list)
+}
+
+/// Quick paste: the pinned texts and the latest ones; a click pastes it where the press was.
+fn paste_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let pad = 16. * k;
+    let iw = size.w - 2. * pad;
+    let quick = me.clips.quick();
+    let head = h_flex()
+        .w(px(iw))
+        .h(px(30. * k))
+        .gap(px(8. * k))
+        .items_center()
+        .text_size(px(13. * k))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .child(Icon::new(L::ClipboardPaste).size(px(15. * k)).text_color(look.effect))
+        .child(t!("Paste"));
+    let mut list = v_flex().id("islet-paste").w(px(iw)).h(px(size.h - 30. * k - 24. * k)).overflow_y_scroll().gap(px(2. * k));
+    if quick.is_empty() {
+        list = list.child(div().pt(px(40. * k)).w_full().flex().justify_center().text_size(px(12. * k)).text_color(look.dim).child(t!("Copy a text first: it shows here.")));
+    }
+    for (i, c) in quick.iter().enumerate() {
+        let id = c.id;
+        list = list.child(
+            h_flex()
+                .id(("islet-paste-row", i))
+                .w(px(iw))
+                .h(px(30. * k))
+                .flex_shrink_0()
+                .px(px(10. * k))
+                .gap(px(8. * k))
+                .items_center()
+                .rounded(px(10. * k))
+                .cursor_pointer()
+                .hover(|s| s.bg(look.hover))
+                .when(c.pinned, |d| d.child(Icon::new(L::Pin).size(px(12. * k)).text_color(look.effect)))
+                .child(div().flex_1().min_w_0().text_size(px(12. * k)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(clips::one_line(c.content.text().unwrap_or(""), 90)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |me, _, _, cx| {
+                        cx.stop_propagation();
+                        me.paste_clip(id, cx);
+                    }),
+                ),
+        );
+    }
+    v_flex().w(px(size.w)).h(px(size.h)).px(px(pad)).py(px(12. * k)).child(head).child(list)
 }
 
 /// One line of a notice-sized card: a round icon, a title and a detail, then whatever goes on the right.

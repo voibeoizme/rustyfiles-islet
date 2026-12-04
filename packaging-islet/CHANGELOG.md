@@ -2,6 +2,19 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.6.0 (04/12/2026), trên rustyfiles 1.1.0
+
+Giai đoạn 5: clipboard, dán nhanh và ghi chú.
+
+- **Thẻ đồng hồ giờ có 3 tab:** Đồng hồ, Clipboard, Ghi chú. Mở bằng chuột phải vào đảo (hoặc bấm vào đảo khi không có nhạc). Thẻ to hơn một chút để chứa danh sách.
+- **Tab Clipboard:** lịch sử những gì bạn copy (chữ, ảnh, file), mới nhất ở trên. Bấm một dòng là copy lại mục đó. Nút ghim giữ mục đó luôn ở đầu (tối đa 20 mục ghim), nút X để xoá, nút "Xoá" xoá các mục chưa ghim. Giữ 40 mục gần nhất, trong đó tối đa 8 ảnh.
+  - Riêng tư: lịch sử chỉ nằm trong bộ nhớ, tắt đảo là mất. Chỉ các mục chữ hoặc file đã ghim được lưu vào `islet-clips.json` (cạnh file cài đặt). Ảnh không bao giờ được lưu. Mục copy từ trình quản lý mật khẩu (như Bitwarden, 1Password, KeePass) bị bỏ qua, giống lịch sử clipboard của Windows.
+- **"Đã chép" trên đảo:** mỗi lần copy, viên đảo hiện dấu ✓ "Đã chép" khoảng 1,5 giây, không bao giờ hiện nội dung đã copy. Tắt bằng công tắc "Thông báo" trong Settings > Islet.
+- **Dán nhanh:** giữ **chuột giữa** (hoặc **Ctrl + chuột trái**) khoảng nửa giây trong một chương trình khác. Đảo mở danh sách gồm các đoạn chữ đã ghim và 10 đoạn chữ gần nhất. Bấm một dòng là dán vào đúng chỗ bạn vừa giữ chuột (nếu ở đó là ô nhập chữ; nếu không thì chỉ copy). Bấm nhanh chuột giữa vẫn hoạt động bình thường (mở tab mới...). Không áp dụng cho cửa sổ chạy quyền Administrator, giống Islet.
+- **Tab Ghi chú:** ghi chú nhanh viết ngay trên đảo. Bấm "Ghi chú mới" hoặc một ghi chú có sẵn để viết (đảo nhận bàn phím trong lúc viết và không tự thu lại). Nút ← để lưu và quay lại danh sách, nút thùng rác để xoá. Ghi chú để trống tự bị xoá. Lưu trong `islet-notes.json` cạnh file cài đặt.
+- Các công tắc "Lịch sử clipboard", "Dán nhanh" và "Thông báo" trong Settings > Islet đã có tác dụng.
+- **Sửa:** khi mở bản Rustyfiles mới mà đảo của bản cũ vẫn đang chạy, bản mới tự tắt đảo cũ và mở đảo của nó (lỗi kéo file không phản ứng ở 0.5.0).
+
 ## Islet 0.5.0 (04/12/2026), trên rustyfiles 1.1.0
 
 Giai đoạn 4: gửi và nhận file qua mạng nội bộ (LAN), dùng đúng giao thức của Islet, nên gửi qua lại được với Islet trên PC khác và app Islet trên Android.

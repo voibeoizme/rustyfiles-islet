@@ -11,14 +11,18 @@
 //! STAGE 3 (0.4.0): the clock card (timer, stopwatch: `clock.rs`), the weather on the pill, the batteries and the low-battery notice.
 //! STAGE 4 (0.5.0): files over the local network with the Islet apps (Windows, Android): drop files on the island to send them, accept
 //! or decline what comes in (`share.rs`; the protocol is the `rf-isletlan` crate).
+//! STAGE 5 (0.6.0): the clipboard's history (`clips.rs`) and quick notes (`notes.rs`) as tabs of the clock card, "Copied" on the pill,
+//! and quick paste (hold the middle button; `rf_win::quickpaste`).
 
 /// The Islet part's own version (3 numbers; the 2nd and 3rd go up to 10, then carry: 0.1.10 -> 0.2.0).
-pub(crate) const VERSION: &str = "0.5.0";
+pub(crate) const VERSION: &str = "0.6.0";
 
+pub(crate) mod clips;
 pub(crate) mod clock;
 pub(crate) mod control;
 pub(crate) mod island;
 pub(crate) mod lyrics;
+pub(crate) mod notes;
 pub(crate) mod page;
 pub(crate) mod shape;
 pub(crate) mod share;

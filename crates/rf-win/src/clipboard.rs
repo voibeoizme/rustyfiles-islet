@@ -61,6 +61,38 @@ pub fn sequence() -> u32 {
     unsafe { GetClipboardSequenceNumber() }
 }
 
+/// Whether what is on the clipboard asks not to be kept in a history (password managers mark their copies so, Windows' own history
+/// honours it): `ExcludeClipboardContentFromMonitorProcessing`, or `CanIncludeInClipboardHistory` / `CanUploadToCloudClipboard` set to 0.
+pub fn is_private() -> bool {
+    unsafe {
+        let exclude = RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
+        if exclude != 0 && IsClipboardFormatAvailable(exclude).is_ok() {
+            return true;
+        }
+    }
+    for name in [w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")] {
+        let f = unsafe { RegisterClipboardFormatW(name) };
+        if f == 0 || unsafe { IsClipboardFormatAvailable(f) }.is_err() {
+            continue;
+        }
+        // (a DWORD: 0 says no)
+        let Ok(_g) = open(HWND::default()) else { return true };
+        let zero = unsafe {
+            GetClipboardData(f).ok().is_some_and(|h| {
+                let g = HGLOBAL(h.0);
+                let p = GlobalLock(g) as *const u32;
+                let v = if !p.is_null() && GlobalSize(g) >= 4 { *p } else { 1 };
+                let _ = GlobalUnlock(g);
+                v == 0
+            })
+        };
+        if zero {
+            return true;
+        }
+    }
+    false
+}
+
 /// Puts files on the clipboard for copy or cut. `owner` must be a real window (any thread).
 pub fn set_files(owner: HWND, paths: &[PathBuf], kind: Transfer) -> anyhow::Result<()> {
     let header = DROPFILES {

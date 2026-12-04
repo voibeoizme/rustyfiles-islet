@@ -48,7 +48,7 @@ impl Section {
             Section::Clock => t!("Works now. The weather is that of the city set in Settings › Dock (or of this PC's position when that is on there). Right-click the island for the clock card: timer and stopwatch."),
             Section::Battery => t!("Works now: the clock card shows the batteries, and a card comes up once when one goes down to 15 %."),
             Section::Sharing => t!("Works now: drag files onto the island to send them to a phone or PC that has Islet open on the same Wi-Fi; what they send you shows on the island to accept or decline, and goes to Downloads. The first time, let rustyfiles through the Windows firewall (private networks)."),
-            Section::Clipboard => t!("Works from stage 5."),
+            Section::Clipboard => t!("Works now: right-click the island (or click it with nothing playing) for the clock card. Its Clipboard tab lists what you copied (click a row to copy it again, pin what you want to keep); its Notes tab holds quick notes written on the island. Quick paste: hold the middle button half a second in a text box."),
             Section::Capture => t!("Comes later (stage 6)."),
         }
     }
@@ -236,7 +236,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             Clipboard,
             L::ClipboardPaste,
             t!("Clipboard history"),
-            t!("Text, pictures and files you copy, kept in memory only. Password managers are left out."),
+            t!("Text, pictures and files you copy, kept in memory; only the ones you pin are saved. Password managers are left out."),
             Switch(|s| s.islet.clipboard, |s, v| s.islet.clipboard = v),
         ),
         e(

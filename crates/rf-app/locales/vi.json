@@ -2646,5 +2646,20 @@
  "29742e5c": "Xem",
  "8b8d6667": "Việc truyền file bị ngắt",
  "1b929b01": "Đã hết thời gian trả lời",
- "cda6a9ee": "Đã hoạt động: kéo file thả vào đảo để gửi sang điện thoại hoặc PC đang mở Islet trong cùng Wi-Fi; file người khác gửi sẽ hiện trên đảo để bạn nhận hoặc từ chối, và được lưu vào Downloads. Lần đầu, hãy cho rustyfiles qua tường lửa Windows (mạng riêng tư)."
+ "cda6a9ee": "Đã hoạt động: kéo file thả vào đảo để gửi sang điện thoại hoặc PC đang mở Islet trong cùng Wi-Fi; file người khác gửi sẽ hiện trên đảo để bạn nhận hoặc từ chối, và được lưu vào Downloads. Lần đầu, hãy cho rustyfiles qua tường lửa Windows (mạng riêng tư).",
+ "bb5f80fd": "Đồng hồ",
+ "68f399b1": "Clipboard",
+ "0ff01b6a": "Ghi chú",
+ "5f186b29": "Ảnh",
+ "3279156c": "Lịch sử clipboard đang tắt trong Settings › Islet.",
+ "f0738d1f": "Vừa copy",
+ "04a57fc2": "Xoá",
+ "f5e7dc75": "Copy gì đó, nó sẽ hiện ở đây.",
+ "88dbf0ae": "Tự lưu khi bấm quay lại",
+ "788c7123": "Ghi chú mới",
+ "4be168d5": "Chưa có ghi chú nào.",
+ "b34a0288": "Dán",
+ "a033ea0d": "Hãy copy một đoạn chữ trước, nó sẽ hiện ở đây.",
+ "8e79e238": "Đã hoạt động: chuột phải vào đảo (hoặc bấm vào đảo khi không có nhạc) để mở thẻ đồng hồ. Tab Clipboard liệt kê những gì bạn đã copy (bấm một dòng để copy lại, ghim mục muốn giữ); tab Ghi chú chứa ghi chú nhanh viết ngay trên đảo. Dán nhanh: giữ chuột giữa nửa giây trong ô nhập chữ.",
+ "82fe5c8f": "Chữ, ảnh và file bạn copy, chỉ giữ trong bộ nhớ; riêng mục đã ghim mới được lưu lại. Bỏ qua trình quản lý mật khẩu."
 }

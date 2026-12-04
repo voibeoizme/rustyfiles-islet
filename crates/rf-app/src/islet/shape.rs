@@ -34,8 +34,10 @@ pub const WIDE_PILL: Size = Size::new(260.0, 36.0, 18.0);
 pub const NOTICE: Size = Size::new(360.0, 64.0, 32.0);
 /// The resting pill while music plays: cover, title, bars.
 pub const MUSIC_PILL: Size = Size::new(300.0, 36.0, 18.0);
-/// The first click with nothing playing: the clock card.
-pub const CLOCK_CARD: Size = Size::new(420.0, 236.0, 34.0);
+/// The first click with nothing playing (or a right click): the clock card, with its Clipboard and Notes tabs.
+pub const CLOCK_CARD: Size = Size::new(440.0, 290.0, 36.0);
+/// Quick paste: the texts to paste.
+pub const PASTE: Size = Size::new(380.0, 270.0, 32.0);
 /// The first click while music plays: the player.
 pub const PLAYER: Size = Size::new(420.0, 184.0, 34.0);
 /// The second click while music plays: the big island (lyrics).
@@ -194,7 +196,7 @@ mod tests {
     #[test]
     fn every_frame_of_a_move_fits_its_envelope_and_the_window() {
         let (ww, wh) = window_size(1.0);
-        for (a, b) in [(PILL, CLOCK_CARD), (CLOCK_CARD, PILL), (MUSIC_PILL, PLAYER), (PLAYER, BIG), (BIG, MUSIC_PILL), (WIDE_PILL, NOTICE), (NOTICE, PILL), (BIG, CLOCK_CARD), (PILL, SHARE), (NOTICE, SHARE), (MUSIC_PILL, OFFER), (OFFER, NOTICE)] {
+        for (a, b) in [(PILL, CLOCK_CARD), (CLOCK_CARD, PILL), (MUSIC_PILL, PLAYER), (PLAYER, BIG), (BIG, MUSIC_PILL), (WIDE_PILL, NOTICE), (NOTICE, PILL), (BIG, CLOCK_CARD), (PILL, SHARE), (NOTICE, SHARE), (MUSIC_PILL, OFFER), (OFFER, NOTICE), (PILL, PASTE), (MUSIC_PILL, PASTE), (PASTE, CLOCK_CARD)] {
             let env = envelope(a, b);
             for i in 0..=40 {
                 let s = between(a, b, eased(a, b, i as f32 / 40.0));

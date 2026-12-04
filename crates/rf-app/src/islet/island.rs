@@ -16,6 +16,11 @@
 //!
 //! FILES (Islet's LAN sharing, `share.rs`): files dragged onto the island are sent to a device chosen on it; an offer that comes in
 //! shows on the island until it is accepted or declined.
+//!
+//! CLIPBOARD AND NOTES (`clips.rs`, `notes.rs`): the clock card has two more tabs, the clipboard's history (click a row to copy it
+//! again, pin, remove) and quick notes (written on the island itself, which takes the keyboard while a note is open). A copy shows
+//! "Copied" on the pill for a moment (Settings › Islet › Notifications). Quick paste (`rf_win::quickpaste`): holding the middle button
+//! (or Ctrl + left) half a second in another program opens the texts on the island; a click on one pastes it where the press was.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -35,7 +40,9 @@ use rf_win::sysstatus::power::{self, BatterySnapshot};
 use rf_win::weather::{Observation, Outcome};
 use rf_win::sysstatus::media::{self, Artwork, Media, MediaSnapshot, Transport};
 
+use super::clips::{self, Content, History};
 use super::clock::{self, Stopwatch, Timer};
+use super::notes::{self, Notebook};
 use super::control::{self, Command};
 use super::lyrics::{self, Line};
 use super::settings::{IsletScreen, IsletSettings};
@@ -61,6 +68,16 @@ pub(super) enum View {
     Share,
     /// An offer from another device (and then its progress, its end).
     Offer,
+    /// Quick paste: the texts to paste where the press was.
+    Paste,
+}
+
+/// The clock card's tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Tab {
+    Clock,
+    Clipboard,
+    Notes,
 }
 
 /// What a notice says.
@@ -81,6 +98,7 @@ pub(super) enum Event {
     /// The send from the island: bytes sent, of all.
     SendProgress(u64, u64),
     SendDone(rf_isletlan::SendResult),
+    QuickPaste(rf_win::quickpaste::Event),
 }
 
 /// A press on the island, followed until the button is let go (the pointer is read from the system, so a drag that leaves the window
@@ -166,6 +184,24 @@ pub struct Island {
     pub(super) incoming: Vec<Incoming>,
     /// Files were last dragged over the island at this time.
     drag_at: u64,
+    // ---- clipboard and notes
+    pub(super) tab: Tab,
+    pub(super) clips: History,
+    /// The pictures of the history, by key.
+    pub(super) pictures: std::collections::HashMap<u64, Arc<gpui_kit::Image>>,
+    clip_seq: u32,
+    /// The clipboard's number after the island itself wrote to it (that copy is not shown as new).
+    own_seq: u32,
+    /// "Copied" shows on the pill since then.
+    pub(super) copied_at: u64,
+    quick: Option<rf_win::quickpaste::Hook>,
+    /// Where quick paste was asked for (device px) and whether a text could be typed there.
+    paste_at: Option<(i32, i32, bool)>,
+    pub(super) notebook: Notebook,
+    /// The note open on the Notes tab and its text box.
+    pub(super) editing: Option<(u64, Entity<gpui_kit::component::input::TextareaState>)>,
+    /// The window that had the keyboard before a note was opened (it gets it back).
+    front_before: isize,
 }
 
 impl Island {
@@ -188,6 +224,7 @@ impl Island {
             View::Rest if self.rest_extras() => shape::WIDE_PILL,
             View::Rest => shape::PILL,
             View::Clock => shape::CLOCK_CARD,
+            View::Paste => shape::PASTE,
             View::Player => shape::PLAYER,
             View::Big => shape::BIG,
             View::Notice => shape::NOTICE,
@@ -212,6 +249,12 @@ impl Island {
 
     /// Turns to `view` from wherever the island is now (a click in the middle of a move turns it around without a jump).
     fn go(&mut self, view: View, cx: &mut Context<Self>) {
+        if view != View::Clock && self.editing.is_some() {
+            self.close_note(cx);
+        }
+        if view != View::Paste {
+            self.paste_at = None;
+        }
         let now = backdrop::now_ms();
         self.from = self.current(now).0;
         self.prev_view = self.view;
@@ -242,7 +285,9 @@ impl Island {
             View::Rest if self.has_music() => View::Player,
             View::Rest => View::Clock,
             View::Player => View::Big,
-            View::Clock | View::Big | View::Notice => View::Rest,
+            // (a note being written stays open on a click)
+            View::Clock if self.editing.is_some() => View::Clock,
+            View::Clock | View::Big | View::Notice | View::Paste => View::Rest,
             // (an offer waits for its buttons; a send goes on)
             View::Offer => View::Offer,
             View::Share if self.outgoing.as_ref().is_some_and(|o| o.sending()) => View::Share,
@@ -340,7 +385,9 @@ impl Island {
             self.go(v, cx);
         } else {
             let next = self.next_view();
-            self.go(next, cx);
+            if next != self.view {
+                self.go(next, cx);
+            }
         }
         cx.notify();
         false
@@ -438,6 +485,9 @@ impl Island {
 
     /// Opens the clock card whatever plays (a right click on the island).
     pub(super) fn open_clock(&mut self, cx: &mut Context<Self>) {
+        if self.editing.is_some() {
+            return;
+        }
         if self.view != View::Clock {
             self.go(View::Clock, cx);
         } else {
@@ -455,6 +505,250 @@ impl Island {
         self.notice = None;
         let v = self.rest_view();
         self.go(v, cx);
+    }
+
+    // ---- clipboard
+
+    pub(super) fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if self.editing.is_some() {
+            self.close_note(cx);
+        }
+        self.tab = tab;
+        self.away_since = None;
+        cx.notify();
+    }
+
+    /// Looks at the clipboard (every quarter second): a new copy goes into the history.
+    fn watch_clipboard(&mut self, now: u64, cx: &mut Context<Self>) {
+        if !self.s.clipboard {
+            return;
+        }
+        let seq = rf_win::clipboard::sequence();
+        if seq == self.clip_seq {
+            return;
+        }
+        self.clip_seq = seq;
+        if seq == self.own_seq || rf_win::clipboard::is_private() {
+            return;
+        }
+        let Some(item) = cx.read_from_clipboard() else { return };
+        let (mut text, mut files, mut picture) = (None, None, None);
+        for e in item.entries() {
+            match e {
+                ClipboardEntry::String(s) => text = Some(s.text().to_string()),
+                ClipboardEntry::ExternalPaths(p) => files = Some(p.paths().to_vec()),
+                ClipboardEntry::Image(i) => picture = Some(i.clone()),
+            }
+        }
+        // (files first: Explorer also puts their names as text; then a text, a picture last: a sheet's cells come with a picture of them)
+        let content = if let Some(f) = files.filter(|f| !f.is_empty()) {
+            Content::Files(f)
+        } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
+            Content::Text(t)
+        } else if let Some(p) = picture {
+            let key = p.id;
+            self.pictures.insert(key, Arc::new(p));
+            Content::Picture { key, w: 0, h: 0 }
+        } else {
+            return;
+        };
+        let at = chrono::Utc::now().timestamp_millis();
+        for gone in self.clips.add(content, at) {
+            self.pictures.remove(&gone);
+        }
+        if self.s.notifications && !self.hidden {
+            self.copied_at = now;
+        }
+        cx.notify();
+    }
+
+    /// Puts a clip back on the clipboard (the island's own write is not taken as a new copy).
+    pub(super) fn copy_clip(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        let Some(c) = self.clips.find(id).cloned() else { return false };
+        let ok = match &c.content {
+            Content::Text(t) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(t.clone()));
+                true
+            }
+            Content::Files(f) => rf_win::clipboard::set_files(windows::Win32::Foundation::HWND(self.hwnd as *mut _), f, rf_win::fileops::Transfer::Copy).is_ok(),
+            Content::Picture { key, .. } => match self.pictures.get(key) {
+                Some(p) => {
+                    cx.write_to_clipboard(ClipboardItem::new_image(p));
+                    true
+                }
+                None => false,
+            },
+        };
+        if ok {
+            self.own_seq = rf_win::clipboard::sequence();
+            self.clip_seq = self.own_seq;
+            // (it goes to the top, as a copy would put it)
+            let at = chrono::Utc::now().timestamp_millis();
+            for gone in self.clips.add(c.content, at) {
+                self.pictures.remove(&gone);
+            }
+            self.copied_at = backdrop::now_ms();
+        }
+        cx.notify();
+        ok
+    }
+
+    pub(super) fn pin_clip(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.clips.toggle_pin(id) {
+            self.save_clips();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn remove_clip(&mut self, id: u64, cx: &mut Context<Self>) {
+        let was_pinned = self.clips.find(id).is_some_and(|c| c.pinned);
+        if let Some(key) = self.clips.remove(id) {
+            self.pictures.remove(&key);
+        }
+        if was_pinned {
+            self.save_clips();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn clear_clips(&mut self, cx: &mut Context<Self>) {
+        for key in self.clips.clear_unpinned() {
+            self.pictures.remove(&key);
+        }
+        cx.notify();
+    }
+
+    fn save_clips(&self) {
+        if let Some(f) = clips::file() {
+            // (small: written at once, so nothing is lost when the island ends right after)
+            if let Some(d) = f.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            if let Err(e) = std::fs::write(&f, self.clips.pinned_json()) {
+                log::warn!("islet: cannot write {}: {e}", f.display());
+            }
+        }
+    }
+
+    // ---- quick paste
+
+    /// Quick paste follows its setting (and the clipboard's: it pastes from the history).
+    fn sync_quick_paste(&mut self) {
+        let want = self.s.clipboard && self.s.quick_paste;
+        if want && self.quick.is_none() {
+            let tx = self.events.clone();
+            self.quick = rf_win::quickpaste::start(move |e| {
+                let _ = tx.unbounded_send(Event::QuickPaste(e));
+            });
+            if self.quick.is_none() {
+                log::warn!("islet: quick paste: no mouse hook");
+            }
+        } else if !want {
+            self.quick = None;
+        }
+    }
+
+    fn on_quick_paste(&mut self, e: rf_win::quickpaste::Event, cx: &mut Context<Self>) {
+        use rf_win::quickpaste::Event as Q;
+        match e {
+            Q::Fired { x, y, text_cursor } => {
+                if self.hidden || self.editing.is_some() {
+                    return;
+                }
+                self.go(View::Paste, cx);
+                self.paste_at = Some((x, y, text_cursor));
+            }
+            Q::Pressed { x, y } => {
+                if self.view == View::Paste {
+                    let r = self.island_on_screen(backdrop::now_ms());
+                    if !(x >= r.left && x < r.right && y >= r.top && y < r.bottom) {
+                        let v = self.rest_view();
+                        self.go(v, cx);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A text picked in quick paste: copied, and pasted where the press was when a text could be typed there.
+    pub(super) fn paste_clip(&mut self, id: u64, cx: &mut Context<Self>) {
+        let at = self.paste_at.take();
+        if !self.copy_clip(id, cx) {
+            return;
+        }
+        let v = self.rest_view();
+        self.go(v, cx);
+        if let Some((x, y, true)) = at {
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(40));
+                let back = rf_win::dock::zoomwatch::pointer().map_or((x, y), |(px, py, _)| (px, py));
+                rf_win::quickpaste::click_at((x, y), back);
+                std::thread::sleep(Duration::from_millis(60));
+                rf_win::quickpaste::ctrl_v();
+            });
+        }
+    }
+
+    // ---- notes
+
+    fn save_notes(&self) {
+        if let Some(f) = notes::file() {
+            // (small: written at once, so nothing is lost when the island ends right after)
+            if let Some(d) = f.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            if let Err(e) = std::fs::write(&f, self.notebook.to_json()) {
+                log::warn!("islet: cannot write {}: {e}", f.display());
+            }
+        }
+    }
+
+    /// Opens a note (a new one when `id` is `None`) to write in: the island takes the keyboard.
+    pub(super) fn open_note(&mut self, id: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing.is_some() {
+            self.close_note(cx);
+        }
+        let now = chrono::Utc::now().timestamp_millis();
+        let id = id.unwrap_or_else(|| self.notebook.add(now));
+        let text = self.notebook.get(id).map(|n| n.text.clone()).unwrap_or_default();
+        let state = cx.new(|cx| {
+            let mut st = gpui_kit::component::input::TextareaState::new(window, cx).rows(6);
+            st.set_value(text, window, cx);
+            st
+        });
+        self.front_before = rf_win::window::foreground();
+        rf_win::window::bring_to_front_quietly(self.hwnd);
+        state.update(cx, |st, cx| st.focus(window, cx));
+        self.editing = Some((id, state));
+        self.away_since = None;
+        cx.notify();
+    }
+
+    /// Closes the note being written: its text is kept (an empty note goes), and the keyboard goes back.
+    pub(super) fn close_note(&mut self, cx: &mut Context<Self>) {
+        let Some((id, state)) = self.editing.take() else { return };
+        let text = state.read(cx).value().to_string();
+        self.notebook.set(id, &text, chrono::Utc::now().timestamp_millis());
+        self.save_notes();
+        if self.front_before != 0 && self.front_before != self.hwnd {
+            rf_win::dock::panel::give_back(self.front_before);
+        }
+        self.front_before = 0;
+        cx.notify();
+    }
+
+    pub(super) fn delete_note(&mut self, cx: &mut Context<Self>) {
+        if let Some((id, _)) = &self.editing {
+            let id = *id;
+            self.editing = None;
+            self.notebook.remove(id);
+            self.save_notes();
+            if self.front_before != 0 && self.front_before != self.hwnd {
+                rf_win::dock::panel::give_back(self.front_before);
+            }
+            self.front_before = 0;
+        }
+        cx.notify();
     }
 
     // ---- files on the network
@@ -746,6 +1040,7 @@ impl Island {
     fn on_event(&mut self, e: Event, cx: &mut Context<Self>) {
         match e {
             Event::Lan(e) => self.on_lan(e, cx),
+            Event::QuickPaste(e) => self.on_quick_paste(e, cx),
             Event::SendProgress(done, total) => {
                 if let Some(o) = self.outgoing.as_mut() {
                     o.done = done;
@@ -845,6 +1140,10 @@ impl Island {
             Some(Notice::LowBattery(..)) if now.saturating_sub(self.notice_since) > 8000 && self.view == View::Notice => self.dismiss_notice(cx),
             _ => {}
         }
+        self.watch_clipboard(now, cx);
+        if self.copied_at != 0 && now.saturating_sub(self.copied_at) < 1600 && self.view == View::Rest {
+            cx.notify();
+        }
         // files: a drag that left without a drop, a send that ended, an offer's card that has had its time
         if self.view == View::Share
             && let Some(o) = &self.outgoing
@@ -890,6 +1189,7 @@ impl Island {
         }
         let share_holds = match self.view {
             View::Offer => true,
+            View::Clock => self.editing.is_some(),
             View::Share => self.outgoing.as_ref().is_none_or(|o| o.to.is_some() || o.files.is_empty()),
             _ => false,
         };
@@ -902,6 +1202,13 @@ impl Island {
                 (false, Some(t)) if now.saturating_sub(t) >= wait => self.go(View::Rest, cx),
                 _ => {}
             }
+        }
+    }
+
+    /// The pinned clips and the notes, from disk.
+    fn restore_clips(&mut self) {
+        if let Some(json) = clips::file().and_then(|f| std::fs::read_to_string(f).ok()) {
+            self.clips.restore(&json);
         }
     }
 
@@ -937,6 +1244,12 @@ impl Island {
             self.view = View::Rest;
         }
         self.start_batteries();
+        self.sync_quick_paste();
+        if !self.s.clipboard {
+            self.clips = History::default();
+            self.pictures.clear();
+            self.restore_clips();
+        }
         if let Some(lan) = &self.lan {
             lan.set_receiving(self.s.lan_receive);
         }
@@ -1123,7 +1436,20 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         outgoing: None,
         incoming: Vec::new(),
         drag_at: 0,
+        tab: Tab::Clock,
+        clips: History::default(),
+        pictures: Default::default(),
+        clip_seq: rf_win::clipboard::sequence(),
+        own_seq: 0,
+        copied_at: 0,
+        quick: None,
+        paste_at: None,
+        notebook: notes::file().and_then(|f| std::fs::read_to_string(f).ok()).map(|j| Notebook::from_json(&j)).unwrap_or_default(),
+        editing: None,
+        front_before: 0,
     };
+    me.restore_clips();
+    me.sync_quick_paste();
     if s.music {
         me.start_music();
     }
@@ -1241,7 +1567,10 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                 match control::parse_command(&line) {
                     Command::Stop => {
                         log::info!("islet: told to stop");
-                        cx.update(|cx| view.update(cx, |me, _| me.stop_lan()));
+                        cx.update(|cx| view.update(cx, |me, cx| {
+                            me.close_note(cx);
+                            me.stop_lan();
+                        }));
                         glass.borrow_mut().release();
                         cx.update(|cx| cx.quit());
                         break;
@@ -1261,7 +1590,10 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                         });
                         if off {
                             log::info!("islet: the switch went off");
-                            cx.update(|cx| view.update(cx, |me, _| me.stop_lan()));
+                            cx.update(|cx| view.update(cx, |me, cx| {
+                            me.close_note(cx);
+                            me.stop_lan();
+                        }));
                             glass.borrow_mut().release();
                             cx.update(|cx| cx.quit());
                             break;
