@@ -7,6 +7,7 @@ Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfil
 - **Icon ở khay hệ thống (góc phải thanh taskbar):** khi đảo đang chạy sẽ có icon "Rustyfiles Islet". Bấm vào icon để mở Rustyfiles. Chuột phải có các mục **Mở Rustyfiles**, **Cài đặt Islet** và **Thoát**. Thoát sẽ tắt hết: cửa sổ Rustyfiles, Dock và đảo. Nếu bạn đã bật chế độ chạy nền của Rustyfiles (khi đó Rustyfiles có icon riêng ở khay) thì icon của đảo tự ẩn đi, để khay chỉ còn một icon.
 - **Đảo đổi nền theo Dock:** bật "Solid background" (nền đơn màu) trong Settings > Dock thì đảo và các bong bóng cũng chuyển sang nền đơn màu ngay, tắt thì về lại kính. Chế độ hiệu năng của Dock cũng vậy.
 - **Dock: chuột phải vào thùng rác** giờ có menu gồm **Mở** (mở thùng rác trong Rustyfiles) và **Dọn sạch Thùng rác** (Windows hỏi xác nhận trước khi xoá). Xoá xong thì icon thùng rác tự đổi sang hình trống.
+- Bỏ giờ hiện tại trên viên nhạc (thêm ở 0.6.1), viên nhạc trở lại như cũ: ảnh bìa, tên bài, cột nhạc.
 
 ## Islet 0.6.1 (04/12/2026), trên rustyfiles 1.1.0
 

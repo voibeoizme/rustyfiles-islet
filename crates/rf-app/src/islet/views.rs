@@ -851,9 +851,7 @@ fn music_pill(me: &Island, size: Size, look: Look, now: u64, window: &mut Window
     let art = 24. * k;
     let pad = 7. * k;
     let bars_w = 4. * 3. * k + 3. * 2. * k;
-    // the time stays on the pill while music plays
-    let time_w = 38. * k;
-    let text_w = (size.w - 2. * pad - art - bars_w - 30. * k - 6. * k - time_w).max(10.);
+    let text_w = (size.w - 2. * pad - art - bars_w - 20. * k - 6. * k).max(10.);
     h_flex()
         .size_full()
         .px(px(pad))
@@ -862,7 +860,6 @@ fn music_pill(me: &Island, size: Size, look: Look, now: u64, window: &mut Window
         .child(art_box(me, art, 7. * k, look, now, false))
         .child(marquee(window, &title, text_w, 13. * k, true, look.text, now.saturating_sub(me.track_since)))
         .child(bars(k, look.effect, playing, now).ml(px(6. * k)))
-        .child(div().w(px(time_w)).flex_shrink_0().text_size(px(12.5 * k)).text_color(look.dim).whitespace_nowrap().child(me.time.clone()))
 }
 
 /// A bubble beside the pill (`acts.rs`): the cover for the music, what is left or counted for a timer or a stopwatch. A click puts it
