@@ -251,6 +251,14 @@ pub(crate) fn entries() -> Vec<Entry> {
             Switch(|s| s.islet.lan_receive, |s, v| s.islet.lan_receive = v),
         ),
         e(
+            "islet-downloads",
+            Sharing,
+            L::FileDown,
+            t!("Download progress"),
+            t!("While HyperDownload downloads, the island shows the file, the percent and the size done of the whole, and says when it ends. Beside music or a timer it waits in a bubble."),
+            Switch(|s| s.islet.downloads, |s, v| s.islet.downloads = v),
+        ),
+        e(
             "islet-device-name",
             Sharing,
             L::Monitor,

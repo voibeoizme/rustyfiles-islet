@@ -89,6 +89,8 @@ pub struct IsletSettings {
     pub lan_receive: bool,
     /// The name other devices see this PC by (empty: the computer's name).
     pub device_name: String,
+    /// HyperDownload's downloads on the island: their progress, and a notice when one ends.
+    pub downloads: bool,
     // ---- capture
     pub screenshot: bool,
     pub recording: bool,
@@ -123,6 +125,7 @@ impl Default for IsletSettings {
             quick_paste: true,
             lan_receive: true,
             device_name: String::new(),
+            downloads: true,
             screenshot: true,
             recording: true,
             record_area: RecordArea::Region,

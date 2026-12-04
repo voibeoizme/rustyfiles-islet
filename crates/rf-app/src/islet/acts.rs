@@ -1,6 +1,6 @@
 //! What runs on the island at the same time (Islet's rule: ONE main island and at most two bubbles beside it). Pure and tested.
 //!
-//! A running timer, a running stopwatch and the music are the island's activities. The first one (in that order, or the one the user
+//! A running timer, a running stopwatch, the music and the downloads are the island's activities. The first one (in that order, or the one the user
 //! put there by clicking its bubble) is the pill; the others are small bubbles beside it, the first on the right, the second on the
 //! left. A click on a bubble swaps it with the pill. So music never hides a timer that is running.
 
@@ -10,6 +10,8 @@ pub enum Act {
     Timer,
     Stopwatch,
     Music,
+    /// HyperDownload's downloads (after the others: beside music or a clock it is a bubble).
+    Download,
 }
 
 /// The bubbles beside the pill at most.

@@ -2726,5 +2726,13 @@
  "55b3f622": "Tên thiết bị",
  "e402b923": "Để trống để dùng tên máy tính.",
  "c95a76fb": "Tên máy này",
- "b6c22dce": "Tên mà điện thoại và máy tính khác thấy khi gửi file cho bạn hoặc nhận file từ bạn."
+ "b6c22dce": "Tên mà điện thoại và máy tính khác thấy khi gửi file cho bạn hoặc nhận file từ bạn.",
+ "36a229f0": "Đã tải xong",
+ "651f8669": "Tải không được",
+ "3ee74090": "file",
+ "539307de": "Đang tải",
+ "de281feb": "Đã tạm dừng",
+ "9bb31bf5": "file nữa trong Rustyfiles",
+ "463bdf24": "Tiến trình tải xuống",
+ "17ffe9a1": "Khi HyperDownload đang tải, đảo hiện tên file, phần trăm và dung lượng đã tải trên tổng, và báo khi tải xong. Nếu nhạc hoặc đồng hồ đang chạy, việc tải thu vào bong bóng bên cạnh."
 }

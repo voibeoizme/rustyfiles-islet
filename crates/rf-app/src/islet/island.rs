@@ -75,6 +75,8 @@ pub(super) enum View {
     Paste,
     /// A phone without Islet: the QR code of the page that takes or gives files (`phone.rs`).
     Phone,
+    /// HyperDownload's downloads: each one's progress, pause and cancel.
+    Downloads,
 }
 
 /// The phone's card: the page's server, its QR code and what the phone did.
@@ -122,6 +124,8 @@ pub(super) enum Notice {
     Link { wifi: bool, name: String, up: bool },
     /// A battery at 15 % or less: the device's name (`None`: this PC) and the percent.
     LowBattery(Option<String>, u8),
+    /// A download ended (`ok`) or failed: its name and file.
+    Download { name: String, path: Option<std::path::PathBuf>, ok: bool },
 }
 
 impl Notice {
@@ -242,8 +246,6 @@ pub struct Island {
     pub(super) bt_batteries: Vec<(String, u8)>,
     /// The low-battery card was shown for this battery (the PC's is ""), until it is charged above the line.
     low_told: std::collections::HashMap<String, bool>,
-    /// A redraw is booked (the bars, the marquee and the progress move ~30 times a second while music shows).
-    ticking: bool,
     // ---- files on the network
     lan: Option<rf_isletlan::Service>,
     pub(super) peers: Vec<rf_isletlan::Peer>,
@@ -283,6 +285,11 @@ pub struct Island {
     pub(super) rest_w: f32,
     /// The music's beat now, 0 to 1 (the output's level, falling slowly): the bars and the progress bar bounce with it.
     pub(super) beat: f32,
+    beat_at: u64,
+    /// HyperDownload's downloads now, and what its thread last read (`watch_downloads`).
+    pub(super) downloads: Vec<super::downloads::Dl>,
+    dl_feed: Arc<std::sync::Mutex<DlFeed>>,
+    dl_on: Arc<std::sync::atomic::AtomicBool>,
     /// Notes open in windows of their own (`note_window.rs`).
     note_windows: Vec<(u64, AnyWindowHandle)>,
 }
@@ -304,6 +311,7 @@ impl Island {
     pub(super) fn size_of(&self, view: View) -> Size {
         match view {
             View::Rest if self.main_act() == Some(Act::Music) => shape::MUSIC_PILL,
+            View::Rest if self.main_act() == Some(Act::Download) => shape::DOWNLOAD_PILL,
             // (as wide as what it shows: measured as it is drawn, `views::time_pill_width`)
             View::Rest if self.rest_extras() => Size::new(if self.rest_w > 0. { self.rest_w } else { shape::WIDE_PILL.w }, shape::WIDE_PILL.h, shape::WIDE_PILL.r),
             View::Rest => shape::PILL,
@@ -319,6 +327,7 @@ impl Island {
             View::Offer if self.incoming.first().is_some_and(|i| i.state == InState::Asking) => shape::OFFER,
             View::Offer => shape::NOTICE,
             View::Phone => shape::PHONE,
+            View::Downloads => shape::downloads_card(self.downloads.len()),
         }
         .at(self.k)
     }
@@ -339,6 +348,9 @@ impl Island {
         }
         if self.has_music() {
             v.push(Act::Music);
+        }
+        if self.s.downloads && !self.downloads.is_empty() {
+            v.push(Act::Download);
         }
         v
     }
@@ -480,11 +492,12 @@ impl Island {
     fn next_view(&self) -> View {
         match self.view {
             View::Rest if self.main_act() == Some(Act::Music) => View::Player,
+            View::Rest if self.main_act() == Some(Act::Download) => View::Downloads,
             View::Rest => View::Clock,
             View::Player => View::Big,
             // (a note being written stays open on a click)
             View::Clock | View::Big if self.editing.is_some() => self.view,
-            View::Clock | View::Big | View::Notice | View::Paste => View::Rest,
+            View::Clock | View::Big | View::Notice | View::Paste | View::Downloads => View::Rest,
             // (an offer waits for its buttons; a send goes on)
             View::Offer => View::Offer,
             View::Share if self.outgoing.as_ref().is_some_and(|o| o.sending()) => View::Share,
@@ -643,22 +656,6 @@ impl Island {
         cx.notify();
     }
 
-    /// Books a redraw in about 33 ms (the bars, the running title and the progress move while music shows). One at a time.
-    pub(super) fn tick_soon(&mut self, cx: &mut Context<Self>) {
-        if self.ticking {
-            return;
-        }
-        self.ticking = true;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(33)).await;
-            let _ = this.update(cx, |me, cx| {
-                me.ticking = false;
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     // ---- the clock card's timer and stopwatch
 
     pub(super) fn timer_add(&mut self, minutes: u64, cx: &mut Context<Self>) {
@@ -806,6 +803,85 @@ impl Island {
         let last = wifi.into_iter().map(|(n, up)| (true, n, up)).chain(bt.into_iter().map(|(n, up)| (false, n, up))).last();
         if let Some((wifi, name, up)) = last {
             self.show_notice(Notice::Link { wifi, name, up }, cx);
+        }
+    }
+
+    // ---- downloads
+
+    /// What the downloads' thread read: the list (the pill, the bubble, the card follow it) and the downloads that ended (a notice).
+    fn check_downloads(&mut self, cx: &mut Context<Self>) {
+        let (list, ended) = {
+            let Ok(mut f) = self.dl_feed.lock() else { return };
+            if !f.fresh {
+                return;
+            }
+            f.fresh = false;
+            (f.list.clone(), std::mem::take(&mut f.ended))
+        };
+        let had = !self.downloads.is_empty();
+        self.downloads = list;
+        if !self.s.downloads {
+            self.downloads.clear();
+        }
+        if self.view == View::Downloads && self.downloads.is_empty() {
+            let v = self.rest_view();
+            self.go(v, cx);
+        } else if had != !self.downloads.is_empty() || matches!(self.view, View::Rest | View::Downloads) {
+            self.retarget(cx);
+        }
+        if self.s.downloads
+            && let Some(e) = ended.into_iter().last()
+            && !self.hidden
+            && matches!(self.view, View::Rest | View::Notice)
+            && self.press.is_none()
+        {
+            self.show_notice(Notice::Download { name: e.name, path: e.path, ok: e.ok }, cx);
+        }
+        cx.notify();
+    }
+
+    /// Pause, resume or cancel a download (`aria2.pause`, `unpause`, `remove`), off the UI thread.
+    pub(super) fn download_do(&mut self, gid: String, what: &'static str, cx: &mut Context<Self>) {
+        // (shown at once; the add-on's answer follows on the next look)
+        if let Some(d) = self.downloads.iter_mut().find(|d| d.gid == gid) {
+            match what {
+                "aria2.pause" => d.paused = true,
+                "aria2.unpause" => d.paused = false,
+                _ => {}
+            }
+        }
+        if what == "aria2.remove" {
+            self.downloads.retain(|d| d.gid != gid);
+            if self.downloads.is_empty() && self.view == View::Downloads {
+                let v = self.rest_view();
+                self.go(v, cx);
+            } else {
+                self.retarget(cx);
+            }
+        }
+        std::thread::spawn(move || {
+            if let Some(rpc) = crate::hyperdownload::running()
+                && let Err(e) = rpc.call(what, vec![serde_json::json!(gid)])
+            {
+                log::warn!("islet: {what} {gid}: {e}");
+            }
+        });
+        cx.notify();
+    }
+
+    /// Shows a downloaded file in rustyfiles (and the notice goes).
+    pub(super) fn show_download(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        show_in_rustyfiles(path);
+        if matches!(self.notice, Some(Notice::Download { .. })) {
+            self.dismiss_notice(cx);
+        }
+    }
+
+    /// Opens a downloaded file with its program (and the notice goes).
+    pub(super) fn open_download(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        cx.open_with_system(&path);
+        if matches!(self.notice, Some(Notice::Download { .. })) {
+            self.dismiss_notice(cx);
         }
     }
 
@@ -1769,6 +1845,7 @@ impl Island {
         self.check_alarms(cx);
         self.check_reminders(cx);
         self.check_links(now, cx);
+        self.check_downloads(cx);
         match &self.notice {
             // the timer's notice chimes every 2 s for a minute, until it is clicked
             Some(n) if n.rings() => {
@@ -1779,6 +1856,7 @@ impl Island {
             }
             Some(Notice::LowBattery(..)) if now.saturating_sub(self.notice_since) > 8000 && self.view == View::Notice => self.dismiss_notice(cx),
             Some(Notice::Link { .. }) if now.saturating_sub(self.notice_since) > 3000 && self.view == View::Notice => self.dismiss_notice(cx),
+            Some(Notice::Download { .. }) if now.saturating_sub(self.notice_since) > 7000 && self.view == View::Notice => self.dismiss_notice(cx),
             _ => {}
         }
         self.watch_clipboard(now, cx);
@@ -1975,6 +2053,7 @@ impl Island {
             b.placed = b.placed.map(|(r, shown)| (Rect::from_xywh(r.left, r.top, 0, 0), shown));
         }
         let capture_was = self.s.in_capture;
+        self.dl_on.store(s.downloads, Ordering::Relaxed);
         self.s = s;
         if capture_was != self.s.in_capture {
             self.apply_capture(cx);
@@ -2054,15 +2133,19 @@ impl Render for Island {
                 })
                 .detach();
         }
-        // music on the screen moves by itself (bars, running title, progress): about 30 frames a second, and none while hidden
+        // music on the screen moves by itself (bars, running title, progress): drawn at the screen's rate, frame after frame (a running
+        // title asks for its frames itself, `views::marquee`), and none while hidden
         if !self.hidden && !self.tucked && self.has_music() && (self.playing() || self.view != View::Rest) {
-            self.tick_soon(cx);
+            window.request_animation_frame();
         }
         self.sync_bubbles(f, now, cx);
         // the beat: the output's peak, boosted for quiet music, and falling off smoothly between the peaks
+        // (it falls off by time, not by frame: the same at any frame rate)
+        let dt = now.saturating_sub(self.beat_at).min(200) as f32;
+        self.beat_at = now;
         self.beat = if !self.hidden && self.playing() && self.has_music() {
             let level = rf_win::sysstatus::audio::output_level().sqrt();
-            level.max(self.beat * 0.82)
+            level.max(self.beat * 0.82f32.powf(dt / 33.0))
         } else {
             0.
         };
@@ -2099,6 +2182,86 @@ fn art_image(a: &Artwork) -> Option<(Arc<RenderImage>, Hsla)> {
 }
 
 /// Shows a file in rustyfiles (its folder, with it selected): the running rustyfiles is asked first, else one is started.
+/// What the downloads' thread hands the island.
+#[derive(Default)]
+struct DlFeed {
+    list: Vec<super::downloads::Dl>,
+    ended: Vec<super::downloads::Ended>,
+    /// Something new since the island last looked.
+    fresh: bool,
+}
+
+/// The downloads' thread: asks HyperDownload (only when it runs: it is never started from here) what it downloads, twice a second
+/// while something does, every two seconds otherwise; and how each download that left the list ended.
+fn watch_downloads(feed: Arc<std::sync::Mutex<DlFeed>>, on: Arc<std::sync::atomic::AtomicBool>) {
+    use super::downloads as dl;
+    use serde_json::json;
+    std::thread::Builder::new()
+        .name("islet-downloads".into())
+        .spawn(move || {
+            let mut rpc: Option<crate::hyperdownload::Rpc> = None;
+            let mut last: Vec<dl::Dl> = Vec::new();
+            let mut looked_for = Instant::now() - Duration::from_secs(60);
+            loop {
+                // (the island has gone: the thread ends with it)
+                if Arc::strong_count(&feed) == 1 {
+                    return;
+                }
+                if !on.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(dl::LOOK_IDLE_MS));
+                    continue;
+                }
+                if rpc.is_none() && looked_for.elapsed() >= Duration::from_secs(3) {
+                    looked_for = Instant::now();
+                    rpc = crate::hyperdownload::running();
+                }
+                let now = match &rpc {
+                    Some(r) => {
+                        let keys = json!(dl::KEYS);
+                        let active = r.call("aria2.tellActive", vec![keys.clone()]);
+                        let waiting = r.call("aria2.tellWaiting", vec![json!(0), json!(dl::WAITING_MAX), keys]);
+                        match (active, waiting) {
+                            (Ok(a), Ok(w)) => Some(dl::list(&a, &w)),
+                            _ => None,
+                        }
+                    }
+                    None => None,
+                };
+                let Some(now) = now else {
+                    // (the add-on closed: its downloads are gone from the island, without a notice)
+                    rpc = None;
+                    if !last.is_empty() {
+                        last.clear();
+                        if let Ok(mut f) = feed.lock() {
+                            f.list.clear();
+                            f.fresh = true;
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(dl::LOOK_IDLE_MS));
+                    continue;
+                };
+                let ended: Vec<dl::Ended> = dl::gone(&last, &now)
+                    .into_iter()
+                    .filter_map(|d| {
+                        let status = rpc.as_ref().and_then(|r| r.call("aria2.tellStatus", vec![json!(d.gid), json!(dl::KEYS)]).ok());
+                        dl::ended(d, status.as_ref())
+                    })
+                    .collect();
+                if now != last || !ended.is_empty() {
+                    if let Ok(mut f) = feed.lock() {
+                        f.list = now.clone();
+                        f.ended.extend(ended);
+                        f.fresh = true;
+                    }
+                }
+                let busy = !now.is_empty();
+                last = now;
+                std::thread::sleep(Duration::from_millis(if busy { dl::LOOK_BUSY_MS } else { dl::LOOK_IDLE_MS }));
+            }
+        })
+        .ok();
+}
+
 fn show_in_rustyfiles(path: std::path::PathBuf) {
     std::thread::spawn(move || {
         let p = path.display().to_string();
@@ -2293,7 +2456,6 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         battery: BatterySnapshot::default(),
         bt_batteries: Vec::new(),
         low_told: Default::default(),
-        ticking: false,
         lan: None,
         peers: Vec::new(),
         outgoing: None,
@@ -2318,6 +2480,10 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         rest_w: 0.,
         note_windows: Vec::new(),
         beat: 0.,
+        beat_at: 0,
+        downloads: Vec::new(),
+        dl_feed: Default::default(),
+        dl_on: Arc::new(std::sync::atomic::AtomicBool::new(s.downloads)),
     };
     me.restore_clips();
     me.restore_place();
@@ -2327,6 +2493,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     }
     me.start_batteries();
     me.start_lan();
+    watch_downloads(me.dl_feed.clone(), me.dl_on.clone());
     let (city, location) = {
         let all = cx.global::<Settings>();
         (all.dock_weather_city.clone(), all.dock_weather_location)

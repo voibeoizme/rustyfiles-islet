@@ -112,6 +112,7 @@ fn content(me: &mut Island, view: View, f: Size, g: [f32; 4], a: f32, current: b
     let inner = match view {
         View::Rest if me.copied_at != 0 && now.saturating_sub(me.copied_at) < 1500 => copied_pill(me, look),
         View::Rest if me.main_act() == Some(Act::Music) => music_pill(me, size, look, now, window),
+        View::Rest if me.main_act() == Some(Act::Download) => download_pill(me, size, look, now, window),
         View::Rest => {
             if me.rest_extras() {
                 let need = time_pill_width(me, window, now) / k;
@@ -133,6 +134,7 @@ fn content(me: &mut Island, view: View, f: Size, g: [f32; 4], a: f32, current: b
         View::Share => share_card(me, size, look, cx),
         View::Offer => offer_card(me, size, look, cx),
         View::Phone => phone_card(me, size, look, cx),
+        View::Downloads => downloads_card(me, size, look, now, window, cx),
         View::Player => {
             let pad = 18. * k;
             if current {
@@ -400,6 +402,12 @@ fn notice(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island
             t!("Low battery").to_string(),
             gpui_kit::rgb(0xFF453A).into(),
         ),
+        Some(Notice::Download { name, ok, .. }) => (
+            if *ok { L::CircleCheck } else { L::TriangleAlert },
+            name.clone(),
+            if *ok { t!("Downloaded") } else { t!("The download failed") }.to_string(),
+            if *ok { gpui_kit::rgb(0x30D158).into() } else { gpui_kit::rgb(0xFF453A).into() },
+        ),
         None => (L::Bell, String::new(), String::new(), look.text),
     };
     // the timer's bell swings while it rings
@@ -418,6 +426,13 @@ fn notice(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island
                 .child(div().text_size(px(15. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(title))
                 .child(div().text_size(px(12. * k)).text_color(look.dim).whitespace_nowrap().child(detail)),
         );
+    if let Some(Notice::Download { path: Some(path), ok: true, .. }) = &me.notice {
+        let (open, show) = (path.clone(), path.clone());
+        return out
+            .child(div().flex_1())
+            .child(text_button("islet-dl-open", t!("Open").to_string(), false, look, k, cx, move |me, cx| me.open_download(open.clone(), cx)))
+            .child(text_button("islet-dl-show", t!("Show").to_string(), true, look, k, cx, move |me, cx| me.show_download(show.clone(), cx)));
+    }
     let reminder = matches!(me.notice, Some(Notice::Reminder { .. }));
     if !rings && !reminder {
         return out;
@@ -1173,6 +1188,136 @@ fn music_pill(me: &Island, size: Size, look: Look, now: u64, window: &mut Window
         .child(bars(k, look.effect, playing, me.beat, now).ml(px(4. * k)))
 }
 
+/// The pill while HyperDownload downloads: the icon, the file's name (scrolling when long) over its bar, then the percent and the size
+/// done of the whole ("45% · 120.0 MB / 260.0 MB"); several downloads as one ("3 files").
+fn download_pill(me: &Island, size: Size, look: Look, now: u64, window: &mut Window) -> Div {
+    let k = me.k;
+    let Some((name, done, total, _)) = super::downloads::total(&me.downloads, &t!("files")) else { return div() };
+    let paused = me.downloads.iter().all(|d| d.paused);
+    let pad = 12. * k;
+    let gap = 9. * k;
+    let fs = 12. * k;
+    let icon = 22. * k;
+    let right = format!("{} · {}", super::downloads::percent_text(done, total), super::downloads::bytes_text(done, total));
+    let right_w = text_width(window, &right, 11. * k, false) + 2. * k;
+    let text_w = (size.w - 2. * pad - icon - right_w - 2. * gap).max(10.);
+    let fraction = if total == 0 { 0.0 } else { (done as f64 / total as f64) as f32 };
+    h_flex()
+        .size_full()
+        .px(px(pad))
+        .gap(px(gap))
+        .items_center()
+        .child(
+            div()
+                .flex_shrink_0()
+                .size(px(icon))
+                .rounded_full()
+                .bg(alpha(look.effect, 0.2))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(if paused { L::Pause } else { L::Download }).size(px(13. * k)).text_color(look.effect)),
+        )
+        .child(
+            v_flex()
+                .w(px(text_w))
+                .gap(px(3. * k))
+                .child(marquee(window, &name, text_w, fs, true, look.text, now.saturating_sub(me.track_since)))
+                .child(thin_bar(text_w, fraction, k * 0.75, look)),
+        )
+        .child(div().flex_shrink_0().w(px(right_w)).text_size(px(11. * k)).text_color(look.dim).whitespace_nowrap().child(right))
+}
+
+/// The downloads' card: each download with its bar, percent, size, speed and the time left; pause or resume, cancel.
+fn downloads_card(me: &Island, size: Size, look: Look, now: u64, window: &mut Window, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let pad = 18. * k;
+    let iw = size.w - 2. * pad;
+    let b = 28. * k;
+    let all = super::downloads::total(&me.downloads, &t!("files"));
+    let head_right = all.as_ref().map(|(_, done, total, speed)| {
+        let mut s = super::downloads::percent_text(*done, *total);
+        if *speed > 0 {
+            s = format!("{s} · {}/s", super::share::size_text(*speed));
+        }
+        s
+    });
+    let head = h_flex()
+        .w(px(iw))
+        .h(px(40. * k))
+        .gap(px(8. * k))
+        .items_center()
+        .child(Icon::new(L::Download).size(px(16. * k)).text_color(look.effect))
+        .child(div().text_size(px(14. * k)).font_weight(gpui::FontWeight::SEMIBOLD).child(t!("Downloads").to_string()))
+        .child(div().flex_1())
+        .children(head_right.map(|s| div().text_size(px(12. * k)).text_color(look.dim).whitespace_nowrap().child(s)));
+    let mut list = v_flex().w(px(iw)).gap(px(4. * k));
+    let name_w = iw - 2. * b - 16. * k;
+    for (i, d) in me.downloads.iter().take(shape::DOWNLOAD_ROWS).enumerate() {
+        let mut line = format!("{} · {}", super::downloads::percent_text(d.done, d.total), super::downloads::bytes_text(d.done, d.total));
+        if d.paused {
+            line = format!("{line} · {}", t!("Paused"));
+        } else {
+            if d.speed > 0 {
+                line = format!("{line} · {}/s", super::share::size_text(d.speed));
+            }
+            if let Some(left) = super::downloads::left_text(d.done, d.total, d.speed) {
+                line = format!("{line} · {left}");
+            }
+        }
+        let (g1, g2) = (d.gid.clone(), d.gid.clone());
+        let paused = d.paused;
+        list = list.child(
+            h_flex()
+                .id(("islet-dl-row", i))
+                .w(px(iw))
+                .h(px(56. * k))
+                .gap(px(8. * k))
+                .items_center()
+                .child(
+                    v_flex()
+                        .w(px(name_w))
+                        .gap(px(4. * k))
+                        .child(marquee(window, &d.name, name_w, 13. * k, true, look.text, now.saturating_sub(me.track_since)))
+                        .child(thin_bar(name_w, d.fraction(), k, look))
+                        .child(div().text_size(px(11. * k)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(line)),
+                )
+                .child(div().flex_1())
+                .child(button_i(("islet-dl-pause", i), if paused { L::Play } else { L::Pause }, b, look, cx, move |me, cx| {
+                    me.download_do(g1.clone(), if paused { "aria2.unpause" } else { "aria2.pause" }, cx)
+                }))
+                .child(button_i(("islet-dl-cancel", i), L::X, b, look, cx, move |me, cx| me.download_do(g2.clone(), "aria2.remove", cx))),
+        );
+    }
+    if me.downloads.len() > shape::DOWNLOAD_ROWS {
+        list = list.child(div().text_size(px(11. * k)).text_color(look.dim).child(format!("+{} {}", me.downloads.len() - shape::DOWNLOAD_ROWS, t!("more in Rustyfiles"))));
+    }
+    v_flex().w(px(size.w)).h(px(size.h)).px(px(pad)).py(px(6. * k)).child(head).child(list)
+}
+
+/// A round icon button of a list (its id with the row's number).
+fn button_i(id: (&'static str, usize), icon: L, size: f32, look: Look, cx: &mut Context<Island>, on: impl Fn(&mut Island, &mut Context<Island>) + 'static) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .size(px(size))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|s| s.bg(look.hover))
+        .child(Icon::new(icon).size(px(size * 0.5)).text_color(look.text))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |me, _, _, cx| {
+                cx.stop_propagation();
+                on(me, cx);
+                cx.notify();
+            }),
+        )
+}
+
 /// A bubble beside the pill (`acts.rs`), round: in the middle the cover for the music, the timer's or the stopwatch's symbol; around
 /// it a ring of light that runs as the time does (the song's progress, what is left of the timer, the stopwatch's seconds). A click
 /// puts it on the pill.
@@ -1203,6 +1348,7 @@ pub(super) fn bubble(me: &Island, act: Act, size: Size, pal: Palette, fallback: 
         Act::Timer if me.timer.set_ms > 0 => me.timer.left(now) as f32 / me.timer.set_ms as f32,
         Act::Timer => 0.0,
         Act::Stopwatch => (me.stopwatch.shown(now) % 60_000) as f32 / 60_000.0,
+        Act::Download => super::downloads::total(&me.downloads, "").map_or(0.0, |(_, done, total, _)| if total == 0 { 0.0 } else { (done as f64 / total as f64) as f32 }),
     };
     let inner = size.h - 2. * (inset + stroke + 2. * k);
     let glyph = size.h * 0.42;
@@ -1211,6 +1357,7 @@ pub(super) fn bubble(me: &Island, act: Act, size: Size, pal: Palette, fallback: 
         // Lucide's timer face sits 2/24 below the middle of its box (the knob is on top): lift it so the face is centred in the ring
         Act::Timer => Icon::new(L::Timer).size(px(glyph)).relative().top(px(-glyph * 2. / 24.)).text_color(look.effect).into_any_element(),
         Act::Stopwatch => Icon::new(L::Watch).size(px(glyph)).text_color(look.effect).into_any_element(),
+        Act::Download => Icon::new(L::Download).size(px(glyph)).text_color(look.effect).into_any_element(),
     };
     // the ring and what it holds are centred on the same box: the whole bubble, whatever size its window ends up
     let holder = div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(middle);
@@ -1514,6 +1661,26 @@ fn text_width(window: &Window, text: &str, size: f32, bold: bool) -> f32 {
     if text.is_empty() {
         return 0.0;
     }
+    // (measured once a text, size and weight: the running title is drawn at every frame)
+    thread_local! {
+        static WIDTHS: std::cell::RefCell<std::collections::HashMap<(String, u32, bool), f32>> = Default::default();
+    }
+    let key = (text.to_string(), size.to_bits(), bold);
+    if let Some(w) = WIDTHS.with(|m| m.borrow().get(&key).copied()) {
+        return w;
+    }
+    let w = measure(window, text, size, bold);
+    WIDTHS.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() > 256 {
+            m.clear();
+        }
+        m.insert(key, w);
+    });
+    w
+}
+
+fn measure(window: &Window, text: &str, size: f32, bold: bool) -> f32 {
     let mut font = window.text_style().font();
     if bold {
         font.weight = gpui::FontWeight::SEMIBOLD;
@@ -1534,7 +1701,9 @@ fn marquee(window: &Window, text: &str, w: f32, size: f32, bold: bool, color: Hs
         return style(div().w(px(w)).overflow_hidden()).child(text.to_string()).into_any_element();
     }
     let gap = size * 2.5;
-    let off = shape::marquee_offset(tw, gap, 30.0 * size / 14.0, ms);
+    let off = shape::marquee_offset(tw, gap, 32.0 * size / 14.0, ms);
+    // a running text is drawn at the screen's own rate (60, 120, 144 Hz...), frame after frame, while it is on the island
+    window.request_animation_frame();
     style(div().w(px(w)).h(px(size * 1.4)).overflow_hidden().relative())
         .child(
             h_flex()

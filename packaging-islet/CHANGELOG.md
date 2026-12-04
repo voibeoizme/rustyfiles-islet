@@ -2,6 +2,23 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.8.1 (05/12/2026), trên rustyfiles 1.1.0
+
+Sửa theo góp ý sau khi dùng thử 0.8.0, và thêm tiến trình tải xuống.
+
+**Mới: tiến trình tải xuống (HyperDownload)**
+- Khi add-on HyperDownload đang tải (từ Rustyfiles hay từ trình duyệt), đảo hiện viên tải: tên file (dài thì chạy chữ), thanh tiến độ, phần trăm và dung lượng đã tải trên tổng, ví dụ "45% · 120.0 MB / 260.0 MB". Tải nhiều file thì gộp lại ("3 file").
+- Tải là một việc như nhạc và đồng hồ: nếu nhạc hoặc đồng hồ đang chạy thì việc tải thu vào bong bóng bên cạnh (mũi tên tải, vòng sáng chạy theo %). Bấm bong bóng thì nó lên đảo chính.
+- Bấm viên tải: thẻ từng file với %, dung lượng, tốc độ, thời gian còn lại, nút tạm dừng/tiếp tục và huỷ.
+- Tải xong: thẻ "Đã tải xong" với nút Mở và Hiện trong thư mục, tự ẩn sau vài giây. Lỗi: thẻ đỏ "Tải không được".
+- Đảo chỉ hỏi add-on khi nó đang chạy, không tự mở add-on. Bật/tắt ở Cài đặt › Islet › Chia sẻ file › Tiến trình tải xuống.
+
+**Sửa**
+- Icon trong bong bóng hẹn giờ/bấm giờ nằm đúng giữa vòng sáng (vòng và icon giờ căn theo cùng một khung; mặt đồng hồ hẹn giờ được nhích lên cho cân).
+- Bấm vào đảo luôn mở đúng việc đang chạy trên đảo chính: bấm giờ/hẹn giờ/chỉ hiện giờ thì ra tab Đồng hồ, nhạc thì ra trình phát nhạc. Không còn mở lại tab dùng lần cuối.
+- Viên nhạc: chữ nhỏ hơn một cỡ, lề trong rộng hơn (ảnh bìa và cột sóng không sát mép), thêm tên ca sĩ/kênh bằng chữ mờ sau tên bài như Islet.
+- Chạy chữ mượt hơn: đảo vẽ theo đúng tần số màn hình (60/120/144 Hz) thay vì 30 khung/giây; mỗi vòng chữ dừng ở đầu rồi tăng tốc và giảm tốc nhẹ nhàng; độ rộng chữ được nhớ, không đo lại mỗi khung. Cột sóng nhạc giữ nhịp như cũ ở mọi tần số màn hình.
+
 ## Islet 0.8.0 (05/12/2026), trên rustyfiles 1.1.0
 
 Gộp 0.6.2, 0.7.0 và 0.8.0 vào một bản.

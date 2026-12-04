@@ -34,6 +34,14 @@ pub const WIDE_PILL: Size = Size::new(260.0, 36.0, 18.0);
 pub const NOTICE: Size = Size::new(360.0, 64.0, 32.0);
 /// The resting pill while music plays: cover, title, bars.
 pub const MUSIC_PILL: Size = Size::new(300.0, 36.0, 18.0);
+/// The pill while a download runs: the file, its bar, the percent and the size.
+pub const DOWNLOAD_PILL: Size = Size::new(360.0, 36.0, 18.0);
+/// The downloads' card: a head, then a row a download (at most [`DOWNLOAD_ROWS`] shown).
+pub const fn downloads_card(rows: usize) -> Size {
+    let n = if rows == 0 { 1 } else if rows > DOWNLOAD_ROWS { DOWNLOAD_ROWS } else { rows };
+    Size::new(440.0, 52.0 + 60.0 * n as f32 + 12.0, 32.0)
+}
+pub const DOWNLOAD_ROWS: usize = 4;
 /// The first click with nothing playing (or a right click): the clock card, with its Clipboard and Notes tabs.
 pub const CLOCK_CARD: Size = Size::new(440.0, 290.0, 36.0);
 /// Quick paste: the texts to paste.
@@ -148,14 +156,33 @@ pub fn snapped(offset: i32, dev: f32) -> i32 {
 }
 
 /// The marquee: how far a text that is `text_w` wide (in a box narrower than it) has scrolled at `ms`, moving at `speed` px a
-/// second, with `gap` between the end and the copy that follows it. It starts still for a moment, then runs round without a jump.
+/// second, with `gap` between the end and the copy that follows it. Each turn rests a moment at the start, then sets off and slows
+/// down again smoothly (Islet's), so it never jumps: the turn ends where the copy started, which is the start again.
 pub fn marquee_offset(text_w: f32, gap: f32, speed: f32, ms: u64) -> f32 {
-    const REST_MS: u64 = 1200;
-    let cycle = text_w + gap;
-    if cycle <= 0.0 || speed <= 0.0 || ms < REST_MS {
+    const REST_MS: f64 = 1600.0;
+    // (the time it takes to reach full speed, and to stop)
+    const RAMP_S: f64 = 0.45;
+    let d = (text_w + gap) as f64;
+    let v = speed as f64;
+    if d <= 0.0 || v <= 0.0 {
         return 0.0;
     }
-    ((ms - REST_MS) as f32 / 1000.0 * speed) % cycle
+    // a turn: the rest, then the run (a ramp up, the cruise, a ramp down: the same length as the run at full speed plus one ramp)
+    let a = RAMP_S.min(d / v);
+    let run = d / v + a;
+    let turn = REST_MS / 1000.0 + run;
+    let t = (ms as f64 / 1000.0) % turn - REST_MS / 1000.0;
+    let x = if t <= 0.0 {
+        0.0
+    } else if t < a {
+        v * t * t / (2.0 * a)
+    } else if t <= run - a {
+        v * (t - a / 2.0)
+    } else {
+        let r = (run - t).max(0.0);
+        d - v * r * r / (2.0 * a)
+    };
+    x.clamp(0.0, d) as f32
 }
 
 #[cfg(test)]
@@ -231,11 +258,23 @@ mod tests {
 
     #[test]
     fn the_marquee_rests_then_runs_round() {
-        assert_eq!(marquee_offset(300.0, 40.0, 30.0, 500), 0.0);
-        assert!((marquee_offset(300.0, 40.0, 30.0, 2200) - 30.0).abs() < 1e-3);
-        // one full turn later it is where it was
-        let a = marquee_offset(300.0, 40.0, 30.0, 5000);
-        let b = marquee_offset(300.0, 40.0, 30.0, 5000 + (340.0 / 30.0 * 1000.0) as u64);
-        assert!((a - b).abs() < 0.1);
+        let (w, gap, v) = (300.0, 40.0, 30.0);
+        assert_eq!(marquee_offset(w, gap, v, 500), 0.0, "it rests first");
+        // under way, at full speed
+        let a = marquee_offset(w, gap, v, 4000);
+        let b = marquee_offset(w, gap, v, 5000);
+        assert!(((b - a) - 30.0).abs() < 1e-3, "{a} {b}");
+        // it sets off gently: slower than full speed in the first frames
+        let s0 = marquee_offset(w, gap, v, 1600 + 16);
+        assert!(s0 > 0.0 && s0 < 30.0 * 0.016);
+        // no step from one frame to the next anywhere in a turn, and back at the start after it
+        let turn_ms = 1600 + (340.0 / 30.0 * 1000.0) as u64 + 450;
+        let mut last = 0.0;
+        for ms in (0..turn_ms).step_by(16) {
+            let x = marquee_offset(w, gap, v, ms);
+            assert!((x - last).abs() <= 30.0 * 0.016 + 1e-3, "jump at {ms}: {last} -> {x}");
+            last = x;
+        }
+        assert!(marquee_offset(w, gap, v, turn_ms + 200) < 1e-3, "rests again at the start");
     }
 }
