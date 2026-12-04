@@ -434,6 +434,9 @@ impl Island {
         // the big island opens on the music; the clock card has no music tab
         if view == View::Big && self.view == View::Player {
             self.tab = Tab::Music;
+        } else if view == View::Clock && self.view == View::Rest && self.main_act() != Some(Act::Music) {
+            // (opened from a pill that shows the time, a timer or a stopwatch: the clock's tab, even with music in a bubble)
+            self.tab = Tab::Clock;
         } else if view == View::Clock && self.tab == Tab::Music && !self.has_music() {
             self.tab = Tab::Clock;
         }
