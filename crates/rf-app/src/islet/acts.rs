@@ -7,6 +7,8 @@
 /// One activity on the island.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
+    /// A screen recording (or its countdown): before everything else.
+    Record,
     Timer,
     Stopwatch,
     Music,

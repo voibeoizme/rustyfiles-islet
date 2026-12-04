@@ -77,6 +77,21 @@ pub(super) enum View {
     Phone,
     /// HyperDownload's downloads: each one's progress, pause and cancel.
     Downloads,
+    /// Before a screen recording: what to record (a part or the whole screen), the frame rate, the sound, the pointer; Start.
+    RecordSetup,
+    /// A recording under way: its time, pause, the microphone, stop.
+    Recording,
+}
+
+/// How the next recording is made (from Settings › Islet, changed on the setup card for this island's life).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RecCfg {
+    pub screen: bool,
+    pub fps: u32,
+    pub cursor: bool,
+    pub highlight: bool,
+    pub mic: bool,
+    pub system: bool,
 }
 
 /// The phone's card: the page's server, its QR code and what the phone did.
@@ -126,6 +141,10 @@ pub(super) enum Notice {
     LowBattery(Option<String>, u8),
     /// A download ended (`ok`) or failed: its name and file.
     Download { name: String, path: Option<std::path::PathBuf>, ok: bool },
+    /// A screenshot was taken (copied, and saved here).
+    Shot(std::path::PathBuf),
+    /// A recording ended: its file, or why it failed.
+    Recorded(Result<std::path::PathBuf, String>),
 }
 
 impl Notice {
@@ -289,6 +308,14 @@ pub struct Island {
     /// The pointer on the resting pill: it swells a little (0 to 1, eased), and sinks a little while pressed (below 0).
     pub(super) hover: f32,
     hover_at: u64,
+    // ---- screenshots and recording
+    shooting: bool,
+    pub(super) rec: Option<rf_win::record::Recorder>,
+    /// A recording about to start: when the countdown began and the part of the screen.
+    pub(super) rec_count: Option<(u64, Rect)>,
+    /// A recording being started or finished (its threads are at work).
+    rec_busy: bool,
+    pub(super) rec_cfg: RecCfg,
     /// HyperDownload's downloads now, and what its thread last read (`watch_downloads`).
     pub(super) downloads: Vec<super::downloads::Dl>,
     dl_feed: Arc<std::sync::Mutex<DlFeed>>,
@@ -315,6 +342,7 @@ impl Island {
         match view {
             View::Rest if self.main_act() == Some(Act::Music) => shape::MUSIC_PILL,
             View::Rest if self.main_act() == Some(Act::Download) => shape::DOWNLOAD_PILL,
+            View::Rest if self.main_act() == Some(Act::Record) => shape::REC_PILL,
             // (as wide as what it shows: measured as it is drawn, `views::time_pill_width`)
             View::Rest if self.rest_extras() => Size::new(if self.rest_w > 0. { self.rest_w } else { shape::WIDE_PILL.w }, shape::WIDE_PILL.h, shape::WIDE_PILL.r),
             View::Rest => shape::PILL,
@@ -324,6 +352,7 @@ impl Island {
             View::Paste => shape::PASTE,
             View::Player => shape::PLAYER,
             View::Big => shape::BIG,
+            View::Notice if matches!(self.notice, Some(Notice::Shot(_) | Notice::Recorded(_))) => shape::SHOT,
             View::Notice => shape::NOTICE,
             View::Share if self.outgoing.as_ref().is_some_and(|o| o.picking()) => shape::SHARE,
             View::Share => shape::NOTICE,
@@ -331,6 +360,8 @@ impl Island {
             View::Offer => shape::NOTICE,
             View::Phone => shape::PHONE,
             View::Downloads => shape::downloads_card(self.downloads.len()),
+            View::RecordSetup => shape::REC_SETUP,
+            View::Recording => shape::REC_CARD,
         }
         .at(self.k)
     }
@@ -343,6 +374,9 @@ impl Island {
     /// What runs now, in Islet's order: a timer, a stopwatch, the music.
     fn running_acts(&self) -> Vec<Act> {
         let mut v = Vec::new();
+        if self.rec.is_some() || self.rec_count.is_some() {
+            v.push(Act::Record);
+        }
         if self.timer.running() {
             v.push(Act::Timer);
         }
@@ -496,11 +530,12 @@ impl Island {
         match self.view {
             View::Rest if self.main_act() == Some(Act::Music) => View::Player,
             View::Rest if self.main_act() == Some(Act::Download) => View::Downloads,
+            View::Rest if self.main_act() == Some(Act::Record) => if self.rec.is_some() { View::Recording } else { View::Rest },
             View::Rest => View::Clock,
             View::Player => View::Big,
             // (a note being written stays open on a click)
             View::Clock | View::Big if self.editing.is_some() => self.view,
-            View::Clock | View::Big | View::Notice | View::Paste | View::Downloads => View::Rest,
+            View::Clock | View::Big | View::Notice | View::Paste | View::Downloads | View::RecordSetup | View::Recording => View::Rest,
             // (an offer waits for its buttons; a send goes on)
             View::Offer => View::Offer,
             View::Share if self.outgoing.as_ref().is_some_and(|o| o.sending()) => View::Share,
@@ -807,6 +842,218 @@ impl Island {
         if let Some((wifi, name, up)) = last {
             self.show_notice(Notice::Link { wifi, name, up }, cx);
         }
+    }
+
+    // ---- screenshots
+
+    /// A screenshot: rustyfiles' own snip (a part, a window or the whole screen), in a process of its own; it is copied, saved in
+    /// Pictures\Screenshots, and its card comes up here (mark it up, send it, show it).
+    pub(super) fn shoot(&mut self, cx: &mut Context<Self>) {
+        if self.shooting {
+            return;
+        }
+        self.shooting = true;
+        if self.view != View::Rest {
+            self.go(View::Rest, cx);
+        }
+        let out = std::env::temp_dir().join(format!("islet-shot-{}.txt", chrono::Utc::now().timestamp_millis()));
+        cx.spawn(async move |this, cx| {
+            // (the island shrinks back first: the snip's picture is taken at once)
+            cx.background_executor().timer(Duration::from_millis(350)).await;
+            let got = cx
+                .background_executor()
+                .spawn(async move {
+                    let exe = std::env::current_exe().ok()?;
+                    let mut cmd = std::process::Command::new(exe);
+                    cmd.arg(crate::snip::ARG).arg(format!("{}{}", crate::snip::OUT_ARG, out.display()));
+                    let status = cmd.status();
+                    let path = std::fs::read_to_string(&out).ok().map(|s| std::path::PathBuf::from(s.trim()));
+                    let _ = std::fs::remove_file(&out);
+                    if let Err(e) = status {
+                        log::warn!("islet: the snip did not start: {e}");
+                    }
+                    path.filter(|p| p.exists())
+                })
+                .await;
+            let _ = this.update(cx, |me, cx| {
+                me.shooting = false;
+                if let Some(p) = got {
+                    me.show_notice(Notice::Shot(p), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The screenshot's mark-up window.
+    pub(super) fn edit_shot(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade();
+        super::shot_window::open(me, path, cx);
+        self.dismiss_notice(cx);
+    }
+
+    /// Sends a file (the screenshot, the video) to a device on the network: the island's share card.
+    pub(super) fn send_file(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        self.notice = None;
+        self.dropped(vec![path], cx);
+    }
+
+    /// Shows a file in rustyfiles (and the card goes).
+    pub(super) fn show_file(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        show_in_rustyfiles(path);
+        self.dismiss_notice(cx);
+    }
+
+    /// Opens a file with its program (and the card goes).
+    pub(super) fn open_and_close(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        cx.open_with_system(&path);
+        self.dismiss_notice(cx);
+    }
+
+    // ---- screen recording
+
+    /// The setup card (or, while it records, the recording's card).
+    /// Back to the pill (Cancel).
+    pub(super) fn go_rest(&mut self, cx: &mut Context<Self>) {
+        let v = self.rest_view();
+        self.go(v, cx);
+    }
+
+    pub(super) fn record_setup(&mut self, cx: &mut Context<Self>) {
+        let v = if self.rec.is_some() { View::Recording } else { View::RecordSetup };
+        self.go(v, cx);
+    }
+
+    pub(super) fn rec_set(&mut self, f: impl FnOnce(&mut RecCfg), cx: &mut Context<Self>) {
+        f(&mut self.rec_cfg);
+        cx.notify();
+    }
+
+    /// Start on the setup card: the part of the screen (dragged, or the whole island's monitor), then three seconds, then it records.
+    pub(super) fn record_go(&mut self, cx: &mut Context<Self>) {
+        if self.rec.is_some() || self.rec_count.is_some() || self.rec_busy {
+            return;
+        }
+        self.go(View::Rest, cx);
+        let mon = self.mon.rect;
+        if self.rec_cfg.screen {
+            self.record_countdown(mon, cx);
+            return;
+        }
+        let me = cx.entity().downgrade();
+        let dev = self.dev;
+        cx.spawn(async move |_, cx| {
+            // (the card shrinks away before the screen is dimmed)
+            cx.background_executor().timer(Duration::from_millis(250)).await;
+            let _ = cx.update(|cx| {
+                super::picker::open(
+                    mon,
+                    dev,
+                    move |rect, cx| {
+                        if let Some(r) = rect {
+                            let _ = me.update(cx, |me, cx| me.record_countdown(r, cx));
+                        }
+                    },
+                    cx,
+                )
+            });
+        })
+        .detach();
+    }
+
+    fn record_countdown(&mut self, rect: Rect, cx: &mut Context<Self>) {
+        self.rec_count = Some((backdrop::now_ms(), rect));
+        self.apply_capture(cx);
+        self.retarget(cx);
+        cx.notify();
+    }
+
+    /// Seconds left before it records (3, 2, 1).
+    pub(super) fn countdown_left(&self, now: u64) -> Option<u64> {
+        self.rec_count.map(|(at, _)| 3u64.saturating_sub(now.saturating_sub(at) / 1000).max(1))
+    }
+
+    /// Every quarter second: the countdown's end starts the recording; a recording that failed by itself is stopped.
+    fn check_recording(&mut self, now: u64, cx: &mut Context<Self>) {
+        if let Some((at, rect)) = self.rec_count
+            && now.saturating_sub(at) >= 3000
+            && !self.rec_busy
+        {
+            self.rec_busy = true;
+            let c = self.rec_cfg;
+            let opts = rf_win::record::Options {
+                rect: (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top),
+                fps: c.fps,
+                cursor: c.cursor,
+                highlight: c.highlight,
+                microphone: c.mic,
+                system_audio: c.system,
+                path: rf_win::record::new_path(),
+            };
+            cx.spawn(async move |this, cx| {
+                let r = cx.background_executor().spawn(async move { rf_win::record::start(opts) }).await;
+                let _ = this.update(cx, |me, cx| {
+                    me.rec_busy = false;
+                    me.rec_count = None;
+                    match r {
+                        Ok(rec) => me.rec = Some(rec),
+                        Err(e) => {
+                            log::warn!("islet: recording did not start: {e}");
+                            me.show_notice(Notice::Recorded(Err(e)), cx);
+                        }
+                    }
+                    me.apply_capture(cx);
+                    me.retarget(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        if self.rec.as_ref().is_some_and(|r| r.failed().is_some()) {
+            self.record_stop(cx);
+        }
+        if self.rec.is_some() || self.rec_count.is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn record_pause(&mut self, cx: &mut Context<Self>) {
+        if let Some(r) = &self.rec {
+            r.pause(!r.paused());
+        }
+        cx.notify();
+    }
+
+    pub(super) fn record_mute(&mut self, cx: &mut Context<Self>) {
+        if let Some(r) = &self.rec {
+            r.set_mic_muted(!r.mic_muted());
+        }
+        cx.notify();
+    }
+
+    /// Stop: the file is finished on a thread, then its card comes up (open it, send it, show it).
+    pub(super) fn record_stop(&mut self, cx: &mut Context<Self>) {
+        if self.rec_count.take().is_some() && self.rec.is_none() {
+            self.apply_capture(cx);
+            self.retarget(cx);
+            return;
+        }
+        let Some(rec) = self.rec.take() else { return };
+        self.rec_busy = true;
+        if self.view == View::Recording {
+            self.go(View::Rest, cx);
+        }
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_executor().spawn(async move { rec.stop() }).await;
+            let _ = this.update(cx, |me, cx| {
+                me.rec_busy = false;
+                me.apply_capture(cx);
+                me.show_notice(Notice::Recorded(r), cx);
+            });
+        })
+        .detach();
+        self.apply_capture(cx);
+        self.retarget(cx);
     }
 
     // ---- downloads
@@ -1849,6 +2096,7 @@ impl Island {
         self.check_reminders(cx);
         self.check_links(now, cx);
         self.check_downloads(cx);
+        self.check_recording(now, cx);
         match &self.notice {
             // the timer's notice chimes every 2 s for a minute, until it is clicked
             Some(n) if n.rings() => {
@@ -1860,6 +2108,7 @@ impl Island {
             Some(Notice::LowBattery(..)) if now.saturating_sub(self.notice_since) > 8000 && self.view == View::Notice => self.dismiss_notice(cx),
             Some(Notice::Link { .. }) if now.saturating_sub(self.notice_since) > 3000 && self.view == View::Notice => self.dismiss_notice(cx),
             Some(Notice::Download { .. }) if now.saturating_sub(self.notice_since) > 7000 && self.view == View::Notice => self.dismiss_notice(cx),
+            Some(Notice::Shot(_) | Notice::Recorded(_)) if now.saturating_sub(self.notice_since) > 12000 && self.view == View::Notice && !self.pointer_on_island(now) => self.dismiss_notice(cx),
             _ => {}
         }
         self.watch_clipboard(now, cx);
@@ -1936,7 +2185,8 @@ impl Island {
 
     /// Settings › Islet › "Show in screenshots and recordings": off keeps the island and its bubbles out of the picture.
     fn apply_capture(&self, cx: &mut Context<Self>) {
-        let exclude = !self.s.in_capture;
+        // (while it records the island is never in the video)
+        let exclude = !self.s.in_capture || self.rec.is_some() || self.rec_count.is_some();
         let all: Vec<isize> = std::iter::once(self.hwnd).chain(self.bubbles.iter().map(|b| b.hwnd)).collect();
         cx.foreground_executor()
             .spawn(async move {
@@ -2512,6 +2762,18 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         beat_at: 0,
         hover: 0.,
         hover_at: 0,
+        shooting: false,
+        rec: None,
+        rec_count: None,
+        rec_busy: false,
+        rec_cfg: RecCfg {
+            screen: s.record_area == super::settings::RecordArea::Screen,
+            fps: if s.record_fps >= 45 { 60 } else { 30 },
+            cursor: s.record_cursor,
+            highlight: s.record_cursor_highlight,
+            mic: s.record_microphone,
+            system: s.record_system_audio,
+        },
         downloads: Vec::new(),
         dl_feed: Default::default(),
         dl_on: Arc::new(std::sync::atomic::AtomicBool::new(s.downloads)),

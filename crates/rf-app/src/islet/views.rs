@@ -117,6 +117,7 @@ fn content(me: &mut Island, view: View, f: Size, g: [f32; 4], a: f32, current: b
         View::Rest if me.copied_at != 0 && now.saturating_sub(me.copied_at) < 1500 => copied_pill(me, look),
         View::Rest if me.main_act() == Some(Act::Music) => music_pill(me, size, look, now, window),
         View::Rest if me.main_act() == Some(Act::Download) => download_pill(me, size, look, now, window),
+        View::Rest if me.main_act() == Some(Act::Record) => rec_pill(me, look, now),
         View::Rest => {
             if me.rest_extras() {
                 let need = time_pill_width(me, window, now) / k;
@@ -139,6 +140,8 @@ fn content(me: &mut Island, view: View, f: Size, g: [f32; 4], a: f32, current: b
         View::Offer => offer_card(me, size, look, cx),
         View::Phone => phone_card(me, size, look, cx),
         View::Downloads => downloads_card(me, size, look, now, window, cx),
+        View::RecordSetup => record_setup(me, size, look, cx),
+        View::Recording => recording_card(me, size, look, now, cx),
         View::Player => {
             let pad = 18. * k;
             if current {
@@ -382,6 +385,11 @@ fn alarm_row(me: &Island, iw: f32, b: f32, look: Look, cx: &mut Context<Island>)
 /// A notice: the timer ran out (it chimes until clicked), or a battery is low.
 fn notice(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island>) -> Div {
     let k = me.k;
+    match &me.notice {
+        Some(Notice::Shot(p)) => return shot_card(me, size, p.clone(), look, cx),
+        Some(Notice::Recorded(r)) => return recorded_card(me, size, r.clone(), look, cx),
+        _ => {}
+    }
     let (icon, title, detail, color) = match &me.notice {
         Some(Notice::TimerDone) => (L::AlarmClock, t!("Time is up").to_string(), t!("Click to stop").to_string(), look.effect),
         Some(Notice::Link { wifi, name, up }) => (
@@ -412,7 +420,7 @@ fn notice(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island
             if *ok { t!("Downloaded") } else { t!("The download failed") }.to_string(),
             if *ok { gpui_kit::rgb(0x30D158).into() } else { gpui_kit::rgb(0xFF453A).into() },
         ),
-        None => (L::Bell, String::new(), String::new(), look.text),
+        Some(Notice::Shot(_) | Notice::Recorded(_)) | None => (L::Bell, String::new(), String::new(), look.text),
     };
     // the timer's bell swings while it rings
     let rings = me.notice.as_ref().is_some_and(Notice::rings);
@@ -474,6 +482,7 @@ fn hub(me: &Island, view: View, size: Size, look: Look, now: u64, window: &mut W
     if view == View::Big || me.has_music() {
         list.insert(0, (Tab::Music, t!("Music"), L::Music));
     }
+    let crowded = list.len() > 3 && (me.s.screenshot || me.s.recording);
     for (i, (tab, label, icon)) in list.into_iter().enumerate() {
         let on = me.tab == tab;
         tabs = tabs.child(
@@ -488,7 +497,8 @@ fn hub(me: &Island, view: View, size: Size, look: Look, now: u64, window: &mut W
                 .when(on, |d| d.bg(look.hover).text_color(look.text))
                 .when(!on, |d| d.text_color(look.dim).cursor_pointer().hover(|s| s.bg(look.hover)))
                 .child(Icon::new(icon).size(px(13. * k)))
-                .child(label)
+                // (with four tabs and the buttons, only the open tab says its name)
+                .when(on || !crowded, |d| d.child(label))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |me, _, _, cx| {
@@ -498,8 +508,15 @@ fn hub(me: &Island, view: View, size: Size, look: Look, now: u64, window: &mut W
                 ),
         );
     }
-    // (a phone without Islet sends files here through its browser: the QR code)
-    tabs = tabs.child(div().flex_1()).child(row_button(("islet-phone-receive", 0), L::Smartphone, look.dim, look, k, cx, |me, cx| me.phone_receive(cx)));
+    // screenshots and recording; (a phone without Islet sends files here through its browser: the QR code)
+    tabs = tabs.child(div().flex_1());
+    if me.s.screenshot {
+        tabs = tabs.child(row_button(("islet-shoot", 0), L::Camera, look.dim, look, k, cx, |me, cx| me.shoot(cx)));
+    }
+    if me.s.recording {
+        tabs = tabs.child(row_button(("islet-record", 0), L::Video, look.dim, look, k, cx, |me, cx| me.record_setup(cx)));
+    }
+    tabs = tabs.child(row_button(("islet-phone-receive", 0), L::Smartphone, look.dim, look, k, cx, |me, cx| me.phone_receive(cx)));
     let body = Size { h: size.h - tabs_h, ..size };
     let inner = match me.tab {
         Tab::Music if me.has_music() => big(me, body, 20. * k, look, now, window, cx),
@@ -1192,6 +1209,196 @@ fn music_pill(me: &Island, size: Size, look: Look, now: u64, window: &mut Window
         .child(bars(k, look.effect, playing, me.beat, now).ml(px(4. * k)))
 }
 
+fn rec_red() -> Hsla {
+    gpui_kit::rgb(0xFF3B30).into()
+}
+
+/// The red dot's breathing while it records (still while paused).
+fn rec_pulse(me: &Island, now: u64) -> f32 {
+    if me.rec.as_ref().is_some_and(|r| r.paused()) { 0.45 } else { 0.55 + 0.45 * ((now as f32 / 520.0).sin() * 0.5 + 0.5) }
+}
+
+fn rec_time(me: &Island) -> String {
+    let s = me.rec.as_ref().map_or(0, |r| r.elapsed().as_secs());
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{:02}:{:02}", s / 60, s % 60) }
+}
+
+/// The pill while it records: the red dot and the time (the countdown's 3, 2, 1 before it).
+fn rec_pill(me: &Island, look: Look, now: u64) -> Div {
+    let k = me.k;
+    let row = h_flex().size_full().items_center().justify_center().gap(px(10. * k)).text_size(px(14. * k)).whitespace_nowrap();
+    if let Some(n) = me.countdown_left(now) {
+        return row
+            .child(div().size(px(10. * k)).rounded_full().bg(rec_red()))
+            .child(div().font_weight(gpui::FontWeight::BOLD).text_color(rec_red()).child(format!("{n}")))
+            .child(div().text_size(px(12. * k)).text_color(look.dim).child(t!("Recording in").to_string()));
+    }
+    let paused = me.rec.as_ref().is_some_and(|r| r.paused());
+    row.child(div().size(px(10. * k)).rounded_full().bg(rec_red()).opacity(rec_pulse(me, now)))
+        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(rec_time(me)))
+        .when(paused, |d| d.child(Icon::new(L::Pause).size(px(13. * k)).text_color(look.dim)))
+}
+
+/// A round button of the recording's card.
+fn round(id: &'static str, icon: L, fill: Hsla, fg: Hsla, d: f32, cx: &mut Context<Island>, on: impl Fn(&mut Island, &mut Context<Island>) + 'static) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .size(px(d))
+        .rounded_full()
+        .bg(fill)
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.85))
+        .child(Icon::new(icon).size(px(d * 0.45)).text_color(fg))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |me, _, _, cx| {
+                cx.stop_propagation();
+                on(me, cx);
+                cx.notify();
+            }),
+        )
+}
+
+/// The recording's card: the time, then pause / resume, the microphone, stop.
+fn recording_card(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let Some(r) = &me.rec else { return div() };
+    let paused = r.paused();
+    let b = 44. * k;
+    let mut row = h_flex()
+        .w(px(size.w))
+        .h(px(size.h))
+        .px(px(22. * k))
+        .gap(px(12. * k))
+        .items_center()
+        .child(div().size(px(12. * k)).rounded_full().bg(rec_red()).opacity(rec_pulse(me, now)))
+        .child(
+            v_flex()
+                .child(div().text_size(px(24. * k)).font_weight(gpui::FontWeight::SEMIBOLD).child(rec_time(me)))
+                .child(div().text_size(px(12. * k)).text_color(look.dim).child(if paused { t!("Paused") } else { t!("Recording") }.to_string())),
+        )
+        .child(div().flex_1())
+        .child(round("islet-rec-pause", if paused { L::Play } else { L::Pause }, look.hover, look.text, b, cx, |me, cx| me.record_pause(cx)));
+    if r.has_mic() {
+        let muted = r.mic_muted();
+        row = row.child(round("islet-rec-mic", if muted { L::MicOff } else { L::Mic }, look.hover, if muted { rec_red() } else { look.text }, b, cx, |me, cx| me.record_mute(cx)));
+    }
+    row.child(round("islet-rec-stop", L::Square, rec_red(), gpui::white(), b, cx, |me, cx| me.record_stop(cx)))
+}
+
+/// Before recording: what (a part, the whole screen), how many frames, the sound and the pointer; Cancel, Start.
+fn record_setup(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let c = me.rec_cfg;
+    let pad = 20. * k;
+    let pick = |id: (&'static str, usize), text: String, on: bool, cx: &mut Context<Island>, f: fn(&mut super::island::RecCfg)| {
+        chip(id, text, look, k, cx, move |me, cx| me.rec_set(f, cx)).when(on, |d| d.bg(alpha(look.effect, 0.25)).text_color(look.effect))
+    };
+    let label = |s: String| div().w(px(96. * k)).flex_shrink_0().text_size(px(12. * k)).text_color(look.dim).child(s);
+    let line = || h_flex().gap(px(6. * k)).items_center();
+    v_flex()
+        .w(px(size.w))
+        .h(px(size.h))
+        .px(px(pad))
+        .py(px(14. * k))
+        .gap(px(9. * k))
+        .child(
+            h_flex()
+                .gap(px(8. * k))
+                .items_center()
+                .child(Icon::new(L::Video).size(px(16. * k)).text_color(rec_red()))
+                .child(div().text_size(px(15. * k)).font_weight(gpui::FontWeight::SEMIBOLD).child(t!("Record the screen").to_string())),
+        )
+        .child(
+            line()
+                .child(label(t!("What").to_string()))
+                .child(pick(("islet-rec-part", 0), t!("A part").to_string(), !c.screen, cx, |c| c.screen = false))
+                .child(pick(("islet-rec-whole", 0), t!("Whole screen").to_string(), c.screen, cx, |c| c.screen = true)),
+        )
+        .child(
+            line()
+                .child(label(t!("Frame rate").to_string()))
+                .child(pick(("islet-rec-30", 0), "30 fps".into(), c.fps == 30, cx, |c| c.fps = 30))
+                .child(pick(("islet-rec-60", 0), "60 fps".into(), c.fps == 60, cx, |c| c.fps = 60)),
+        )
+        .child(
+            line()
+                .child(label(t!("Sound").to_string()))
+                .child(pick(("islet-rec-sys", 0), t!("This PC's sound").to_string(), c.system, cx, |c| c.system = !c.system))
+                .child(pick(("islet-rec-mic", 0), t!("Microphone").to_string(), c.mic, cx, |c| c.mic = !c.mic)),
+        )
+        .child(
+            line()
+                .child(label(t!("Pointer").to_string()))
+                .child(pick(("islet-rec-cursor", 0), t!("Show").to_string(), c.cursor, cx, |c| c.cursor = !c.cursor))
+                .child(pick(("islet-rec-hl", 0), t!("Highlight").to_string(), c.highlight, cx, |c| c.highlight = !c.highlight)),
+        )
+        .child(
+            h_flex()
+                .gap(px(8. * k))
+                .items_center()
+                .child(div().flex_1())
+                .child(text_button("islet-rec-cancel", t!("Cancel").to_string(), false, look, k, cx, |me, cx| me.go_rest(cx)))
+                .child(text_button("islet-rec-start", t!("Start").to_string(), true, look, k, cx, |me, cx| me.record_go(cx)).bg(rec_red())),
+        )
+}
+
+/// A screenshot's card: the picture, then mark it up, send it, show it.
+fn shot_card(me: &Island, size: Size, path: std::path::PathBuf, look: Look, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let (p1, p2, p3) = (path.clone(), path.clone(), path.clone());
+    h_flex()
+        .w(px(size.w))
+        .h(px(size.h))
+        .px(px(14. * k))
+        .gap(px(10. * k))
+        .items_center()
+        .child(img(path).w(px(64. * k)).h(px(44. * k)).rounded(px(8. * k)).object_fit(ObjectFit::Cover))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_size(px(14. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().child(t!("Screenshot taken").to_string()))
+                .child(div().text_size(px(11. * k)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(t!("Copied and saved").to_string())),
+        )
+        .child(text_button("islet-shot-edit", t!("Mark up").to_string(), true, look, k, cx, move |me, cx| me.edit_shot(p1.clone(), cx)))
+        .child(text_button("islet-shot-send", t!("Send").to_string(), false, look, k, cx, move |me, cx| me.send_file(p2.clone(), cx)))
+        .child(text_button("islet-shot-show", t!("Show").to_string(), false, look, k, cx, move |me, cx| me.show_file(p3.clone(), cx)))
+}
+
+/// A recording's card: saved (open, send, show), or why it failed.
+fn recorded_card(me: &Island, size: Size, r: Result<std::path::PathBuf, String>, look: Look, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let path = match r {
+        Ok(p) => p,
+        Err(e) => return notice_row(k, size, L::TriangleAlert, rec_red(), t!("The recording failed").to_string(), e, look, None),
+    };
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let (p1, p2, p3) = (path.clone(), path.clone(), path);
+    let green: Hsla = gpui_kit::rgb(0x30D158).into();
+    h_flex()
+        .w(px(size.w))
+        .h(px(size.h))
+        .px(px(14. * k))
+        .gap(px(10. * k))
+        .items_center()
+        .child(div().flex_shrink_0().size(px(40. * k)).rounded_full().bg(alpha(green, 0.18)).flex().items_center().justify_center().child(Icon::new(L::Video).size(px(19. * k)).text_color(green)))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_size(px(14. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().child(t!("Video saved").to_string()))
+                .child(div().text_size(px(11. * k)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(name)),
+        )
+        .child(text_button("islet-vid-open", t!("Open").to_string(), true, look, k, cx, move |me, cx| me.open_and_close(p1.clone(), cx)))
+        .child(text_button("islet-vid-send", t!("Send").to_string(), false, look, k, cx, move |me, cx| me.send_file(p2.clone(), cx)))
+        .child(text_button("islet-vid-show", t!("Show").to_string(), false, look, k, cx, move |me, cx| me.show_file(p3.clone(), cx)))
+}
+
 /// The pill while HyperDownload downloads: the icon, the file's name (scrolling when long) over its bar, then the percent and the size
 /// done of the whole ("45% · 120.0 MB / 260.0 MB"); several downloads as one ("3 files").
 fn download_pill(me: &Island, size: Size, look: Look, now: u64, window: &mut Window) -> Div {
@@ -1352,6 +1559,7 @@ pub(super) fn bubble(me: &Island, act: Act, size: Size, pal: Palette, fallback: 
         Act::Timer if me.timer.set_ms > 0 => me.timer.left(now) as f32 / me.timer.set_ms as f32,
         Act::Timer => 0.0,
         Act::Stopwatch => (me.stopwatch.shown(now) % 60_000) as f32 / 60_000.0,
+        Act::Record => me.rec.as_ref().map_or(0.0, |r| (r.elapsed().as_millis() % 60_000) as f32 / 60_000.0),
         Act::Download => super::downloads::total(&me.downloads, "").map_or(0.0, |(_, done, total, _)| if total == 0 { 0.0 } else { (done as f64 / total as f64) as f32 }),
     };
     let inner = size.h - 2. * (inset + stroke + 2. * k);
@@ -1361,6 +1569,7 @@ pub(super) fn bubble(me: &Island, act: Act, size: Size, pal: Palette, fallback: 
         // Lucide's timer face sits 2/24 below the middle of its box (the knob is on top): lift it so the face is centred in the ring
         Act::Timer => Icon::new(L::Timer).size(px(glyph)).relative().top(px(-glyph * 2. / 24.)).text_color(look.effect).into_any_element(),
         Act::Stopwatch => Icon::new(L::Watch).size(px(glyph)).text_color(look.effect).into_any_element(),
+        Act::Record => div().size(px(glyph * 0.6)).rounded_full().bg(rec_red()).opacity(rec_pulse(me, now)).into_any_element(),
         Act::Download => Icon::new(L::Download).size(px(glyph)).text_color(look.effect).into_any_element(),
     };
     // the ring and what it holds are centred on the same box: the whole bubble, whatever size its window ends up

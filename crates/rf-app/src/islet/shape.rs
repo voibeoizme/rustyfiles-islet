@@ -34,6 +34,11 @@ pub const WIDE_PILL: Size = Size::new(260.0, 36.0, 18.0);
 pub const NOTICE: Size = Size::new(360.0, 64.0, 32.0);
 /// The resting pill while music plays: cover, title, bars.
 pub const MUSIC_PILL: Size = Size::new(300.0, 36.0, 18.0);
+/// The pill while it records (a red dot and the time), the recording's card, its setup, and a screenshot's or a video's card.
+pub const REC_PILL: Size = Size::new(200.0, 36.0, 18.0);
+pub const REC_CARD: Size = Size::new(380.0, 96.0, 34.0);
+pub const REC_SETUP: Size = Size::new(440.0, 214.0, 34.0);
+pub const SHOT: Size = Size::new(450.0, 76.0, 34.0);
 /// The pill while a download runs: the file, its bar, the percent and the size.
 pub const DOWNLOAD_PILL: Size = Size::new(360.0, 36.0, 18.0);
 /// The downloads' card: a head, then a row a download (at most [`DOWNLOAD_ROWS`] shown).

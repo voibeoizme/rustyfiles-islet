@@ -2,7 +2,28 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
-## Islet 0.8.1 (05/12/2026), trên rustyfiles 1.1.0
+## Islet 0.9.0 (05/12/2026), trên rustyfiles 1.1.0
+
+Giai đoạn 6: chụp và quay màn hình từ đảo. Gộp luôn các sửa của 0.8.1 (bên dưới), chưa phát hành riêng. Công cụ văn phòng (PDF, ảnh, Word/Excel) để giai đoạn 7.
+
+**Chụp màn hình**
+- Nút máy ảnh ở đầu thẻ đồng hồ (bấm chuột phải vào đảo, hoặc bấm khi không phát nhạc). Dùng công cụ chụp của Rustyfiles: chọn vùng, cửa sổ hoặc cả màn hình.
+- Ảnh được copy sẵn và lưu vào Ảnh › Screenshots. Đảo hiện thẻ có hình thu nhỏ, kèm nút Vẽ, Gửi, Xem.
+- Cửa sổ vẽ chú thích: bút, bút dạ quang, mũi tên, khung, chữ; 6 màu; hoàn tác; Chép, Lưu (ghi đè ảnh chụp), Gửi (qua LAN tới điện thoại/PC có Islet).
+
+**Quay màn hình**
+- Nút máy quay ở đầu thẻ đồng hồ mở thẻ chuẩn bị: quay một vùng hay cả màn hình, 30 hoặc 60 khung hình/giây, âm thanh máy, micro, hiện con trỏ, tô sáng con trỏ (vòng vàng, đỏ khi bấm chuột).
+- Chọn vùng: màn hình tối đi, kéo để chọn; bấm một cái là cả màn hình; Esc hoặc chuột phải để huỷ.
+- Đếm ngược 3 giây trên đảo, rồi viên đảo thành chấm đỏ nhấp nháy và thời gian quay. Nếu nhạc/đồng hồ đang chạy thì chúng thu vào bong bóng; quay luôn đứng đầu.
+- Bấm viên đảo khi đang quay: thẻ với Tạm dừng/Tiếp tục, tắt/bật micro, Dừng. Tạm dừng không để lại khoảng trống trong video.
+- Video MP4 (H.264 + AAC) lưu vào Video › Islet. Quay xong đảo hiện thẻ "Đã lưu video" với Mở, Gửi, Xem. Lỗi thì báo đỏ kèm lý do.
+- Trong lúc đếm ngược và quay, đảo và bong bóng tự ẩn khỏi video.
+
+**Khác**
+- Rê chuột vào viên đảo thì đảo phồng nhẹ (khoảng 3%), nhấn giữ thì hơi lún xuống.
+- Thẻ đồng hồ khi có đủ 4 tab và nút chụp/quay thì tab không mở chỉ hiện biểu tượng cho gọn.
+
+## Islet 0.8.1 (05/12/2026, gộp vào 0.9.0)
 
 Sửa theo góp ý sau khi dùng thử 0.8.0, và thêm tiến trình tải xuống.
 

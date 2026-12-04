@@ -61,6 +61,15 @@ use toolbar::ToolbarView;
 /// `rustyfiles.exe --snip`.
 pub const ARG: &str = "--snip";
 
+/// `rustyfiles.exe --snip --snip-out=<file>`: Islet's island asks for a snip. There is no notice (the island shows its own card): the
+/// picture is copied as always, saved in `Pictures\Screenshots`, and that file's path is written to `<file>` (nothing is written when
+/// the snip is cancelled).
+pub const OUT_ARG: &str = "--snip-out=";
+
+fn out_file() -> Option<std::path::PathBuf> {
+    std::env::args().skip(1).find_map(|a| a.strip_prefix(OUT_ARG).map(std::path::PathBuf::from))
+}
+
 /// Whether the first command-line argument asks for the standalone snip.
 pub fn is_arg(first: Option<&str>) -> bool {
     first == Some(ARG)
@@ -407,6 +416,22 @@ fn take(region: Rect, cx: &mut App) {
         let made = finish::run(&sources, region, autosave);
         // (the pictures go with this thread: the memory is back before the notice has been read)
         drop(sources);
+        // for the island: the saved file's path, and no notice
+        if let Some(out) = out_file() {
+            let saved = made.png.as_ref().and_then(|png| {
+                let t = rf_win::snip::save::local_time();
+                let dir = rf_win::snip::save::screenshots_dir()?;
+                let _ = std::fs::create_dir_all(&dir);
+                let name = format!("Screenshot {:04}-{:02}-{:02} {:02}.{:02}.{:02}", t.year, t.month, t.day, t.hour, t.minute, t.second);
+                let path = (1..100).map(|n| dir.join(if n == 1 { format!("{name}.png") } else { format!("{name} ({n}).png") })).find(|p| !p.exists())?;
+                std::fs::write(&path, png.as_slice()).ok().map(|_| path)
+            });
+            if let Some(p) = saved {
+                let _ = std::fs::write(&out, p.to_string_lossy().as_bytes());
+            }
+            let _ = tx.send(finish::Made::failed("handed to the island"));
+            return;
+        }
         let _ = tx.send(made);
     });
     if let Err(e) = spawned {
@@ -419,6 +444,7 @@ fn take(region: Rect, cx: &mut App) {
         cx.update(|cx| {
             WORKING.fetch_sub(1, Ordering::Relaxed);
             match made {
+                Ok(_) if out_file().is_some() => ended(cx),
                 Ok(m) => open_notice(m, on, &monitors, cx),
                 Err(_) => ended(cx),
             }
