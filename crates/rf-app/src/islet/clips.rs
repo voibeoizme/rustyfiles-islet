@@ -50,6 +50,8 @@ pub struct Clip {
     /// When it was copied (ms since 1970).
     pub at_ms: i64,
     pub pinned: bool,
+    /// Its folder (`folders.rs`; only a pinned one is in one).
+    pub folder: Option<u64>,
 }
 
 #[derive(Default)]
@@ -86,11 +88,12 @@ impl History {
         {
             return Vec::new();
         }
-        let mut pinned = false;
+        let (mut pinned, mut folder) = (false, None);
         let id = match self.items.iter().position(|c| c.content.same(&content)) {
             Some(i) => {
                 let old = self.items.remove(i);
                 pinned = old.pinned;
+                folder = old.folder;
                 old.id
             }
             None => {
@@ -98,7 +101,7 @@ impl History {
                 self.next
             }
         };
-        self.items.insert(0, Clip { id, content, at_ms, pinned });
+        self.items.insert(0, Clip { id, content, at_ms, pinned, folder });
         self.trim()
     }
 
@@ -110,7 +113,32 @@ impl History {
             return false;
         }
         c.pinned = !c.pinned;
+        if !c.pinned {
+            c.folder = None;
+        }
         true
+    }
+
+    /// Puts a clip in a folder (`None`: out of it). One put in a folder is pinned (kept); false when it cannot be (a picture, or 20
+    /// pinned already).
+    pub fn move_to(&mut self, id: u64, folder: Option<u64>) -> bool {
+        let pinned = self.items.iter().filter(|c| c.pinned).count();
+        let Some(c) = self.items.iter_mut().find(|c| c.id == id) else { return false };
+        if folder.is_some() && !c.pinned {
+            if pinned >= MAX_PINNED || c.content.is_picture() {
+                return false;
+            }
+            c.pinned = true;
+        }
+        c.folder = folder;
+        true
+    }
+
+    /// A folder went: its clips stay pinned, in none.
+    pub fn forget_folder(&mut self, folder: u64) {
+        for c in self.items.iter_mut().filter(|c| c.folder == Some(folder)) {
+            c.folder = None;
+        }
     }
 
     /// Removes one; returns its picture key when it was a picture.
@@ -164,7 +192,7 @@ impl History {
     // ---- the pinned ones on disk
 
     pub fn pinned_json(&self) -> String {
-        let kept: Vec<Saved> = self.items.iter().filter(|c| c.pinned && !c.content.is_picture()).map(|c| Saved { content: c.content.clone(), at_ms: c.at_ms }).collect();
+        let kept: Vec<Saved> = self.items.iter().filter(|c| c.pinned && !c.content.is_picture()).map(|c| Saved { content: c.content.clone(), at_ms: c.at_ms, folder: c.folder }).collect();
         serde_json::to_string_pretty(&kept).unwrap_or_else(|_| "[]".into())
     }
 
@@ -176,7 +204,7 @@ impl History {
                 continue;
             }
             self.next += 1;
-            self.items.push(Clip { id: self.next, content: s.content, at_ms: s.at_ms, pinned: true });
+            self.items.push(Clip { id: self.next, content: s.content, at_ms: s.at_ms, pinned: true, folder: s.folder });
         }
     }
 }
@@ -185,6 +213,8 @@ impl History {
 struct Saved {
     content: Content,
     at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder: Option<u64>,
 }
 
 /// A text in one line for a row: blanks folded, cut at `max` characters.
@@ -201,6 +231,23 @@ pub fn file() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clip_put_in_a_folder_is_kept_with_it() {
+        let mut h = History::default();
+        h.add(Content::Text("a".into()), 1);
+        let id = h.items()[0].id;
+        assert!(h.move_to(id, Some(2)));
+        assert!(h.find(id).unwrap().pinned);
+        let mut back = History::default();
+        back.restore(&h.pinned_json());
+        assert_eq!(back.items()[0].folder, Some(2));
+        h.forget_folder(2);
+        assert_eq!(h.find(id).unwrap().folder, None);
+        assert!(h.find(id).unwrap().pinned);
+        assert!(h.move_to(id, Some(3)) && h.toggle_pin(id));
+        assert_eq!(h.find(id).unwrap().folder, None, "unpinned is out of its folder");
+    }
 
     fn t(s: &str) -> Content {
         Content::Text(s.into())

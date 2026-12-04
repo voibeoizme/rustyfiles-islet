@@ -11,6 +11,12 @@ Gộp 0.6.2, 0.7.0 và 0.8.0 vào một bản.
 - **Khi hẹn giờ hết hoặc báo thức kêu**, đảo hiện thông báo có nút **Báo lại +5m** (chạy hẹn giờ 5 phút) và **X** để tắt. Bấm vào đảo cũng tắt như trước.
 - **Bấm giờ có ghi vòng:** khi đang bấm giờ, nút cờ ghi lại một vòng; cạnh thời gian hiện vòng mới nhất và thời gian của vòng đó (ví dụ "Vòng 3 · 0:12.4"). Nút đặt lại xoá luôn các vòng.
 - **Thông báo Wi-Fi và Bluetooth:** khi máy vào hoặc rời một mạng Wi-Fi, hay một thiết bị Bluetooth (tai nghe, chuột...) kết nối hoặc ngắt, đảo hiện thông báo ngắn khoảng 3 giây với tên mạng/thiết bị. Thay đổi chập chờn (rớt rồi vào lại ngay) không báo. Bật/tắt bằng mục "Thông báo" trong Cài đặt › Islet. Chỉ báo khi đảo đang nghỉ, không chen vào lúc bạn đang mở thẻ.
+- **Cửa sổ ghi chú đầy đủ hơn:**
+  - **Định dạng chữ:** các nút **in đậm**, *in nghiêng*, gạch ngang, tiêu đề và danh sách. Chọn chữ rồi bấm nút (bấm lần nữa để bỏ). Nút con mắt chuyển sang xem trước, hiện chữ đã định dạng.
+  - **Thư mục:** chọn "Chung" hoặc một thư mục cho ghi chú. Bấm "+ Thư mục mới", gõ tên rồi Enter để tạo. Chuột phải vào một thư mục để xoá nó (ghi chú bên trong chuyển về "Chung", không mất).
+  - **Nhắc nhở:** Tắt, Một lần hoặc Hằng ngày, chỉnh giờ bằng − / +. Đến giờ đảo kêu một tiếng và hiện tên ghi chú, có nút **Báo lại +10m** và **X** (xong). Bấm vào đảo cũng là xong. Nhắc hằng ngày tự chuyển sang hôm sau.
+  - **Ảnh:** "+ Thêm ảnh" để chọn file, "Dán ảnh" để dán ảnh đang có trong clipboard, hoặc kéo thả file ảnh vào cửa sổ (tối đa 12 ảnh). Bấm vào ảnh để mở, X để bỏ.
+- **Thư mục trên đảo:** khi đã có thư mục, tab Ghi chú và tab Clipboard có thêm hàng chọn thư mục (Tất cả hoặc từng thư mục) để lọc. Ở tab Clipboard, nút thư mục trên mỗi dòng đưa mục đó lần lượt vào từng thư mục (mục cho vào thư mục sẽ được ghim, giữ lại khi tắt app). Danh sách ghi chú hiện tên thư mục, biểu tượng chuông nếu có nhắc nhở và biểu tượng ảnh nếu có ảnh.
 - **Nhường chỗ cho cửa sổ khác** (Cài đặt › Islet): bật lên thì khi một cửa sổ chạm vào chỗ của đảo (ví dụ cửa sổ phóng to), đảo thu gọn lên mép màn hình. Đưa chuột lên sát mép trên một chút là đảo hiện lại, rời chuột đi thì nó lại thu.
 - **Ẩn đảo khi chụp/quay màn hình:** tắt mục "Hiện đảo trong ảnh chụp và video quay màn hình" thì đảo và bong bóng không xuất hiện trong ảnh chụp, video quay và khi chia sẻ màn hình (Teams, Zoom, Meet...). Bạn vẫn thấy đảo bình thường trên màn hình.
 - **Đảo nhớ vị trí:** kéo đảo sang một bên rồi thì lần sau mở lại đảo vẫn đứng ở chỗ đó.

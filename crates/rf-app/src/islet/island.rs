@@ -91,6 +91,8 @@ pub(super) enum Notice {
     TimerDone,
     /// An alarm rang: its time ("07:30").
     Alarm(String),
+    /// A note's reminder: the note and its title.
+    Reminder { id: u64, title: String },
     /// Wi-Fi (`wifi`) or a Bluetooth device connected (`up`) or went: its name.
     Link { wifi: bool, name: String, up: bool },
     /// A battery at 15 % or less: the device's name (`None`: this PC) and the percent.
@@ -235,6 +237,9 @@ pub struct Island {
     /// Where quick paste was asked for (device px) and whether a text could be typed there.
     paste_at: Option<(i32, i32, bool)>,
     pub(super) notebook: Notebook,
+    /// The folders of the notes and the pinned clips, and the one the Notes and Clipboard tabs show (`None`: all).
+    pub(super) folders: super::folders::Folders,
+    pub(super) folder_filter: Option<u64>,
     /// The note open on the Notes tab and its text box.
     pub(super) editing: Option<(u64, Entity<gpui_kit::component::input::TextareaState>)>,
     /// The window that had the keyboard before a note was opened (it gets it back).
@@ -767,6 +772,16 @@ impl Island {
 
     /// Snooze on a ringing notice: it stops, and a timer of five minutes runs.
     pub(super) fn snooze(&mut self, cx: &mut Context<Self>) {
+        if let Some(Notice::Reminder { id, .. }) = &self.notice {
+            let id = *id;
+            if self.notebook.snooze(id, chrono::Utc::now().timestamp_millis()) {
+                self.save_notes();
+            }
+            self.notice = None;
+            let v = self.rest_view();
+            self.go(v, cx);
+            return;
+        }
         let now = backdrop::now_ms();
         self.timer = Timer::default().add(clock::SNOOZE_MIN, now);
         self.dismiss_notice(cx);
@@ -791,6 +806,12 @@ impl Island {
     }
 
     pub(super) fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
+        // (a reminder clicked away is done: once it goes, every day it moves to tomorrow)
+        if let Some(Notice::Reminder { id, .. }) = &self.notice
+            && self.notebook.reminder_done(*id, Self::next_daily_ms)
+        {
+            self.save_notes();
+        }
         self.notice = None;
         let v = self.rest_view();
         self.go(v, cx);
@@ -1050,11 +1071,93 @@ impl Island {
     }
 
     /// A note window saved its note.
-    pub(super) fn note_from_window(&mut self, id: u64, title: &str, text: &str, checks: &[notes::Check], cx: &mut Context<Self>) {
-        if self.notebook.set_all(id, title, text, checks, chrono::Utc::now().timestamp_millis()) {
+    pub(super) fn note_from_window(&mut self, id: u64, draft: &notes::Draft, cx: &mut Context<Self>) {
+        if self.notebook.set_all(id, draft, chrono::Utc::now().timestamp_millis()) {
             self.save_notes();
         }
+        // (pictures taken out of the note, or of a note that went, leave its folder)
+        let keep = self.notebook.get(id).map(|n| n.images.clone()).unwrap_or_default();
+        prune_pictures(id, &keep);
         cx.notify();
+    }
+
+    // ---- folders (the notes' and the pinned clips')
+
+    /// A new folder (or the one of that name); its id.
+    pub(super) fn folder_add(&mut self, name: &str, cx: &mut Context<Self>) -> Option<u64> {
+        let id = self.folders.add(name)?;
+        self.save_folders();
+        cx.notify();
+        Some(id)
+    }
+
+    /// A folder goes; its notes and clips stay, in none.
+    pub(super) fn folder_remove(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.folders.remove(id) {
+            if self.notebook.forget_folder(id) {
+                self.save_notes();
+            }
+            self.clips.forget_folder(id);
+            self.save_clips();
+            self.save_folders();
+            if self.folder_filter == Some(id) {
+                self.folder_filter = None;
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn set_folder_filter(&mut self, f: Option<u64>, cx: &mut Context<Self>) {
+        self.folder_filter = f;
+        cx.notify();
+    }
+
+    /// A clip goes to the next folder (after the last: out of folders).
+    pub(super) fn clip_next_folder(&mut self, id: u64, cx: &mut Context<Self>) {
+        let now = self.clips.find(id).and_then(|c| c.folder);
+        if self.clips.move_to(id, self.folders.next_after(now)) {
+            self.save_clips();
+        }
+        cx.notify();
+    }
+
+    fn save_folders(&self) {
+        let Some(f) = super::folders::file() else { return };
+        if let Some(d) = f.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        if let Err(e) = std::fs::write(&f, self.folders.to_json()) {
+            log::warn!("islet: cannot keep the folders: {e}");
+        }
+    }
+
+    // ---- reminders
+
+    /// A note whose reminder is due rings on the island (once: it stays until it is done or snoozed).
+    fn check_reminders(&mut self, cx: &mut Context<Self>) {
+        let now = chrono::Utc::now().timestamp_millis();
+        let Some(id) = self.notebook.due(now) else { return };
+        if matches!(&self.notice, Some(Notice::Reminder { id: shown, .. }) if *shown == id) {
+            return;
+        }
+        if self.notice.as_ref().is_some_and(Notice::rings) {
+            return;
+        }
+        let title = self.notebook.get(id).and_then(|n| n.title(60)).unwrap_or_else(|| t!("Note").to_string());
+        chime();
+        self.show_notice(Notice::Reminder { id, title }, cx);
+    }
+
+    /// The next `hour:minute` of the day, local time, in ms since 1970.
+    pub(super) fn next_daily_ms(hour: u8, minute: u8) -> i64 {
+        let next = notes::next_daily(chrono::Local::now().naive_local(), hour, minute);
+        next.and_local_timezone(chrono::Local).earliest().map(|d| d.timestamp_millis()).unwrap_or_else(|| chrono::Utc::now().timestamp_millis() + 86_400_000)
+    }
+
+    /// A note window was cancelled: pictures added there and not kept leave.
+    pub(super) fn prune_note_pictures(&self, id: u64) {
+        let keep = self.notebook.get(id).map(|n| n.images.clone()).unwrap_or_default();
+        prune_pictures(id, &keep);
     }
 
     pub(super) fn note_window_closed(&mut self, id: u64) {
@@ -1067,6 +1170,7 @@ impl Island {
             self.editing = None;
             self.notebook.remove(id);
             self.save_notes();
+            prune_pictures(id, &[]);
         }
         cx.notify();
     }
@@ -1483,6 +1587,7 @@ impl Island {
             self.show_notice(Notice::TimerDone, cx);
         }
         self.check_alarms(cx);
+        self.check_reminders(cx);
         self.check_links(now, cx);
         match &self.notice {
             // the timer's notice chimes every 2 s for a minute, until it is clicked
@@ -1888,6 +1993,21 @@ fn leave_tray() {
 }
 
 /// The timer's chime (the user's sound scheme's "Notification" sound).
+/// Removes the pictures of note `id` that it no longer holds (the folder too when none is left).
+fn prune_pictures(id: u64, keep: &[String]) {
+    let Some(dir) = notes::images_dir(id) else { return };
+    let Ok(read) = std::fs::read_dir(&dir) else { return };
+    for e in read.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !keep.contains(&name) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    if keep.is_empty() {
+        let _ = std::fs::remove_dir(&dir);
+    }
+}
+
 fn chime() {
     rf_win::sound::notify();
 }
@@ -2007,6 +2127,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         quick: None,
         paste_at: None,
         notebook: notes::file().and_then(|f| std::fs::read_to_string(f).ok()).map(|j| Notebook::from_json(&j)).unwrap_or_default(),
+        folders: super::folders::file().and_then(|f| std::fs::read_to_string(f).ok()).map(|j| super::folders::Folders::from_json(&j)).unwrap_or_default(),
+        folder_filter: None,
         editing: None,
         front_before: 0,
         picked: None,

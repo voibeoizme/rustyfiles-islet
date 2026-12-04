@@ -322,7 +322,7 @@ fn alarm_part(id: &'static str, text: String, by: i32, k: f32, look: Look, cx: &
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(look.effect)
                 .child(text)
-                .on_scroll_wheel(cx.listener(move |me, e: &ScrollWheelEvent, _, cx| {
+                .on_scroll(cx.listener(move |me, e: &ScrollEvent, _, cx| {
                     let y = match e.delta {
                         ScrollDelta::Lines(p) => p.y,
                         ScrollDelta::Pixels(p) => f32::from(p.y),
@@ -388,6 +388,7 @@ fn notice(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island
             if *up { t!("Connected") } else { t!("Disconnected") }.to_string(),
             if *up { look.effect } else { look.dim },
         ),
+        Some(Notice::Reminder { title, .. }) => (L::BellRing, title.clone(), t!("Reminder · click when done").to_string(), look.effect),
         Some(Notice::Alarm(time)) => (L::AlarmClock, format!("{} {time}", t!("Alarm")), t!("Click to stop").to_string(), look.effect),
         Some(Notice::LowBattery(name, p)) => (
             L::BatteryLow,
@@ -416,12 +417,14 @@ fn notice(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island
                 .child(div().text_size(px(15. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(title))
                 .child(div().text_size(px(12. * k)).text_color(look.dim).whitespace_nowrap().child(detail)),
         );
-    if !rings {
+    let reminder = matches!(me.notice, Some(Notice::Reminder { .. }));
+    if !rings && !reminder {
         return out;
     }
-    // a ringing timer or alarm: snooze (five more minutes) or stop
+    // a ringing timer or alarm: snooze (five more minutes) or stop; a reminder: snooze (ten minutes) or done
+    let later = if reminder { super::notes::SNOOZE_MS as u64 / 60_000 } else { clock::SNOOZE_MIN };
     out.child(div().flex_1())
-        .child(chip(("islet-snooze", 0), format!("{} +{}m", t!("Snooze"), clock::SNOOZE_MIN), look, k, cx, |me, cx| me.snooze(cx)))
+        .child(chip(("islet-snooze", 0), format!("{} +{later}m", t!("Snooze")), look, k, cx, |me, cx| me.snooze(cx)))
         .child(button("islet-ring-x", L::X, 28. * k, true, look, cx, |me, cx| me.dismiss_notice(cx)))
 }
 
@@ -525,12 +528,30 @@ fn clip_face(me: &Island, content: &Content, look: Look, k: f32) -> (AnyElement,
     }
 }
 
+/// The folders (shown when there are some): all, or one of them, for the Notes and Clipboard tabs alike.
+fn folder_row(me: &Island, iw: f32, look: Look, cx: &mut Context<Island>) -> Option<Div> {
+    if me.folders.list.is_empty() {
+        return None;
+    }
+    let k = me.k;
+    let lit = |d: Stateful<Div>, on: bool| if on { d.bg(alpha(look.effect, 0.25)).text_color(look.effect) } else { d };
+    let mut row = h_flex().id("islet-folders").w(px(iw)).h(px(28. * k)).flex_shrink_0().gap(px(4. * k)).items_center().overflow_x_scroll();
+    row = row.child(lit(chip(("islet-folder-all", 0), t!("All").to_string(), look, k, cx, |me, cx| me.set_folder_filter(None, cx)), me.folder_filter.is_none()));
+    for (i, f) in me.folders.list.iter().enumerate() {
+        let id = f.id;
+        row = row.child(lit(chip(("islet-folder", i), f.name.clone(), look, k, cx, move |me, cx| me.set_folder_filter(Some(id), cx)), me.folder_filter == Some(id)).flex_shrink_0());
+    }
+    Some(h_flex().child(row))
+}
+
 /// The clipboard's history: a click copies a row again; pin, remove; clear what is not pinned.
 fn clipboard_tab(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> Div {
     let k = me.k;
     let pad = 20. * k;
     let iw = size.w - 2. * pad;
-    let items = me.clips.items();
+    let items: Vec<&super::clips::Clip> = me.clips.items().into_iter().filter(|c| me.folder_filter.is_none() || c.folder == me.folder_filter).collect();
+    let folders = folder_row(me, iw, look, cx);
+    let folders_h = if folders.is_some() { 28. * k } else { 0. };
     if !me.s.clipboard {
         return v_flex().w(px(size.w)).h(px(size.h)).items_center().justify_center().text_size(px(12. * k)).text_color(look.dim).child(t!("The clipboard history is off in Settings › Islet."));
     }
@@ -543,7 +564,7 @@ fn clipboard_tab(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) 
         .text_color(look.dim)
         .child(format!("{} · {}", t!("Recent copies"), items.len()))
         .when(items.iter().any(|c| !c.pinned), |d| d.child(chip(("islet-clips-clear", 0), t!("Clear").to_string(), look, k, cx, |me, cx| me.clear_clips(cx))));
-    let mut list = v_flex().id("islet-clips").w(px(iw)).h(px(size.h - 26. * k - 16. * k)).overflow_y_scroll().gap(px(3. * k));
+    let mut list = v_flex().id("islet-clips").w(px(iw)).h(px(size.h - 26. * k - 16. * k - folders_h)).overflow_y_scroll().gap(px(3. * k));
     if items.is_empty() {
         list = list.child(div().pt(px(40. * k)).w_full().flex().justify_center().text_size(px(12. * k)).text_color(look.dim).child(t!("Copy something: it shows here.")));
     }
@@ -565,6 +586,9 @@ fn clipboard_tab(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) 
                 .hover(|s| s.bg(look.hover))
                 .child(div().w(px(28. * k)).flex().justify_center().child(face))
                 .child(div().flex_1().min_w_0().text_size(px(12. * k)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(line))
+                .when_some(c.folder.and_then(|f| me.folders.name(f)), |d, name| d.child(div().flex_shrink_0().max_w(px(80. * k)).text_size(px(10. * k)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(name.to_string())))
+                // (the folder button walks the folders: in none, the first, the next... and out again)
+                .when(can_pin && !me.folders.list.is_empty(), |d| d.child(row_button(("islet-clip-folder", i), if c.folder.is_some() { L::Folder } else { L::FolderPlus }, if c.folder.is_some() { look.effect } else { look.dim }, look, k, cx, move |me, cx| me.clip_next_folder(id, cx))))
                 .when(can_pin, |d| d.child(row_button(("islet-clip-pin", i), if c.pinned { L::PinOff } else { L::Pin }, if c.pinned { look.effect } else { look.dim }, look, k, cx, move |me, cx| me.pin_clip(id, cx))))
                 .child(row_button(("islet-clip-x", i), L::X, look.dim, look, k, cx, move |me, cx| me.remove_clip(id, cx)))
                 .on_mouse_down(
@@ -576,7 +600,7 @@ fn clipboard_tab(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) 
                 ),
         );
     }
-    v_flex().w(px(size.w)).h(px(size.h)).px(px(pad)).pt(px(6. * k)).child(head).child(list)
+    v_flex().w(px(size.w)).h(px(size.h)).px(px(pad)).pt(px(6. * k)).child(head).children(folders).child(list)
 }
 
 /// The notes: the list (a click opens one, "New note"), or the note being written.
@@ -605,7 +629,9 @@ fn notes_tab(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> D
             .child(gpui_kit::component::input::Textarea::new(state).h_full().appearance(false));
         return v_flex().w(px(size.w)).h(px(size.h)).px(px(pad)).pt(px(6. * k)).gap(px(6. * k)).child(head).child(editor);
     }
-    let notes = &me.notebook.notes;
+    let notes: Vec<&super::notes::Note> = me.notebook.in_folder(me.folder_filter).collect();
+    let folders = folder_row(me, iw, look, cx);
+    let folders_h = if folders.is_some() { 28. * k } else { 0. };
     let head = h_flex()
         .w(px(iw))
         .h(px(26. * k))
@@ -641,7 +667,7 @@ fn notes_tab(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> D
                 ),
                 ),
         );
-    let mut list = v_flex().id("islet-notes").w(px(iw)).h(px(size.h - 26. * k - 16. * k)).overflow_y_scroll().gap(px(3. * k));
+    let mut list = v_flex().id("islet-notes").w(px(iw)).h(px(size.h - 26. * k - 16. * k - folders_h)).overflow_y_scroll().gap(px(3. * k));
     if notes.is_empty() {
         list = list.child(div().pt(px(40. * k)).w_full().flex().justify_center().text_size(px(12. * k)).text_color(look.dim).child(t!("No notes yet.")));
     }
@@ -668,6 +694,9 @@ fn notes_tab(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> D
                                 .flex_shrink_0()
                                 .gap(px(4. * k))
                                 .items_center()
+                                .when(n.remind.is_some(), |d| d.child(Icon::new(L::Bell).size(px(11. * k)).text_color(look.effect)))
+                                .when(!n.images.is_empty(), |d| d.child(Icon::new(L::Image).size(px(11. * k)).text_color(look.dim)))
+                                .when_some(n.folder.and_then(|f| me.folders.name(f)), |d, name| d.child(div().max_w(px(70. * k)).text_size(px(10. * k)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(name.to_string())))
                                 .child(div().text_size(px(10. * k)).text_color(look.dim).child(when))
                                 .child(row_button(("islet-note-row-pop", i), L::SquareArrowOutUpRight, look.dim, look, k, cx, move |me, cx| me.open_note_window(Some(id), cx))),
                         ),
@@ -682,7 +711,7 @@ fn notes_tab(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> D
                 ),
         );
     }
-    v_flex().w(px(size.w)).h(px(size.h)).px(px(pad)).pt(px(6. * k)).child(head).child(list)
+    v_flex().w(px(size.w)).h(px(size.h)).px(px(pad)).pt(px(6. * k)).child(head).children(folders).child(list)
 }
 
 /// Quick paste: the pinned texts and the latest ones; a click pastes it where the press was.
