@@ -1,0 +1,10 @@
+/tmp/claude-0/-home-user/2235d7ad-3447-54a2-8199-c2c59c2cd1d9/scratchpad/rf/rustyfiles/crates/rf-app/src/islet/../puretarget/debug/build/num-complex/f17cba77d62fe081/out/num_complex-f17cba77d62fe081.d: /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-complex-0.4.6/src/lib.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-complex-0.4.6/src/cast.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-complex-0.4.6/src/pow.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-complex-0.4.6/src/complex_float.rs
+
+/tmp/claude-0/-home-user/2235d7ad-3447-54a2-8199-c2c59c2cd1d9/scratchpad/rf/rustyfiles/crates/rf-app/src/islet/../puretarget/debug/build/num-complex/f17cba77d62fe081/out/libnum_complex-f17cba77d62fe081.rlib: /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-complex-0.4.6/src/lib.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-complex-0.4.6/src/cast.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-complex-0.4.6/src/pow.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-complex-0.4.6/src/complex_float.rs
+
+/tmp/claude-0/-home-user/2235d7ad-3447-54a2-8199-c2c59c2cd1d9/scratchpad/rf/rustyfiles/crates/rf-app/src/islet/../puretarget/debug/build/num-complex/f17cba77d62fe081/out/libnum_complex-f17cba77d62fe081.rmeta: /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-complex-0.4.6/src/lib.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-complex-0.4.6/src/cast.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-complex-0.4.6/src/pow.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-complex-0.4.6/src/complex_float.rs
+
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-complex-0.4.6/src/lib.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-complex-0.4.6/src/cast.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-complex-0.4.6/src/pow.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-complex-0.4.6/src/complex_float.rs:

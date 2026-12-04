@@ -1,0 +1,10 @@
+/tmp/claude-0/-home-user/2235d7ad-3447-54a2-8199-c2c59c2cd1d9/scratchpad/rf/rustyfiles/crates/rf-app/src/islet/../puretarget/debug/build/potential_utf/619f506a0607b6c8/out/potential_utf-619f506a0607b6c8.d: /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/lib.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/uchar.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/ustr.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/writeable.rs
+
+/tmp/claude-0/-home-user/2235d7ad-3447-54a2-8199-c2c59c2cd1d9/scratchpad/rf/rustyfiles/crates/rf-app/src/islet/../puretarget/debug/build/potential_utf/619f506a0607b6c8/out/libpotential_utf-619f506a0607b6c8.rlib: /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/lib.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/uchar.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/ustr.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/writeable.rs
+
+/tmp/claude-0/-home-user/2235d7ad-3447-54a2-8199-c2c59c2cd1d9/scratchpad/rf/rustyfiles/crates/rf-app/src/islet/../puretarget/debug/build/potential_utf/619f506a0607b6c8/out/libpotential_utf-619f506a0607b6c8.rmeta: /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/lib.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/uchar.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/ustr.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/writeable.rs
+
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/lib.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/uchar.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/ustr.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/writeable.rs:

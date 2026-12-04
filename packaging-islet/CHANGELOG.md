@@ -7,6 +7,9 @@ Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfil
 Gộp 0.6.2, 0.7.0 và 0.8.0 vào một bản.
 
 - **Độ sáng màn hình về mặc định:** trong bảng điều khiển của Dock, bấm đúp vào thanh độ sáng (hoặc icon mặt trời / số màn hình bên trái) thì màn hình về độ sáng mặc định. Màn hình rời được yêu cầu khôi phục độ sáng gốc của nhà máy (giống mục Reset trong menu của màn hình; lệnh này khôi phục cả độ tương phản). Màn hình không hỗ trợ lệnh đó, và màn hình laptop, sẽ về mức lúc Rustyfiles đọc lần đầu khi mở bảng điều khiển.
+- **Báo thức** trên thẻ đồng hồ (chuột phải vào đảo, hoặc tab Đồng hồ trên đảo to): bấm nút đồng hồ có dấu + để thêm (tối đa 4), chỉnh giờ bằng nút − / + (giờ tăng 1, phút tăng 5) hoặc lăn chuột lên số (mỗi nấc 1 giờ hoặc 1 phút), rồi bấm ✓. Bấm vào một báo thức để bật/tắt nó, chuột phải để sửa hoặc xoá. Báo thức kêu mỗi ngày đúng giờ, được giữ lại khi tắt app.
+- **Khi hẹn giờ hết hoặc báo thức kêu**, đảo hiện thông báo có nút **Báo lại +5m** (chạy hẹn giờ 5 phút) và **X** để tắt. Bấm vào đảo cũng tắt như trước.
+- **Bấm giờ có ghi vòng:** khi đang bấm giờ, nút cờ ghi lại một vòng; cạnh thời gian hiện vòng mới nhất và thời gian của vòng đó (ví dụ "Vòng 3 · 0:12.4"). Nút đặt lại xoá luôn các vòng.
 - **Nhường chỗ cho cửa sổ khác** (Cài đặt › Islet): bật lên thì khi một cửa sổ chạm vào chỗ của đảo (ví dụ cửa sổ phóng to), đảo thu gọn lên mép màn hình. Đưa chuột lên sát mép trên một chút là đảo hiện lại, rời chuột đi thì nó lại thu.
 - **Ẩn đảo khi chụp/quay màn hình:** tắt mục "Hiện đảo trong ảnh chụp và video quay màn hình" thì đảo và bong bóng không xuất hiện trong ảnh chụp, video quay và khi chia sẻ màn hình (Teams, Zoom, Meet...). Bạn vẫn thấy đảo bình thường trên màn hình.
 - **Đảo nhớ vị trí:** kéo đảo sang một bên rồi thì lần sau mở lại đảo vẫn đứng ở chỗ đó.

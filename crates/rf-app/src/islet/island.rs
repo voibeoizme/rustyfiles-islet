@@ -89,8 +89,22 @@ pub(super) enum Tab {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Notice {
     TimerDone,
+    /// An alarm rang: its time ("07:30").
+    Alarm(String),
     /// A battery at 15 % or less: the device's name (`None`: this PC) and the percent.
     LowBattery(Option<String>, u8),
+}
+
+impl Notice {
+    /// The timer's and an alarm's notice: it chimes until it is clicked (or snoozed).
+    pub(super) fn rings(&self) -> bool {
+        matches!(self, Notice::TimerDone | Notice::Alarm(_))
+    }
+}
+
+/// Where the alarms are kept.
+fn alarms_file() -> Option<std::path::PathBuf> {
+    crate::settings::app_dir().map(|d| d.join("islet-alarms.json"))
 }
 
 /// What the other threads tell the island.
@@ -169,6 +183,12 @@ pub struct Island {
     // ---- clock, weather, batteries
     pub(super) timer: Timer,
     pub(super) stopwatch: Stopwatch,
+    /// The stopwatch's laps (its time at each mark).
+    pub(super) laps: Vec<u64>,
+    /// The alarms (`clock::Alarm`), kept in `islet-alarms.json`.
+    pub(super) alarms: Vec<clock::Alarm>,
+    /// The alarm being set on the clock card: which (`None`: a new one), hour, minute.
+    pub(super) alarm_edit: Option<(Option<usize>, u8, u8)>,
     pub(super) notice: Option<Notice>,
     /// When the notice came (a battery notice goes by itself after a while; the timer's rings until it is clicked).
     notice_since: u64,
@@ -375,6 +395,9 @@ impl Island {
         }
         if view != View::Paste {
             self.paste_at = None;
+        }
+        if !matches!(view, View::Clock | View::Big) {
+            self.alarm_edit = None;
         }
         let now = backdrop::now_ms();
         self.from = self.current(now).0;
@@ -609,7 +632,123 @@ impl Island {
 
     pub(super) fn stopwatch_clear(&mut self, cx: &mut Context<Self>) {
         self.stopwatch = Stopwatch::default();
+        self.laps.clear();
         self.retarget(cx);
+    }
+
+    /// Marks a lap on the running stopwatch.
+    pub(super) fn stopwatch_lap(&mut self, cx: &mut Context<Self>) {
+        if self.stopwatch.running() && self.laps.len() < clock::MAX_LAPS {
+            self.laps.push(self.stopwatch.shown(backdrop::now_ms()));
+            cx.notify();
+        }
+    }
+
+    // ---- alarms
+
+    /// Opens the editor for a new alarm (five minutes from now), when there is room for one.
+    pub(super) fn alarm_new(&mut self, cx: &mut Context<Self>) {
+        if self.alarms.len() >= clock::MAX_ALARMS {
+            return;
+        }
+        use chrono::Timelike as _;
+        let now = chrono::Local::now();
+        let (h, m) = clock::stepped(now.hour() as u8, now.minute() as u8, 5);
+        self.alarm_edit = Some((None, h, m));
+        self.away_since = None;
+        cx.notify();
+    }
+
+    /// Opens the editor for alarm `i`.
+    pub(super) fn alarm_open(&mut self, i: usize, cx: &mut Context<Self>) {
+        if let Some(a) = self.alarms.get(i) {
+            self.alarm_edit = Some((Some(i), a.hour, a.minute));
+            self.away_since = None;
+            cx.notify();
+        }
+    }
+
+    /// Moves the time in the editor by `by` minutes.
+    pub(super) fn alarm_step(&mut self, by: i32, cx: &mut Context<Self>) {
+        if let Some((_, h, m)) = &mut self.alarm_edit {
+            (*h, *m) = clock::stepped(*h, *m, by);
+            cx.notify();
+        }
+    }
+
+    /// Keeps what the editor holds.
+    pub(super) fn alarm_save(&mut self, cx: &mut Context<Self>) {
+        match self.alarm_edit.take() {
+            Some((Some(i), h, m)) => {
+                if let Some(a) = self.alarms.get_mut(i) {
+                    *a = clock::Alarm::new(h, m);
+                }
+            }
+            Some((None, h, m)) if self.alarms.len() < clock::MAX_ALARMS => self.alarms.push(clock::Alarm::new(h, m)),
+            _ => {}
+        }
+        self.alarms.sort_by_key(|a| (a.hour, a.minute));
+        self.save_alarms();
+        cx.notify();
+    }
+
+    pub(super) fn alarm_cancel(&mut self, cx: &mut Context<Self>) {
+        self.alarm_edit = None;
+        cx.notify();
+    }
+
+    /// The alarm being edited goes (the editor of a new one just closes).
+    pub(super) fn alarm_remove(&mut self, cx: &mut Context<Self>) {
+        if let Some((Some(i), _, _)) = self.alarm_edit.take()
+            && i < self.alarms.len()
+        {
+            self.alarms.remove(i);
+            self.save_alarms();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn alarm_toggle(&mut self, i: usize, cx: &mut Context<Self>) {
+        if let Some(a) = self.alarms.get_mut(i) {
+            a.on = !a.on;
+            self.save_alarms();
+            cx.notify();
+        }
+    }
+
+    fn save_alarms(&self) {
+        let Some(f) = alarms_file() else { return };
+        match serde_json::to_string(&self.alarms) {
+            Ok(json) => {
+                if let Err(e) = std::fs::write(&f, json) {
+                    log::warn!("islet: cannot keep the alarms: {e}");
+                }
+            }
+            Err(e) => log::warn!("islet: cannot write the alarms: {e}"),
+        }
+    }
+
+    /// An alarm whose minute it is rings (once a day).
+    fn check_alarms(&mut self, cx: &mut Context<Self>) {
+        if self.alarms.is_empty() {
+            return;
+        }
+        use chrono::Timelike as _;
+        let now = chrono::Local::now();
+        let minute = (now.hour() as u8, now.minute() as u8);
+        let today = now.format("%Y-%m-%d").to_string();
+        if let Some(i) = clock::due(&mut self.alarms, &today, minute.0, minute.1) {
+            let text = self.alarms[i].text();
+            self.save_alarms();
+            self.show_notice(Notice::Alarm(text), cx);
+        }
+    }
+
+    /// Snooze on a ringing notice: it stops, and a timer of five minutes runs.
+    pub(super) fn snooze(&mut self, cx: &mut Context<Self>) {
+        let now = backdrop::now_ms();
+        self.timer = Timer::default().add(clock::SNOOZE_MIN, now);
+        self.dismiss_notice(cx);
     }
 
     /// Opens the clock card whatever plays (a right click on the island).
@@ -1099,7 +1238,7 @@ impl Island {
         let told = self.low_told.get(key).copied().unwrap_or(false);
         let (show, told) = clock::low_battery(percent, charging, told);
         self.low_told.insert(key.to_string(), told);
-        if show && self.s.low_battery && !self.hidden && self.notice != Some(Notice::TimerDone) {
+        if show && self.s.low_battery && !self.hidden && !self.notice.as_ref().is_some_and(Notice::rings) {
             self.show_notice(Notice::LowBattery(name, percent.unwrap_or(0)), cx);
         }
     }
@@ -1300,9 +1439,10 @@ impl Island {
             self.timer = Timer::default();
             self.show_notice(Notice::TimerDone, cx);
         }
+        self.check_alarms(cx);
         match &self.notice {
             // the timer's notice chimes every 2 s for a minute, until it is clicked
-            Some(Notice::TimerDone) => {
+            Some(n) if n.rings() => {
                 let since = now.saturating_sub(self.notice_since);
                 if since < 60_000 && since % 2000 < 250 {
                     chime();
@@ -1791,6 +1931,9 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         track_since: 0,
         timer: Timer::default(),
         stopwatch: Stopwatch::default(),
+        laps: Vec::new(),
+        alarms: alarms_file().and_then(|f| std::fs::read_to_string(f).ok()).map(|j| clock::alarms_from_json(&j)).unwrap_or_default(),
+        alarm_edit: None,
         notice: None,
         notice_since: 0,
         weather: None,

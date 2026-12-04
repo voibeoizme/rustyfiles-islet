@@ -1,4 +1,7 @@
-//! The clock card's timer and stopwatch, and the rule for the low-battery card: pure (the time is an argument), tested.
+//! The clock card's timer, stopwatch (with laps) and alarms, and the rule for the low-battery card: pure (the time is an argument),
+//! tested.
+
+use serde::{Deserialize, Serialize};
 
 /// The timer's quick lengths (minutes), as Islet offered them.
 pub const PRESETS_MIN: [u64; 4] = [1, 5, 10, 25];
@@ -97,6 +100,67 @@ impl Stopwatch {
     }
 }
 
+/// The most laps a stopwatch keeps.
+pub const MAX_LAPS: usize = 99;
+
+/// The stopwatch's laps (each the stopwatch's time when it was marked): how many, and how long the last one took.
+pub fn last_lap(laps: &[u64]) -> Option<(usize, u64)> {
+    let last = *laps.last()?;
+    let before = if laps.len() >= 2 { laps[laps.len() - 2] } else { 0 };
+    Some((laps.len(), last.saturating_sub(before)))
+}
+
+/// The most alarms (as Islet's clock card).
+pub const MAX_ALARMS: usize = 4;
+/// "Snooze" puts off a ringing timer or alarm by this much (a timer of it).
+pub const SNOOZE_MIN: u64 = 5;
+
+/// An alarm: rings every day at its time while it is on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Alarm {
+    pub hour: u8,
+    pub minute: u8,
+    pub on: bool,
+    /// The day it last rang ("2026-12-05"), so a minute rings once.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rang_on: String,
+}
+
+impl Alarm {
+    pub fn new(hour: u8, minute: u8) -> Alarm {
+        Alarm { hour: hour % 24, minute: minute % 60, on: true, rang_on: String::new() }
+    }
+
+    /// "07:30".
+    pub fn text(&self) -> String {
+        format!("{:02}:{:02}", self.hour, self.minute)
+    }
+}
+
+/// The alarm that rings now (`today` and the local hour and minute), marked as rung today; `None` when none does.
+pub fn due(alarms: &mut [Alarm], today: &str, hour: u8, minute: u8) -> Option<usize> {
+    let i = alarms.iter().position(|a| a.on && a.hour == hour && a.minute == minute && a.rang_on != today)?;
+    alarms[i].rang_on = today.to_string();
+    Some(i)
+}
+
+/// A time moved by `by` minutes, round the day.
+pub fn stepped(hour: u8, minute: u8, by: i32) -> (u8, u8) {
+    let m = (i32::from(hour) * 60 + i32::from(minute) + by).rem_euclid(24 * 60);
+    ((m / 60) as u8, (m % 60) as u8)
+}
+
+/// The alarms as kept on disk (a list; anything unreadable reads as none, more than [`MAX_ALARMS`] are cut).
+pub fn alarms_from_json(json: &str) -> Vec<Alarm> {
+    let mut all: Vec<Alarm> = serde_json::from_str(json).unwrap_or_default();
+    all.truncate(MAX_ALARMS);
+    for a in &mut all {
+        a.hour %= 24;
+        a.minute %= 60;
+    }
+    all
+}
+
 /// "4:05", "1:02:03" (a timer).
 pub fn countdown_text(ms: u64) -> String {
     // (a timer shows the second it is in: 4.2 s left reads 0:05)
@@ -161,6 +225,40 @@ mod tests {
         assert_eq!(s.shown(99_999), 2500);
         let s = s.toggle(10_000);
         assert_eq!(s.shown(11_000), 3500);
+    }
+
+    #[test]
+    fn laps_tell_how_long_the_last_one_took() {
+        assert_eq!(last_lap(&[]), None);
+        assert_eq!(last_lap(&[4_000]), Some((1, 4_000)));
+        assert_eq!(last_lap(&[4_000, 10_500]), Some((2, 6_500)));
+    }
+
+    #[test]
+    fn an_alarm_rings_once_on_its_minute_while_it_is_on() {
+        let mut all = vec![Alarm::new(7, 30), Alarm { on: false, ..Alarm::new(8, 0) }];
+        assert_eq!(due(&mut all, "2026-12-05", 7, 29), None);
+        assert_eq!(due(&mut all, "2026-12-05", 7, 30), Some(0));
+        assert_eq!(due(&mut all, "2026-12-05", 7, 30), None);
+        assert_eq!(due(&mut all, "2026-12-06", 7, 30), Some(0));
+        assert_eq!(due(&mut all, "2026-12-06", 8, 0), None);
+        assert_eq!(all[0].text(), "07:30");
+    }
+
+    #[test]
+    fn an_alarms_time_steps_round_the_day() {
+        assert_eq!(stepped(23, 58, 5), (0, 3));
+        assert_eq!(stepped(0, 2, -5), (23, 57));
+        assert_eq!(stepped(7, 30, 60), (8, 30));
+    }
+
+    #[test]
+    fn alarms_read_from_disk_are_few_and_sane() {
+        let json = r#"[{"hour":7,"minute":30,"on":true},{"hour":30,"minute":75,"on":false},{"hour":1,"minute":0,"on":true},{"hour":2,"minute":0,"on":true},{"hour":3,"minute":0,"on":true}]"#;
+        let all = alarms_from_json(json);
+        assert_eq!(all.len(), MAX_ALARMS);
+        assert_eq!((all[1].hour, all[1].minute), (6, 15));
+        assert!(alarms_from_json("not json").is_empty());
     }
 
     #[test]

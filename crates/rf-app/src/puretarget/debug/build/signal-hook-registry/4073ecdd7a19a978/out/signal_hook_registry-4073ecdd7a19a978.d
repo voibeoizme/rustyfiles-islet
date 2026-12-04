@@ -1,0 +1,9 @@
+/tmp/claude-0/-home-user/2235d7ad-3447-54a2-8199-c2c59c2cd1d9/scratchpad/rf/rustyfiles/crates/rf-app/src/islet/../puretarget/debug/build/signal-hook-registry/4073ecdd7a19a978/out/signal_hook_registry-4073ecdd7a19a978.d: /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/lib.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/half_lock.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/vec_map.rs
+
+/tmp/claude-0/-home-user/2235d7ad-3447-54a2-8199-c2c59c2cd1d9/scratchpad/rf/rustyfiles/crates/rf-app/src/islet/../puretarget/debug/build/signal-hook-registry/4073ecdd7a19a978/out/libsignal_hook_registry-4073ecdd7a19a978.rlib: /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/lib.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/half_lock.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/vec_map.rs
+
+/tmp/claude-0/-home-user/2235d7ad-3447-54a2-8199-c2c59c2cd1d9/scratchpad/rf/rustyfiles/crates/rf-app/src/islet/../puretarget/debug/build/signal-hook-registry/4073ecdd7a19a978/out/libsignal_hook_registry-4073ecdd7a19a978.rmeta: /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/lib.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/half_lock.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/vec_map.rs
+
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/lib.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/half_lock.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/vec_map.rs:
