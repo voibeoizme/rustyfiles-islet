@@ -17,6 +17,8 @@
 /// The Islet part's own version (3 numbers; the 2nd and 3rd go up to 10, then carry: 0.1.10 -> 0.2.0).
 pub(crate) const VERSION: &str = "0.6.1";
 
+pub(crate) mod acts;
+mod bubble;
 pub(crate) mod clips;
 pub(crate) mod clock;
 pub(crate) mod control;

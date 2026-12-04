@@ -32,8 +32,8 @@ pub const PILL: Size = Size::new(200.0, 36.0, 18.0);
 pub const WIDE_PILL: Size = Size::new(260.0, 36.0, 18.0);
 /// A notice: the timer ran out, a battery is low.
 pub const NOTICE: Size = Size::new(360.0, 64.0, 32.0);
-/// The resting pill while music plays: cover, title, bars.
-pub const MUSIC_PILL: Size = Size::new(300.0, 36.0, 18.0);
+/// The resting pill while music plays: cover, title, bars, the time.
+pub const MUSIC_PILL: Size = Size::new(340.0, 36.0, 18.0);
 /// The first click with nothing playing (or a right click): the clock card, with its Clipboard and Notes tabs.
 pub const CLOCK_CARD: Size = Size::new(440.0, 290.0, 36.0);
 /// Quick paste: the texts to paste.

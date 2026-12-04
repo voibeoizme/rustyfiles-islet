@@ -8,6 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_win::sysstatus::media::{self, Transport};
 
+use super::acts::Act;
 use super::clock;
 use super::clips::{self, Content};
 use super::island::{Island, Notice, Tab, View};
@@ -35,20 +36,25 @@ fn alpha(c: Hsla, a: f32) -> Hsla {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn island(me: &mut Island, pal: Palette, fallback: bool, f: Size, g: [f32; 4], t: f32, now: u64, window: &mut Window, cx: &mut Context<Island>) -> Div {
+fn look_of(me: &Island, pal: Palette) -> Look {
     let accent: Hsla = gpui_kit::rgb(rf_win::accent::color()).into();
     let effect = match me.s.music_colors {
         MusicColors::Cover => me.art.as_ref().map_or(accent, |(_, _, c)| *c),
         MusicColors::Skin => accent,
     };
-    let look = Look {
+    Look {
         text: pal.text().hsla(),
         dim: pal.text_secondary().hsla(),
         hover: pal.hover_fill().hsla(),
         track: pal.separator().hsla(),
         effect,
         panel: pal.fallback_fill().hsla(),
-    };
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn island(me: &mut Island, pal: Palette, fallback: bool, f: Size, g: [f32; 4], t: f32, now: u64, window: &mut Window, cx: &mut Context<Island>) -> Div {
+    let look = look_of(me, pal);
     let mut body = div()
         .absolute()
         .left(px(g[0]))
@@ -105,7 +111,7 @@ fn content(me: &mut Island, view: View, f: Size, g: [f32; 4], a: f32, current: b
     let k = me.k;
     let inner = match view {
         View::Rest if me.copied_at != 0 && now.saturating_sub(me.copied_at) < 1500 => copied_pill(me, look),
-        View::Rest if me.has_music() => music_pill(me, size, look, now, window),
+        View::Rest if me.main_act() == Some(Act::Music) => music_pill(me, size, look, now, window),
         View::Rest => time_pill(me, size, look, now),
         View::Clock => hub(me, View::Clock, size, look, now, window, cx),
         View::Paste => paste_card(me, size, look, cx),
@@ -141,9 +147,11 @@ fn time_pill(me: &Island, size: Size, look: Look, now: u64) -> Div {
             row = row.child(h_flex().gap(px(4. * k)).items_center().text_color(look.dim).child(Icon::new(weather_icon(w.code, w.is_day)).size(px(fs * 1.1))).child(w.text()));
         }
     }
-    if me.timer.running() {
+    // (what else runs is in the bubbles beside the pill)
+    let main = me.main_act();
+    if main == Some(Act::Timer) {
         row = row.child(h_flex().gap(px(4. * k)).items_center().text_color(look.effect).child(Icon::new(L::Timer).size(px(fs * 1.1))).child(clock::countdown_text(me.timer.left(now))));
-    } else if me.stopwatch.running() {
+    } else if main == Some(Act::Stopwatch) {
         row = row.child(h_flex().gap(px(4. * k)).items_center().text_color(look.effect).child(Icon::new(L::Watch).size(px(fs * 1.1))).child(clock::stopwatch_text(me.stopwatch.shown(now))));
     }
     row
@@ -843,7 +851,9 @@ fn music_pill(me: &Island, size: Size, look: Look, now: u64, window: &mut Window
     let art = 24. * k;
     let pad = 7. * k;
     let bars_w = 4. * 3. * k + 3. * 2. * k;
-    let text_w = (size.w - 2. * pad - art - bars_w - 20. * k - 6. * k).max(10.);
+    // the time stays on the pill while music plays
+    let time_w = 38. * k;
+    let text_w = (size.w - 2. * pad - art - bars_w - 30. * k - 6. * k - time_w).max(10.);
     h_flex()
         .size_full()
         .px(px(pad))
@@ -852,6 +862,39 @@ fn music_pill(me: &Island, size: Size, look: Look, now: u64, window: &mut Window
         .child(art_box(me, art, 7. * k, look, now, false))
         .child(marquee(window, &title, text_w, 13. * k, true, look.text, now.saturating_sub(me.track_since)))
         .child(bars(k, look.effect, playing, now).ml(px(6. * k)))
+        .child(div().w(px(time_w)).flex_shrink_0().text_size(px(12.5 * k)).text_color(look.dim).whitespace_nowrap().child(me.time.clone()))
+}
+
+/// A bubble beside the pill (`acts.rs`): the cover for the music, what is left or counted for a timer or a stopwatch. A click puts it
+/// on the pill.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn bubble(me: &Island, act: Act, size: Size, pal: Palette, fallback: bool, now: u64, island: WeakEntity<Island>) -> Div {
+    let look = look_of(me, pal);
+    let k = me.k;
+    let mut b = div()
+        .size_full()
+        .rounded(px(size.r))
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .text_color(look.text)
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            let _ = island.update(cx, |me, cx| me.promote(act, cx));
+        });
+    if fallback {
+        b = b.bg(look.panel);
+    }
+    let text = |s: String| div().text_size(px(12.5 * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(look.effect).whitespace_nowrap().child(s);
+    match act {
+        Act::Music => {
+            let art = size.h - 8. * k;
+            b.child(art_box(me, art, art / 2., look, now, false))
+        }
+        Act::Timer => b.child(text(clock::countdown_text(me.timer.left(now)))),
+        Act::Stopwatch => b.child(text(clock::stopwatch_text(me.stopwatch.shown(now)))),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

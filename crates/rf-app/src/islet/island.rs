@@ -40,6 +40,8 @@ use rf_win::sysstatus::power::{self, BatterySnapshot};
 use rf_win::weather::{Observation, Outcome};
 use rf_win::sysstatus::media::{self, Artwork, Media, MediaSnapshot, Transport};
 
+use super::acts::{self, Act};
+use super::bubble::{self, BubbleWin};
 use super::clips::{self, Content, History};
 use super::clock::{self, Stopwatch, Timer};
 use super::notes::{self, Notebook};
@@ -204,6 +206,11 @@ pub struct Island {
     pub(super) editing: Option<(u64, Entity<gpui_kit::component::input::TextareaState>)>,
     /// The window that had the keyboard before a note was opened (it gets it back).
     front_before: isize,
+    // ---- several at once (`acts.rs`)
+    /// The activity put on the pill by a click on its bubble.
+    picked: Option<Act>,
+    /// The bubbles' windows.
+    bubbles: Vec<BubbleWin>,
 }
 
 impl Island {
@@ -222,7 +229,7 @@ impl Island {
     /// The shape a view has (with `k`).
     pub(super) fn size_of(&self, view: View) -> Size {
         match view {
-            View::Rest if self.has_music() => shape::MUSIC_PILL,
+            View::Rest if self.main_act() == Some(Act::Music) => shape::MUSIC_PILL,
             View::Rest if self.rest_extras() => shape::WIDE_PILL,
             View::Rest => shape::PILL,
             View::Clock => shape::CLOCK_CARD,
@@ -240,7 +247,102 @@ impl Island {
 
     /// The pill shows more than the time: a running timer or stopwatch, or the weather.
     pub(super) fn rest_extras(&self) -> bool {
-        self.timer.running() || self.stopwatch.running() || (self.s.rest_weather && self.weather.is_some())
+        matches!(self.main_act(), Some(Act::Timer | Act::Stopwatch)) || (self.s.rest_weather && self.weather.is_some())
+    }
+
+    /// What runs now, in Islet's order: a timer, a stopwatch, the music.
+    fn running_acts(&self) -> Vec<Act> {
+        let mut v = Vec::new();
+        if self.timer.running() {
+            v.push(Act::Timer);
+        }
+        if self.stopwatch.running() {
+            v.push(Act::Stopwatch);
+        }
+        if self.has_music() {
+            v.push(Act::Music);
+        }
+        v
+    }
+
+    /// What the pill shows (`None`: the time only).
+    pub(super) fn main_act(&self) -> Option<Act> {
+        acts::arrange(&self.running_acts(), self.picked).0
+    }
+
+    /// What bubble `slot` holds and its size (logical px, with `k`).
+    pub(super) fn bubble_at(&self, slot: usize, now: u64) -> Option<(Act, Size)> {
+        let act = *acts::arrange(&self.running_acts(), self.picked).1.get(slot)?;
+        let h = 36. * self.k;
+        let chars = match act {
+            Act::Music => 0,
+            Act::Timer => clock::countdown_text(self.timer.left(now)).chars().count(),
+            Act::Stopwatch => clock::stopwatch_text(self.stopwatch.shown(now)).chars().count(),
+        };
+        let w = (chars as f32 * 7.4 * self.k + 20. * self.k).max(h);
+        Some((act, Size::new(w, h, h / 2.)))
+    }
+
+    /// A click on a bubble: its activity goes on the pill, the pill's becomes a bubble.
+    pub(super) fn promote(&mut self, act: Act, cx: &mut Context<Self>) {
+        self.picked = Some(act);
+        if self.view == View::Rest {
+            self.retarget(cx);
+        }
+        cx.notify();
+    }
+
+    /// The bubbles follow the pill `f` (shown only while the island rests, and not over a full-screen program).
+    fn sync_bubbles(&mut self, f: Size, now: u64, cx: &mut Context<Self>) {
+        if self.bubbles.is_empty() {
+            return;
+        }
+        let show = self.view == View::Rest && !self.hidden;
+        let sizes: Vec<(f32, f32)> = if show { (0..acts::MAX_BUBBLES).filter_map(|i| self.bubble_at(i, now)).map(|(_, s)| (s.w, s.h)).collect() } else { Vec::new() };
+        let d = self.dev;
+        let g = shape::in_window(f, self.k);
+        let win = self.window_rect();
+        let pill = [win.left as f32 + g[0] * d, win.top as f32 + g[1] * d, g[2] * d, g[3] * d];
+        let dev_sizes: Vec<(f32, f32)> = sizes.iter().map(|(w, h)| (w * d, h * d)).collect();
+        let rects = acts::bubble_rects(pill, &dev_sizes, 8. * self.k * d);
+        for (i, b) in self.bubbles.iter_mut().enumerate() {
+            let hwnd = b.hwnd;
+            let Some(r) = rects.get(i) else {
+                if let Some((r, true)) = b.placed {
+                    b.placed = Some((r, false));
+                    cx.foreground_executor().spawn(async move { island::set_visible(hwnd, false) }).detach();
+                }
+                continue;
+            };
+            let r = Rect::from_xywh(r[0].round() as i32, r[1].round() as i32, r[2].round() as i32, r[3].round() as i32);
+            let was = b.placed;
+            if was == Some((r, true)) {
+                continue;
+            }
+            b.placed = Some((r, true));
+            b.glass.borrow_mut().set_frame([0., 0., r.width() as f32, r.height() as f32], r.height() as f32 / d / 2.);
+            let shown = was.is_some_and(|(_, s)| s);
+            cx.foreground_executor()
+                .spawn(async move {
+                    island::place(hwnd, r);
+                    if !shown {
+                        island::set_visible(hwnd, true);
+                    }
+                })
+                .detach();
+            let v = b.view.downgrade();
+            cx.spawn(async move |_, cx| {
+                let _ = v.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+    }
+
+    /// The bubbles' glass lets go of their windows (the island is going away).
+    pub(super) fn release_bubbles(&mut self) {
+        for b in &self.bubbles {
+            b.glass.borrow_mut().release();
+        }
     }
 
     /// The shape now, how far the move is (0 to 1), and whether it is still moving.
@@ -290,7 +392,7 @@ impl Island {
 
     fn next_view(&self) -> View {
         match self.view {
-            View::Rest if self.has_music() => View::Player,
+            View::Rest if self.main_act() == Some(Act::Music) => View::Player,
             View::Rest => View::Clock,
             View::Player => View::Big,
             // (a note being written stays open on a click)
@@ -370,6 +472,7 @@ impl Island {
                 if offset != self.offset {
                     self.offset = offset;
                     self.place();
+                    cx.notify();
                 }
             }
             self.press = Some(press);
@@ -1136,6 +1239,11 @@ impl Island {
     /// Every quarter second: the clock's text, a full-screen program in front, and an open card closing when the pointer has left it.
     fn housekeeping(&mut self, cx: &mut Context<Self>) {
         let now = backdrop::now_ms();
+        for b in &self.bubbles {
+            if b.placed.is_some_and(|(_, shown)| shown) {
+                b.view.update(cx, |_, cx| cx.notify());
+            }
+        }
         if self.timer.rang(now) {
             self.timer = Timer::default();
             self.show_notice(Notice::TimerDone, cx);
@@ -1241,6 +1349,10 @@ impl Island {
             }
         }
         self.glass.borrow_mut().sync(!s.light, self.dev, backdrop::now_ms());
+        for b in &mut self.bubbles {
+            b.glass.borrow_mut().sync(!s.light, self.dev, backdrop::now_ms());
+            b.placed = b.placed.map(|(r, shown)| (Rect::from_xywh(r.left, r.top, 0, 0), shown));
+        }
         self.s = s;
         match (music_was, self.s.music) {
             (false, true) => self.start_music(),
@@ -1314,6 +1426,7 @@ impl Render for Island {
         if !self.hidden && self.has_music() && (self.playing() || self.view != View::Rest) {
             self.tick_soon(cx);
         }
+        self.sync_bubbles(f, now, cx);
         super::views::island(self, pal, fallback, f, g, t, now, window, cx)
     }
 }
@@ -1461,6 +1574,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         notebook: notes::file().and_then(|f| std::fs::read_to_string(f).ok()).map(|j| Notebook::from_json(&j)).unwrap_or_default(),
         editing: None,
         front_before: 0,
+        picked: None,
+        bubbles: Vec::new(),
     };
     me.restore_clips();
     me.sync_quick_paste();
@@ -1504,6 +1619,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         return;
     };
     let hwnd = view.read(cx).hwnd;
+    let wins: Vec<BubbleWin> = (0..acts::MAX_BUBBLES).filter_map(|i| bubble::open(view.downgrade(), i, dev, s.light, cx)).collect();
+    view.update(cx, |me, _| me.bubbles = wins);
     view.update(cx, |me, cx| me.follow_weather(city, location, cx));
     let g = shape::in_window(pill, k);
     let first_shape = [g[0] * dev, g[1] * dev, g[2] * dev, g[3] * dev];
@@ -1584,6 +1701,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                         cx.update(|cx| view.update(cx, |me, cx| {
                             me.close_note(cx);
                             me.stop_lan();
+                            me.release_bubbles();
                         }));
                         glass.borrow_mut().release();
                         cx.update(|cx| cx.quit());
@@ -1607,6 +1725,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                             cx.update(|cx| view.update(cx, |me, cx| {
                             me.close_note(cx);
                             me.stop_lan();
+                            me.release_bubbles();
                         }));
                             glass.borrow_mut().release();
                             cx.update(|cx| cx.quit());

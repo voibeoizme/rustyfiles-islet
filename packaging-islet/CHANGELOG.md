@@ -7,6 +7,8 @@ Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfil
 - **Đảo to giờ có đủ chức năng khi đang phát nhạc:** bấm vào đảo lần 2 (khi có nhạc) mở đảo to với 4 tab **Nhạc / Đồng hồ / Clipboard / Ghi chú**. Đảo mở sẵn ở tab Nhạc (ảnh bìa, nút điều khiển, lời bài hát, thanh tiến độ kéo được). Các tab còn lại giống thẻ đồng hồ, dùng được hết trong lúc nhạc vẫn chạy.
 - Đang viết ghi chú trên đảo to thì bấm vào đảo không làm đảo thu lại.
 - Nhạc tắt khi đang mở tab Đồng hồ, Clipboard hoặc Ghi chú trên đảo to thì đảo chuyển sang thẻ đồng hồ và giữ nguyên tab đó, không đóng mất.
+- **Nhiều việc cùng lúc có bong bóng (giọt nước) bên cạnh:** khi hẹn giờ/bấm giờ đang chạy cùng lúc với nhạc, một việc ở đảo chính, việc kia thành bong bóng tròn cạnh đảo (bên phải; việc thứ ba bên trái, tối đa 2 bong bóng). Bong bóng nhạc là ảnh bìa, bong bóng đồng hồ hiện thời gian còn lại hoặc đã bấm. Bấm vào bong bóng thì nó lên đảo chính và việc kia lùi xuống làm bong bóng. Mặc định hẹn giờ đang chạy được ở đảo chính, nhạc không còn che mất nó nữa. Bong bóng dùng cùng kính với đảo.
+- **Viên nhạc giờ có thêm giờ hiện tại** ở bên phải (viên rộng hơn một chút), nên lúc nghe nhạc vẫn xem được giờ.
 
 ## Islet 0.6.0 (04/12/2026), trên rustyfiles 1.1.0
 
