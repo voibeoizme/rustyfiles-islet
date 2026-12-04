@@ -1056,6 +1056,10 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         cx.quit();
         return;
     }
+    // this build's sign, while the process lives (the main rustyfiles replaces an island of another build)
+    if let Some(here) = rf_win::single_instance::announce(&control::build_sign()) {
+        Box::leak(Box::new(here));
+    }
     // the island's tone is its own setting (Islet: dark unless "light" is on), not the brightness behind it
     backdrop::set_adaptive(false);
     let Some(mon) = monitor_for(s.screen) else {

@@ -62,6 +62,22 @@ fn disabled_by_environment() -> bool {
     std::env::var_os("RUSTYFILES_NO_DOCK").is_some_and(|v| !v.is_empty() && v != "0")
 }
 
+/// The sign an island announces while it runs (`single_instance::announce`): its Islet version and which rustyfiles.exe it is. A
+/// running island without this build's sign is another build's (say 0.4.0 still up after 0.5.0 was unpacked): it is replaced.
+pub fn build_sign() -> String {
+    let exe = std::env::current_exe().map(|p| p.display().to_string().to_lowercase()).unwrap_or_default();
+    format!("{APP}-{}-{:08x}", super::VERSION, fnv1a(&exe))
+}
+
+fn fnv1a(s: &str) -> u32 {
+    s.bytes().fold(0x811C_9DC5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193))
+}
+
+/// Whether the island running is this build's.
+fn running_is_ours() -> bool {
+    rf_win::single_instance::is_announced(&build_sign())
+}
+
 /// Whether an island answers on its pipe right now.
 pub fn is_running() -> bool {
     rf_win::single_instance::send_to(APP, "ping")
@@ -139,6 +155,23 @@ pub fn sync_process(s: &Settings) {
             let mut told = TOLD.lock().unwrap_or_else(|p| p.into_inner());
             told.started = None;
             told.seen = None;
+        }
+        Step::Reload if !running_is_ours() && !may_still_be_starting(TOLD.lock().unwrap_or_else(|p| p.into_inner()).started, Instant::now()) => {
+            // another build's island: stopped, and this build's started in its place
+            log::info!("islet: the island running is another build's; replacing it");
+            tell_to_stop();
+            let until = Instant::now() + Duration::from_secs(4);
+            while is_running() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            match start_process() {
+                Ok(()) => {
+                    let mut told = TOLD.lock().unwrap_or_else(|p| p.into_inner());
+                    told.started = Some(Instant::now());
+                    told.seen = Some(s.islet.clone());
+                }
+                Err(e) => log::warn!("islet: cannot start: {e}"),
+            }
         }
         Step::Reload => {
             let mut told = TOLD.lock().unwrap_or_else(|p| p.into_inner());
@@ -224,6 +257,12 @@ mod tests {
         assert_eq!(plan(true, true), Step::Reload);
         assert_eq!(plan(false, true), Step::Stop);
         assert_eq!(plan(false, false), Step::Nothing);
+    }
+
+    #[test]
+    fn the_build_sign_names_the_version() {
+        assert!(build_sign().starts_with(&format!("rustyfiles-islet-{}-", super::super::VERSION)));
+        assert_eq!(fnv1a(""), 0x811C_9DC5);
     }
 
     #[test]
