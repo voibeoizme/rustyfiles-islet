@@ -47,7 +47,7 @@ impl Section {
             Section::Music => t!("Works now. Of the effects, Neon, Breathe, Pulse and the bars (EQ) are drawn; the others show Neon for now."),
             Section::Clock => t!("Works now. The weather is that of the city set in Settings › Dock (or of this PC's position when that is on there). Right-click the island for the clock card: timer and stopwatch."),
             Section::Battery => t!("Works now: the clock card shows the batteries, and a card comes up once when one goes down to 15 %."),
-            Section::Sharing => t!("Works from stage 4."),
+            Section::Sharing => t!("Works now: drag files onto the island to send them to a phone or PC that has Islet open on the same Wi-Fi; what they send you shows on the island to accept or decline, and goes to Downloads. The first time, let rustyfiles through the Windows firewall (private networks)."),
             Section::Clipboard => t!("Works from stage 5."),
             Section::Capture => t!("Comes later (stage 6)."),
         }

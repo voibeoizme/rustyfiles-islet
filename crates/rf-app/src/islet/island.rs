@@ -13,10 +13,14 @@
 //!
 //! The music is Windows' media session (`rf_win::sysstatus::media`, any program that plays: Spotify, a browser, ...); the output devices
 //! are `rf_win::sysstatus::audio`; the lyrics come from `lyrics.rs`. The drawing is in `views.rs`.
+//!
+//! FILES (Islet's LAN sharing, `share.rs`): files dragged onto the island are sent to a device chosen on it; an offer that comes in
+//! shows on the island until it is accepted or declined.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
@@ -36,6 +40,7 @@ use super::control::{self, Command};
 use super::lyrics::{self, Line};
 use super::settings::{IsletScreen, IsletSettings};
 use super::shape::{self, Size};
+use super::share::{InState, Incoming, Outgoing};
 use crate::dock::backdrop::{self, IslandGlass};
 use crate::settings::Settings;
 
@@ -52,6 +57,10 @@ pub(super) enum View {
     Big,
     /// A notice: the timer ran out, or a battery is low.
     Notice,
+    /// Files dragged or dropped on the island: the devices to send them to, then the send.
+    Share,
+    /// An offer from another device (and then its progress, its end).
+    Offer,
 }
 
 /// What a notice says.
@@ -68,6 +77,10 @@ pub(super) enum Event {
     Audio(AudioSnapshot),
     Power(BatterySnapshot),
     Bluetooth(BluetoothSnapshot),
+    Lan(rf_isletlan::Event),
+    /// The send from the island: bytes sent, of all.
+    SendProgress(u64, u64),
+    SendDone(rf_isletlan::SendResult),
 }
 
 /// A press on the island, followed until the button is let go (the pointer is read from the system, so a drag that leaves the window
@@ -145,6 +158,14 @@ pub struct Island {
     low_told: std::collections::HashMap<String, bool>,
     /// A redraw is booked (the bars, the marquee and the progress move ~30 times a second while music shows).
     ticking: bool,
+    // ---- files on the network
+    lan: Option<rf_isletlan::Service>,
+    pub(super) peers: Vec<rf_isletlan::Peer>,
+    pub(super) outgoing: Option<Outgoing>,
+    /// Offers that came in, the one shown first.
+    pub(super) incoming: Vec<Incoming>,
+    /// Files were last dragged over the island at this time.
+    drag_at: u64,
 }
 
 impl Island {
@@ -170,6 +191,10 @@ impl Island {
             View::Player => shape::PLAYER,
             View::Big => shape::BIG,
             View::Notice => shape::NOTICE,
+            View::Share if self.outgoing.as_ref().is_some_and(|o| o.picking()) => shape::SHARE,
+            View::Share => shape::NOTICE,
+            View::Offer if self.incoming.first().is_some_and(|i| i.state == InState::Asking) => shape::OFFER,
+            View::Offer => shape::NOTICE,
         }
         .at(self.k)
     }
@@ -218,7 +243,16 @@ impl Island {
             View::Rest => View::Clock,
             View::Player => View::Big,
             View::Clock | View::Big | View::Notice => View::Rest,
+            // (an offer waits for its buttons; a send goes on)
+            View::Offer => View::Offer,
+            View::Share if self.outgoing.as_ref().is_some_and(|o| o.sending()) => View::Share,
+            View::Share => self.rest_view(),
         }
+    }
+
+    /// Where the island goes back to: an offer still waiting, or the pill.
+    pub(super) fn rest_view(&self) -> View {
+        if self.incoming.is_empty() { View::Rest } else { View::Offer }
     }
 
     /// The window's rectangle on the screen (device px).
@@ -235,6 +269,13 @@ impl Island {
         let w = self.window_rect();
         let d = self.dev;
         Rect::from_xywh(w.left + (g[0] * d) as i32, w.top + (g[1] * d) as i32, (g[2] * d) as i32, (g[3] * d) as i32)
+    }
+
+    fn pointer_on_island(&self, now: u64) -> bool {
+        rf_win::dock::zoomwatch::pointer().is_some_and(|(x, y, _)| {
+            let r = self.island_on_screen(now);
+            x >= r.left && x < r.right && y >= r.top && y < r.bottom
+        })
     }
 
     fn place(&mut self) {
@@ -293,6 +334,10 @@ impl Island {
             self.devices_open = false;
         } else if self.view == View::Notice {
             self.dismiss_notice(cx);
+        } else if self.view == View::Share && !self.outgoing.as_ref().is_some_and(|o| o.sending()) {
+            self.outgoing = None;
+            let v = self.rest_view();
+            self.go(v, cx);
         } else {
             let next = self.next_view();
             self.go(next, cx);
@@ -408,7 +453,191 @@ impl Island {
 
     pub(super) fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
         self.notice = None;
-        self.go(View::Rest, cx);
+        let v = self.rest_view();
+        self.go(v, cx);
+    }
+
+    // ---- files on the network
+
+    /// Starts the sharing service (once): sending always works; offers are taken while Settings › Islet › Receive is on.
+    fn start_lan(&mut self) {
+        if self.lan.is_some() {
+            return;
+        }
+        let save = rf_win::known::KnownFolder::Downloads.path().unwrap_or_else(|| std::env::temp_dir());
+        let mut cfg = rf_isletlan::Config::new(super::share::computer_name(), save);
+        cfg.receiving = self.s.lan_receive;
+        cfg.broadcasts = Box::new(rf_win::sysstatus::network::lan_broadcasts);
+        let tx = self.events.clone();
+        match rf_isletlan::Service::start(cfg, move |e| {
+            let _ = tx.unbounded_send(Event::Lan(e));
+        }) {
+            Ok(s) => self.lan = Some(s),
+            Err(e) => log::warn!("islet: file sharing is off: {e:#}"),
+        }
+    }
+
+    /// Says bye to the other devices (the process ends).
+    pub(super) fn stop_lan(&mut self) {
+        if let Some(lan) = self.lan.take() {
+            lan.stop();
+        }
+    }
+
+    /// Files are dragged over the island: it opens as a drop target.
+    pub(super) fn drag_over(&mut self, cx: &mut Context<Self>) {
+        self.drag_at = backdrop::now_ms();
+        let busy = self.outgoing.as_ref().is_some_and(|o| o.to.is_some() && o.result.is_none());
+        if busy || self.view == View::Share {
+            return;
+        }
+        self.outgoing = Some(Outgoing::dragging());
+        self.go(View::Share, cx);
+    }
+
+    /// Files were dropped on the island: the devices to send them to.
+    pub(super) fn dropped(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        if self.outgoing.as_ref().is_some_and(|o| o.sending()) {
+            return;
+        }
+        let o = Outgoing::dropped(&paths);
+        self.outgoing = Some(o);
+        if self.view != View::Share {
+            self.go(View::Share, cx);
+        } else {
+            self.retarget(cx);
+        }
+        self.away_since = None;
+    }
+
+    /// Sends the dropped files to a device, from a thread (the progress comes back as events).
+    pub(super) fn send_to(&mut self, peer: rf_isletlan::Peer, cx: &mut Context<Self>) {
+        let (Some(lan), Some(o)) = (self.lan.clone(), self.outgoing.as_mut()) else { return };
+        if !o.picking() {
+            return;
+        }
+        o.to = Some(peer.name.clone());
+        let files = o.files.clone();
+        let cancel = o.cancel.clone();
+        let tx = self.events.clone();
+        std::thread::spawn(move || {
+            let mut last = Instant::now();
+            let ptx = tx.clone();
+            let r = lan.send(
+                &peer,
+                &files,
+                &mut |done, total| {
+                    if last.elapsed() >= Duration::from_millis(100) || done == total {
+                        last = Instant::now();
+                        let _ = ptx.unbounded_send(Event::SendProgress(done, total));
+                    }
+                },
+                &cancel,
+            );
+            let _ = tx.unbounded_send(Event::SendDone(r));
+        });
+        self.retarget(cx);
+    }
+
+    /// Stops a send (or closes the list).
+    pub(super) fn cancel_share(&mut self, cx: &mut Context<Self>) {
+        if let Some(o) = self.outgoing.take() {
+            o.cancel.store(true, Ordering::SeqCst);
+        }
+        let v = self.rest_view();
+        self.go(v, cx);
+    }
+
+    /// The answer to the offer shown. A text that is taken is copied.
+    pub(super) fn answer_offer(&mut self, accept: bool, cx: &mut Context<Self>) {
+        let Some(first) = self.incoming.first_mut() else { return };
+        if first.state != InState::Asking {
+            return;
+        }
+        if let Some(lan) = &self.lan {
+            lan.answer(first.offer.id, accept);
+        }
+        if !accept {
+            self.incoming.remove(0);
+            let v = self.rest_view();
+            self.go(v, cx);
+            return;
+        }
+        first.since = backdrop::now_ms();
+        first.state = match &first.offer.text {
+            Some(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                InState::Done(Vec::new())
+            }
+            None => InState::Receiving { done: 0, total: first.offer.total },
+        };
+        self.retarget(cx);
+    }
+
+    /// Shows what was received in rustyfiles (the first file selected), and closes the card.
+    pub(super) fn show_received(&mut self, cx: &mut Context<Self>) {
+        if let Some(Incoming { state: InState::Done(paths), .. }) = self.incoming.first()
+            && let Some(p) = paths.first().cloned()
+        {
+            show_in_rustyfiles(p);
+        }
+        self.next_incoming(cx);
+    }
+
+    /// The card of the offer shown goes; the next one (or the pill) shows.
+    pub(super) fn next_incoming(&mut self, cx: &mut Context<Self>) {
+        if let Some(first) = self.incoming.first()
+            && first.state == InState::Asking
+        {
+            return;
+        }
+        if !self.incoming.is_empty() {
+            self.incoming.remove(0);
+        }
+        if self.view == View::Offer || self.incoming.is_empty() {
+            let v = if self.view == View::Offer { self.rest_view() } else { self.view };
+            if v != self.view {
+                self.go(v, cx);
+            } else {
+                self.retarget(cx);
+            }
+        }
+    }
+
+    fn on_lan(&mut self, e: rf_isletlan::Event, cx: &mut Context<Self>) {
+        use rf_isletlan::Event as E;
+        let now = backdrop::now_ms();
+        let set = |me: &mut Self, id: u64, state: InState| {
+            if let Some(i) = me.incoming.iter_mut().find(|i| i.offer.id == id) {
+                // (a text was answered here already)
+                if !matches!(i.state, InState::Done(_)) || matches!(state, InState::Done(_)) && i.offer.text.is_none() {
+                    i.state = state;
+                    i.since = now;
+                }
+            }
+        };
+        match e {
+            E::Peers(p) => self.peers = p,
+            E::Offer(o) => {
+                self.incoming.push(Incoming { offer: o, state: InState::Asking, since: now });
+                chime();
+                if self.incoming.len() == 1 && !self.hidden && !matches!(self.view, View::Notice) && !self.outgoing.as_ref().is_some_and(|o| o.sending()) {
+                    self.outgoing = None;
+                    self.go(View::Offer, cx);
+                }
+            }
+            E::Expired(id) => set(self, id, InState::Expired),
+            E::Progress { id, done, total } => {
+                if let Some(i) = self.incoming.iter_mut().find(|i| i.offer.id == id)
+                    && matches!(i.state, InState::Receiving { .. })
+                {
+                    i.state = InState::Receiving { done, total };
+                }
+            }
+            E::Received { id, paths } => set(self, id, InState::Done(paths)),
+            E::Failed(id) => set(self, id, InState::Failed),
+        }
+        self.retarget(cx);
     }
 
     /// Looks at one battery: the low-battery card once when it goes down to 15 % (Settings › Islet › Battery).
@@ -516,6 +745,21 @@ impl Island {
 
     fn on_event(&mut self, e: Event, cx: &mut Context<Self>) {
         match e {
+            Event::Lan(e) => self.on_lan(e, cx),
+            Event::SendProgress(done, total) => {
+                if let Some(o) = self.outgoing.as_mut() {
+                    o.done = done;
+                    o.total = total;
+                }
+            }
+            Event::SendDone(r) => {
+                if let Some(o) = self.outgoing.as_mut()
+                    && o.to.is_some()
+                {
+                    o.result = Some(r);
+                    o.ended_at = backdrop::now_ms();
+                }
+            }
             Event::Audio(a) => self.audio = a,
             Event::Power(b) => {
                 self.battery = b;
@@ -601,6 +845,31 @@ impl Island {
             Some(Notice::LowBattery(..)) if now.saturating_sub(self.notice_since) > 8000 && self.view == View::Notice => self.dismiss_notice(cx),
             _ => {}
         }
+        // files: a drag that left without a drop, a send that ended, an offer's card that has had its time
+        if self.view == View::Share
+            && let Some(o) = &self.outgoing
+        {
+            // (a drag held still sends no moves: it has left when the pointer is off the island too)
+            let drag_left = o.files.is_empty() && !o.only_folders && o.to.is_none() && now.saturating_sub(self.drag_at) > 600 && !self.pointer_on_island(now);
+            let ended = o.result.is_some() && now.saturating_sub(o.ended_at) > 3500;
+            let folders = o.only_folders && now.saturating_sub(self.drag_at) > 3000;
+            if drag_left || ended || folders {
+                self.outgoing = None;
+                let v = self.rest_view();
+                self.go(v, cx);
+            }
+        }
+        if let Some(first) = self.incoming.first()
+            && first.linger_ms().is_some_and(|l| now.saturating_sub(first.since) > l)
+        {
+            self.next_incoming(cx);
+        }
+        if !self.hidden && !self.incoming.is_empty() && self.view == View::Rest && self.press.is_none() {
+            self.go(View::Offer, cx);
+        }
+        if self.sharing_moves() {
+            cx.notify();
+        }
         // the running timer and stopwatch on the pill
         if self.view == View::Rest && (self.timer.running() || self.stopwatch.running()) {
             cx.notify();
@@ -619,12 +888,13 @@ impl Island {
                 self.go(View::Rest, cx);
             }
         }
-        if !matches!(self.view, View::Rest | View::Notice) && self.press.is_none() && self.seeking.is_none() && !self.devices_open {
-            let now = backdrop::now_ms();
-            let on = rf_win::dock::zoomwatch::pointer().is_some_and(|(x, y, _)| {
-                let r = self.island_on_screen(now);
-                x >= r.left && x < r.right && y >= r.top && y < r.bottom
-            });
+        let share_holds = match self.view {
+            View::Offer => true,
+            View::Share => self.outgoing.as_ref().is_none_or(|o| o.to.is_some() || o.files.is_empty()),
+            _ => false,
+        };
+        if !matches!(self.view, View::Rest | View::Notice) && !share_holds && self.press.is_none() && self.seeking.is_none() && !self.devices_open {
+            let on = self.pointer_on_island(now);
             let wait = if self.view == View::Clock { 2500 } else { 5000 };
             match (on, self.away_since) {
                 (true, _) => self.away_since = None,
@@ -633,6 +903,11 @@ impl Island {
                 _ => {}
             }
         }
+    }
+
+    /// A progress bar of files moves on the island.
+    fn sharing_moves(&self) -> bool {
+        (self.view == View::Share && self.outgoing.as_ref().is_some_and(|o| o.sending())) || (self.view == View::Offer && self.incoming.first().is_some_and(|i| matches!(i.state, InState::Receiving { .. })))
     }
 
     /// The settings were read again.
@@ -662,6 +937,9 @@ impl Island {
             self.view = View::Rest;
         }
         self.start_batteries();
+        if let Some(lan) = &self.lan {
+            lan.set_receiving(self.s.lan_receive);
+        }
         self.follow_weather(city, location, cx);
         self.place();
         // the shapes are in the new size: start from there
@@ -729,6 +1007,22 @@ fn art_image(a: &Artwork) -> Option<(Arc<RenderImage>, Hsla)> {
     color.l = color.l.clamp(0.45, 0.7);
     let buf = image::RgbaImage::from_raw(a.size, a.size, a.bgra.clone())?;
     Some((Arc::new(RenderImage::new(vec![image::Frame::new(buf)])), color))
+}
+
+/// Shows a file in rustyfiles (its folder, with it selected): the running rustyfiles is asked first, else one is started.
+fn show_in_rustyfiles(path: std::path::PathBuf) {
+    std::thread::spawn(move || {
+        let p = path.display().to_string();
+        rf_win::look::win::allow_any_foreground();
+        if rf_win::single_instance::send_to(&rf_win::single_instance::instance_name(), &format!("{}{p}", crate::workspace::SELECT_PREFIX)) {
+            return;
+        }
+        if let Ok(exe) = std::env::current_exe()
+            && let Err(e) = std::process::Command::new(exe).arg(format!("/select,{p}")).spawn()
+        {
+            log::warn!("islet: cannot show {p}: {e}");
+        }
+    });
 }
 
 /// The timer's chime (the user's sound scheme's "Notification" sound).
@@ -820,11 +1114,17 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         bt_batteries: Vec::new(),
         low_told: Default::default(),
         ticking: false,
+        lan: None,
+        peers: Vec::new(),
+        outgoing: None,
+        incoming: Vec::new(),
+        drag_at: 0,
     };
     if s.music {
         me.start_music();
     }
     me.start_batteries();
+    me.start_lan();
     let (city, location) = {
         let all = cx.global::<Settings>();
         (all.dock_weather_city.clone(), all.dock_weather_location)
@@ -937,6 +1237,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                 match control::parse_command(&line) {
                     Command::Stop => {
                         log::info!("islet: told to stop");
+                        cx.update(|cx| view.update(cx, |me, _| me.stop_lan()));
                         glass.borrow_mut().release();
                         cx.update(|cx| cx.quit());
                         break;
@@ -956,6 +1257,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                         });
                         if off {
                             log::info!("islet: the switch went off");
+                            cx.update(|cx| view.update(cx, |me, _| me.stop_lan()));
                             glass.borrow_mut().release();
                             cx.update(|cx| cx.quit());
                             break;

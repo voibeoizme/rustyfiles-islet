@@ -25,6 +25,7 @@ rf-dialog = { path = "../rf-dialog" }
 velopack = "=1.2.161"
 rf-archive.workspace = true
 rf-nearby.workspace = true
+rf-isletlan.workspace = true
 rf-player.workspace = true
 rustdecoder.workspace = true
 gpui-kit.workspace = true

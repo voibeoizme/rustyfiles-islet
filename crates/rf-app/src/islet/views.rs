@@ -13,6 +13,7 @@ use super::island::{Island, Notice, View};
 use super::lyrics;
 use super::settings::MusicColors;
 use super::shape::{self, Size};
+use super::share::{self, InState};
 use crate::dock::look::Palette;
 use crate::t;
 
@@ -71,7 +72,10 @@ pub(super) fn island(me: &mut Island, pal: Palette, fallback: bool, f: Size, g: 
             }
         }))
         .on_mouse_up(MouseButton::Left, cx.listener(|me, _, _, cx| me.seek_end(cx)))
-        .on_mouse_up_out(MouseButton::Left, cx.listener(|me, _, _, cx| me.seek_end(cx)));
+        .on_mouse_up_out(MouseButton::Left, cx.listener(|me, _, _, cx| me.seek_end(cx)))
+        // files dragged onto the island: sent to a device on the network
+        .on_drag_move::<ExternalPaths>(cx.listener(|me, _: &DragMoveEvent<ExternalPaths>, _, cx| me.drag_over(cx)))
+        .on_drop(cx.listener(|me, paths: &ExternalPaths, _, cx| me.dropped(paths.paths().to_vec(), cx)));
     if fallback {
         body = body.bg(look.panel);
     }
@@ -103,6 +107,8 @@ fn content(me: &mut Island, view: View, f: Size, g: [f32; 4], a: f32, current: b
         View::Rest => time_pill(me, size, look, now),
         View::Clock => clock_card(me, size, look, now, cx),
         View::Notice => notice(me, size, look, now, cx),
+        View::Share => share_card(me, size, look, cx),
+        View::Offer => offer_card(me, size, look, cx),
         View::Player => {
             let pad = 18. * k;
             if current {
@@ -279,6 +285,237 @@ fn notice(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island
                 .child(div().text_size(px(15. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(title))
                 .child(div().text_size(px(12. * k)).text_color(look.dim).whitespace_nowrap().child(detail)),
         )
+}
+
+/// One line of a notice-sized card: a round icon, a title and a detail, then whatever goes on the right.
+fn notice_row(k: f32, size: Size, icon: L, color: Hsla, title: String, detail: String, look: Look, right: Option<AnyElement>) -> Div {
+    h_flex()
+        .w(px(size.w))
+        .h(px(size.h))
+        .px(px(16. * k))
+        .gap(px(12. * k))
+        .items_center()
+        .child(div().flex_shrink_0().size(px(36. * k)).rounded_full().bg(alpha(color, 0.18)).flex().items_center().justify_center().child(Icon::new(icon).size(px(19. * k)).text_color(color)))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_size(px(14. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(title))
+                .child(div().text_size(px(12. * k)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(detail)),
+        )
+        .children(right)
+}
+
+/// A thin progress bar.
+fn thin_bar(w: f32, fraction: f32, k: f32, look: Look) -> Div {
+    div().w(px(w)).h(px(4. * k)).rounded_full().bg(look.track).child(div().h_full().w(px(w * fraction.clamp(0.0, 1.0))).rounded_full().bg(look.effect))
+}
+
+/// A card that is a notice with a progress bar under its text.
+fn progress_row(k: f32, size: Size, icon: L, color: Hsla, title: String, fraction: f32, look: Look, right: Option<AnyElement>) -> Div {
+    let bar_w = size.w - 2. * 16. * k - 36. * k - 12. * k - if right.is_some() { 40. * k } else { 0. };
+    h_flex()
+        .w(px(size.w))
+        .h(px(size.h))
+        .px(px(16. * k))
+        .gap(px(12. * k))
+        .items_center()
+        .child(div().flex_shrink_0().size(px(36. * k)).rounded_full().bg(alpha(color, 0.18)).flex().items_center().justify_center().child(Icon::new(icon).size(px(19. * k)).text_color(color)))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(6. * k))
+                .child(
+                    h_flex()
+                        .w(px(bar_w))
+                        .justify_between()
+                        .text_size(px(13. * k))
+                        .child(div().min_w_0().font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(title))
+                        .child(div().flex_shrink_0().text_color(look.dim).child(format!("{}%", (fraction * 100.0).round() as u32))),
+                )
+                .child(thin_bar(bar_w, fraction, k, look)),
+        )
+        .children(right)
+}
+
+/// Files over the island: a drop target while dragged, then the devices to send them to, then the send.
+fn share_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let green: Hsla = gpui_kit::rgb(0x30D158).into();
+    let red: Hsla = gpui_kit::rgb(0xFF453A).into();
+    let Some(o) = &me.outgoing else { return div() };
+    let close = |cx: &mut Context<Island>| Some(button("islet-share-x", L::X, 28. * k, true, look, cx, |me, cx| me.cancel_share(cx)).into_any_element());
+    if o.only_folders {
+        return notice_row(k, size, L::FolderOpen, look.dim, t!("Folders can't be sent").to_string(), t!("Drop the files themselves").to_string(), look, None);
+    }
+    if o.files.is_empty() {
+        return notice_row(k, size, L::Send, look.effect, t!("Drop to send").to_string(), t!("To a phone or PC with Islet on this Wi-Fi").to_string(), look, None);
+    }
+    if let Some(to) = &o.to {
+        return match o.result {
+            None => progress_row(k, size, L::Send, look.effect, format!("{} {to}", t!("Sending to")), o.fraction(), look, close(cx)),
+            Some(rf_isletlan::SendResult::Delivered) => notice_row(k, size, L::CircleCheck, green, format!("{} {to}", t!("Sent to")), share::size_text(o.total), look, None),
+            Some(rf_isletlan::SendResult::Declined) => notice_row(k, size, L::CircleX, look.dim, format!("{to}: {}", t!("declined")), String::new(), look, None),
+            Some(rf_isletlan::SendResult::Failed) => notice_row(k, size, L::TriangleAlert, red, format!("{} {to}", t!("Couldn't send to")), t!("The other device may have closed Islet or left the network").to_string(), look, None),
+        };
+    }
+    // the devices to send to
+    let pad = 18. * k;
+    let iw = size.w - 2. * pad;
+    let names: Vec<&str> = o.files.iter().filter_map(|p| p.file_name().and_then(|n| n.to_str())).collect();
+    let head = h_flex()
+        .w(px(iw))
+        .h(px(32. * k))
+        .items_center()
+        .gap(px(10. * k))
+        .child(Icon::new(L::File).size(px(18. * k)).text_color(look.dim))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_size(px(13. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(share::names_line(&names, 2)))
+                .child(div().text_size(px(11. * k)).text_color(look.dim).child(format!("{} · {}", o.files.len(), share::size_text(o.total)))),
+        )
+        .children(close(cx));
+    let mut list = v_flex().w(px(iw)).gap(px(4. * k)).mt(px(8. * k));
+    if me.peers.is_empty() {
+        list = list.child(
+            h_flex()
+                .h(px(120. * k))
+                .gap(px(10. * k))
+                .items_center()
+                .justify_center()
+                .text_size(px(12. * k))
+                .text_color(look.dim)
+                .child(Icon::new(L::Wifi).size(px(18. * k)))
+                .child(v_flex().child(t!("Looking for devices...")).child(t!("Open Islet on the phone or PC, on the same Wi-Fi."))),
+        );
+    } else {
+        list = list.child(div().text_size(px(11. * k)).text_color(look.dim).child(t!("Send to")));
+        for (i, p) in me.peers.iter().take(4).enumerate() {
+            let peer = p.clone();
+            list = list.child(
+                h_flex()
+                    .id(("islet-peer", i))
+                    .w(px(iw))
+                    .h(px(30. * k))
+                    .px(px(10. * k))
+                    .gap(px(10. * k))
+                    .items_center()
+                    .rounded(px(10. * k))
+                    .bg(look.hover)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(look.track))
+                    .text_size(px(13. * k))
+                    .child(Icon::new(if p.phone { L::Smartphone } else { L::Monitor }).size(px(16. * k)))
+                    .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().child(p.name.clone()))
+                    .child(Icon::new(L::Send).size(px(14. * k)).text_color(look.dim))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |me, _, _, cx| {
+                            cx.stop_propagation();
+                            me.send_to(peer.clone(), cx);
+                            cx.notify();
+                        }),
+                    ),
+            );
+        }
+    }
+    v_flex().w(px(size.w)).h(px(size.h)).px(px(pad)).py(px(14. * k)).child(head).child(list)
+}
+
+/// An offer from another device: who sends what with Accept / Decline; then its progress and its end.
+fn offer_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let green: Hsla = gpui_kit::rgb(0x30D158).into();
+    let red: Hsla = gpui_kit::rgb(0xFF453A).into();
+    let Some(i) = me.incoming.first() else { return div() };
+    let o = &i.offer;
+    let more = if me.incoming.len() > 1 { format!("  (+{})", me.incoming.len() - 1) } else { String::new() };
+    match &i.state {
+        InState::Asking => {
+            let pad = 18. * k;
+            let iw = size.w - 2. * pad;
+            let (title, detail, icon) = match &o.text {
+                Some(text) => (format!("{} {}{more}", o.from, t!("sent a text")), share::text_preview(text, 60), L::Copy),
+                None => {
+                    let names: Vec<&str> = o.files.iter().map(|f| f.name.as_str()).collect();
+                    (format!("{} {}{more}", o.from, t!("wants to send you files")), format!("{} · {}", share::names_line(&names, 2), share::size_text(o.total)), L::Download)
+                }
+            };
+            let accept = if o.text.is_some() { t!("Copy") } else { t!("Accept") };
+            v_flex()
+                .w(px(size.w))
+                .h(px(size.h))
+                .px(px(pad))
+                .py(px(16. * k))
+                .justify_between()
+                .child(
+                    h_flex()
+                        .w(px(iw))
+                        .gap(px(12. * k))
+                        .items_center()
+                        .child(div().flex_shrink_0().size(px(40. * k)).rounded_full().bg(alpha(look.effect, 0.18)).flex().items_center().justify_center().child(Icon::new(icon).size(px(20. * k)).text_color(look.effect)))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().text_size(px(14. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(title))
+                                .child(div().text_size(px(12. * k)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(detail)),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .w(px(iw))
+                        .gap(px(8. * k))
+                        .justify_end()
+                        .child(text_button("islet-offer-no", t!("Decline").to_string(), false, look, k, cx, |me, cx| me.answer_offer(false, cx)))
+                        .child(text_button("islet-offer-yes", accept.to_string(), true, look, k, cx, |me, cx| me.answer_offer(true, cx))),
+                )
+        }
+        InState::Receiving { .. } => progress_row(k, size, L::Download, look.effect, format!("{} {}", t!("Receiving from"), o.from), i.fraction(), look, None),
+        InState::Done(paths) if o.text.is_some() || paths.is_empty() => notice_row(k, size, L::CircleCheck, green, t!("Copied").to_string(), format!("{} {}", t!("Text from"), o.from), look, None),
+        InState::Done(paths) => notice_row(
+            k,
+            size,
+            L::CircleCheck,
+            green,
+            format!("{} {}", paths.len(), t!("received in Downloads")),
+            o.from.clone(),
+            look,
+            Some(text_button("islet-offer-show", t!("Show").to_string(), true, look, k, cx, |me, cx| me.show_received(cx)).into_any_element()),
+        ),
+        InState::Failed => notice_row(k, size, L::TriangleAlert, red, t!("The transfer broke off").to_string(), o.from.clone(), look, None),
+        InState::Expired => notice_row(k, size, L::Clock, look.dim, t!("Not answered in time").to_string(), o.from.clone(), look, None),
+    }
+}
+
+/// A rounded text button; the main one is filled with the accent.
+fn text_button(id: &'static str, text: String, main: bool, look: Look, k: f32, cx: &mut Context<Island>, on: impl Fn(&mut Island, &mut Context<Island>) + 'static) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px(px(14. * k))
+        .h(px(30. * k))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .text_size(px(13. * k))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .when(main, |d| d.bg(look.effect).text_color(gpui::white()))
+        .when(!main, |d| d.bg(look.hover))
+        .cursor_pointer()
+        .hover(move |s| if main { s.opacity(0.85) } else { s.bg(look.track) })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |me, _, _, cx| {
+                cx.stop_propagation();
+                on(me, cx);
+                cx.notify();
+            }),
+        )
+        .child(text)
 }
 
 /// A small rounded text button (the timer's quick lengths).

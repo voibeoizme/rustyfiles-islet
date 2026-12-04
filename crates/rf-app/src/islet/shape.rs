@@ -40,6 +40,10 @@ pub const CLOCK_CARD: Size = Size::new(420.0, 236.0, 34.0);
 pub const PLAYER: Size = Size::new(420.0, 184.0, 34.0);
 /// The second click while music plays: the big island (lyrics).
 pub const BIG: Size = Size::new(460.0, 300.0, 38.0);
+/// Files dropped on the island: the devices to send them to.
+pub const SHARE: Size = Size::new(420.0, 214.0, 34.0);
+/// An offer that came in: who sends what, Accept / Decline.
+pub const OFFER: Size = Size::new(420.0, 148.0, 34.0);
 /// The biggest of them: the window is made for it.
 pub const LARGEST: Size = BIG;
 
@@ -190,7 +194,7 @@ mod tests {
     #[test]
     fn every_frame_of_a_move_fits_its_envelope_and_the_window() {
         let (ww, wh) = window_size(1.0);
-        for (a, b) in [(PILL, CLOCK_CARD), (CLOCK_CARD, PILL), (MUSIC_PILL, PLAYER), (PLAYER, BIG), (BIG, MUSIC_PILL), (WIDE_PILL, NOTICE), (NOTICE, PILL), (BIG, CLOCK_CARD)] {
+        for (a, b) in [(PILL, CLOCK_CARD), (CLOCK_CARD, PILL), (MUSIC_PILL, PLAYER), (PLAYER, BIG), (BIG, MUSIC_PILL), (WIDE_PILL, NOTICE), (NOTICE, PILL), (BIG, CLOCK_CARD), (PILL, SHARE), (NOTICE, SHARE), (MUSIC_PILL, OFFER), (OFFER, NOTICE)] {
             let env = envelope(a, b);
             for i in 0..=40 {
                 let s = between(a, b, eased(a, b, i as f32 / 40.0));

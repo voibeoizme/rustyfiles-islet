@@ -2,6 +2,17 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.5.0 (04/12/2026), trên rustyfiles 1.1.0
+
+Giai đoạn 4: gửi và nhận file qua mạng nội bộ (LAN), dùng đúng giao thức của Islet, nên gửi qua lại được với Islet trên PC khác và app Islet trên Android.
+
+- **Gửi file:** kéo file (một hoặc nhiều, tối đa 100) thả vào đảo. Đảo mở ra danh sách thiết bị đang mở Islet trong cùng Wi-Fi (biểu tượng điện thoại hoặc máy tính); bấm một thiết bị là gửi, đảo hiện tiến độ theo %, rồi báo "Đã gửi", "đã từ chối" hoặc "Không gửi được". Nút X để huỷ giữa chừng. Thư mục chưa gửi được (giống Islet), hãy chọn các file bên trong.
+- **Nhận file:** khi có máy gửi tới, đảo kêu một tiếng và hiện tên máy, tên file, dung lượng cùng hai nút **Nhận** / **Từ chối** (chờ tối đa 2 phút). Nhận thì file được lưu vào **Downloads** (trùng tên thì thêm (1), (2)...), đảo hiện tiến độ rồi báo đã nhận, có nút **Xem** mở Rustyfiles và chọn sẵn file. File nhận được đánh dấu là đến từ máy khác (Windows sẽ hỏi trước khi chạy file .exe), như Islet.
+- **Nhận đoạn chữ** (điện thoại gửi chữ qua Islet): đảo hiện vài chữ đầu, bấm **Chép** là đoạn chữ vào clipboard.
+- Công tắc "Nhận file qua mạng" trong Settings > Islet đã có tác dụng: tắt là máy này ẩn khỏi danh sách của các máy khác và không nhận gì (vẫn gửi đi được).
+- Kết nối được mã hoá (TLS) và chỉ dùng mạng nội bộ, không qua Internet. **Lần đầu** Windows có thể hỏi tường lửa cho rustyfiles: hãy cho phép ở **mạng riêng tư (Private)**, nếu không các máy khác sẽ không thấy máy này.
+- Tên máy hiện cho các máy khác là tên máy tính Windows.
+
 ## Islet 0.4.0 (04/12/2026), trên rustyfiles 1.1.0
 
 Giai đoạn 3: đồng hồ, thời tiết, pin. Gồm luôn các sửa của 0.3.1.

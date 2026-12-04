@@ -304,23 +304,61 @@ unsafe fn ip_of(a: &SOCKET_ADDRESS) -> Option<std::net::IpAddr> {
     }
 }
 
-/// The gateway, the name servers and the speed of the adapter named `adapter` (see `adapter_name`); nothing for one that is not in
-/// Windows' table.
-fn route_of(adapter: &str) -> (Option<String>, Vec<String>, Option<u64>) {
+/// Windows' adapter table (`GetAdaptersAddresses`, gateways included): a linked list of `IP_ADAPTER_ADDRESSES_LH` inside the buffer.
+fn adapters_table() -> Option<Vec<u64>> {
     let flags = GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST;
     // (the table's size is asked for, then the table; it can grow in between: a few tries)
     let mut size = 16 * 1024u32;
-    let mut table: Vec<u64> = Vec::new();
     for _ in 0..4 {
-        table = vec![0u64; (size as usize).div_ceil(8)];
+        let mut table = vec![0u64; (size as usize).div_ceil(8)];
         let code = unsafe { GetAdaptersAddresses(0, flags, None, Some(table.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH), &mut size) };
         match code {
-            0 => break,
+            0 => return Some(table),
             // ERROR_BUFFER_OVERFLOW: `size` now says how much it wants
             111 => continue,
-            _ => return (None, Vec::new(), None),
+            _ => return None,
         }
     }
+    None
+}
+
+/// The broadcast address of each private IPv4 network this PC is on (adapters that are up, loopback left out), for Islet's file
+/// sharing beacons.
+pub fn lan_broadcasts() -> Vec<std::net::Ipv4Addr> {
+    let Some(table) = adapters_table() else { return Vec::new() };
+    let mut out = Vec::new();
+    // SAFETY: as in `route_of`
+    unsafe {
+        let mut at = table.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+        while let Some(a) = at.as_ref() {
+            at = a.Next;
+            // (IfOperStatusUp is 1; IF_TYPE_SOFTWARE_LOOPBACK is 24)
+            if a.OperStatus.0 != 1 || a.IfType == 24 {
+                continue;
+            }
+            let mut u = a.FirstUnicastAddress;
+            while let Some(ua) = u.as_ref() {
+                u = ua.Next;
+                if let Some(std::net::IpAddr::V4(ip)) = ip_of(&ua.Address)
+                    && ip.is_private()
+                    && (1..=30).contains(&ua.OnLinkPrefixLength)
+                {
+                    let mask = u32::MAX << (32 - ua.OnLinkPrefixLength as u32);
+                    let b = std::net::Ipv4Addr::from(u32::from(ip) | !mask);
+                    if !out.contains(&b) {
+                        out.push(b);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The gateway, the name servers and the speed of the adapter named `adapter` (see `adapter_name`); nothing for one that is not in
+/// Windows' table.
+fn route_of(adapter: &str) -> (Option<String>, Vec<String>, Option<u64>) {
+    let Some(table) = adapters_table() else { return (None, Vec::new(), None) };
     let mut out = (None, Vec::new(), None);
     // SAFETY: Windows filled `table` with a linked list that lies inside it; it is read while `table` lives
     unsafe {
