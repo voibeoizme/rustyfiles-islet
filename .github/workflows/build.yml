@@ -1,11 +1,10 @@
 name: Build (rustyfiles + Islet)
 
-# The personal build: on every push to main and by hand. Tests of rf-app first (the Settings and Islet tests are there), then the
+# The personal build: BY HAND ONLY (Actions > Build > Run workflow). Pushes do not build: a build costs about 64 minutes of a Windows
+# runner, counted twice for a private repository, against the account's monthly free minutes. Tests of rf-app first (the Settings and Islet tests are there), then the
 # release build, packed as a portable .zip (a `.portable` file next to `current\`, so the settings stay in `data\` beside it and never
 # mix with an installed rustyfiles), with the Vietnamese changelog.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 concurrency:
