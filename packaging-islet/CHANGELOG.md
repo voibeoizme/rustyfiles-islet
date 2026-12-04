@@ -2,6 +2,13 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.9.1 (05/12/2026), trên rustyfiles 1.1.0
+
+- Sửa lỗi bấm mở cửa sổ ghi chú thì đảo bị đơ rồi văng. Cửa sổ giờ mở sau khi đảo cập nhật xong, không đọc đảo giữa chừng nữa.
+- Đảo tự bật lại nếu lỡ văng (khi công tắc trong Settings vẫn bật), tối đa 3 lần trong 2 phút. Không cần tắt bật lại trong Settings.
+- Cửa sổ chú thích ảnh chụp: rộng tối thiểu theo thanh công cụ nên ảnh nhỏ vẫn đủ nút. Kéo hẹp lại thì Copy, Save chỉ còn biểu tượng, hẹp nữa thì 6 màu gộp thành 1 ô (bấm để đổi màu kế tiếp). Gửi luôn hiện.
+- Cửa sổ chú thích và cửa sổ ghi chú luôn bật lên trên cùng mọi app khi mở, không còn nằm dưới app khác.
+
 ## Islet 0.9.0 (05/12/2026), trên rustyfiles 1.1.0
 
 Giai đoạn 6: chụp và quay màn hình từ đảo. Gộp luôn các sửa của 0.8.1 (bên dưới), chưa phát hành riêng. Công cụ văn phòng (PDF, ảnh, Word/Excel) để giai đoạn 7.
