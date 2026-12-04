@@ -42,10 +42,12 @@ pub static DIRECTLOOK_PROCESS: AtomicBool = AtomicBool::new(false);
 /// This process is the dock (`rustyfiles --dock`): a side process like DirectLook, so it owns no tray icon, no name index and no
 /// hotkey, and does not start or stop the dock itself.
 pub static DOCK_PROCESS: AtomicBool = AtomicBool::new(false);
+/// This process is Islet's island (`rustyfiles.exe --islet`): a side process like the dock's.
+pub static ISLET_PROCESS: AtomicBool = AtomicBool::new(false);
 
 /// A process that only helps the main rustyfiles (DirectLook, the dock) and must leave the machine-wide things to it.
 pub fn side_process() -> bool {
-    DIRECTLOOK_PROCESS.load(Ordering::Relaxed) || DOCK_PROCESS.load(Ordering::Relaxed)
+    DIRECTLOOK_PROCESS.load(Ordering::Relaxed) || DOCK_PROCESS.load(Ordering::Relaxed) || ISLET_PROCESS.load(Ordering::Relaxed)
 }
 
 /// Settings changed: Explorer windows that other programs open are taken over while the setting is on (issue 37). Only the file
@@ -144,6 +146,8 @@ pub fn quit_all(cx: &mut App) {
     if rf_win::engine_guard::shell_present() {
         crate::dock::control::stop_now();
     }
+    // Islet's island goes with "Exit" too (its switch stays on: the next start of rustyfiles brings it back)
+    crate::islet::control::stop_now();
     // (sent here and now, not from a thread of its own: this process is about to end). Not when DirectLook has work of its own, the
     // Space key in Explorer and on the desktop (issue 681: after an Exit, Space in Explorer no longer worked until the next sign-in).
     if !crate::look::config::LookSettings::load().stays_alone() {

@@ -43,7 +43,7 @@ impl Section {
     /// When the section's settings start to do something (the plan's stages).
     pub(crate) fn arrives(self) -> &'static str {
         match self {
-            Section::Island => t!("Works from stage 1 (the island itself)."),
+            Section::Island => t!("Size, screen, speed and the light island work now; a full-screen program always hides the island. The other switches here work as their parts arrive."),
             Section::Music => t!("Works from stage 2."),
             Section::Clock | Section::Battery => t!("Works from stage 3."),
             Section::Sharing => t!("Works from stage 4."),

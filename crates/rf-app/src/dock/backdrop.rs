@@ -64,6 +64,8 @@ pub struct IslandGlass {
     /// The dock's "solid background" (`look::plain`): no glass at all, the island paints its own opaque fill. Apart from `hidden`, which
     /// the magnification switches on and off.
     plain: bool,
+    /// Islet's island: its own corner radius (logical px) instead of the dock's (a pill, then a card while it grows). `None` for the dock.
+    radius: Option<f32>,
 }
 
 /// Settings › Dock: the glass's tone follows what is behind it (`Settings::dock_adaptive_tone`, on by default). Set by the host when
@@ -80,7 +82,7 @@ fn adaptive() -> bool {
 
 impl IslandGlass {
     pub fn new() -> IslandGlass {
-        IslandGlass { hwnd: 0, machine: Machine::default(), tone: Tone::new(true), scale: 1.0, shape: NO_SHAPE, sent_dark: true, sent_radius: rf_win::dock::layout::DEFAULT_RADIUS, attached: false, hidden: false, plain: super::look::plain() }
+        IslandGlass { hwnd: 0, machine: Machine::default(), tone: Tone::new(true), scale: 1.0, shape: NO_SHAPE, sent_dark: true, sent_radius: rf_win::dock::layout::DEFAULT_RADIUS, attached: false, hidden: false, plain: super::look::plain(), radius: None }
     }
 
     /// Puts the glass away (`true`) or back: the engine is told at once, and only when something differs. The remembered shape is
@@ -119,7 +121,23 @@ impl IslandGlass {
     /// tint (`poll_tone`, `sync`) and the shape (`set_shape`) change the SAME options value: every change of one is sent with the
     /// current value of the other, so neither can undo the other.
     fn engine_options(&self) -> GlassOptions {
-        options(self.sent_dark, self.scale, if self.hidden || self.plain { NO_SHAPE } else { self.shape })
+        let mut o = options(self.sent_dark, self.scale, if self.hidden || self.plain { NO_SHAPE } else { self.shape });
+        if let Some(r) = self.radius {
+            o.radius_px = Some(r * self.scale.max(0.1));
+        }
+        o
+    }
+
+    /// Islet's island: the glass's corner radius in logical px (the same glass, only rounder). Sent with the shape at the next change of
+    /// either; call it before [`IslandGlass::set_shape`] in a frame.
+    pub fn set_radius(&mut self, radius: f32) {
+        if self.radius == Some(radius) {
+            return;
+        }
+        self.radius = Some(radius);
+        if self.attached && !self.hidden && !self.plain {
+            rf_win::glass::set_options(self.hwnd, self.engine_options());
+        }
     }
 
     /// Where the glass is in the window (device px: x, y, w, h). Before the glass runs this is only remembered (it is what the glass
@@ -219,7 +237,11 @@ impl IslandGlass {
             return;
         }
         let dark = self.tone.glass_dark();
-        if rf_win::glass::attach_with(self.hwnd, options(dark, self.scale, if self.hidden { NO_SHAPE } else { self.shape })) {
+        let mut opts = options(dark, self.scale, if self.hidden { NO_SHAPE } else { self.shape });
+        if let Some(r) = self.radius {
+            opts.radius_px = Some(r * self.scale.max(0.1));
+        }
+        if rf_win::glass::attach_with(self.hwnd, opts) {
             self.sent_dark = dark;
             self.sent_radius = rf_win::dock::layout::radius();
             self.attached = true;

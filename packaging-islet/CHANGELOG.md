@@ -2,6 +2,18 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.2.0 (04/12/2026), trên rustyfiles 1.1.0
+
+Giai đoạn 1: khung đảo.
+
+- Bật Settings > Islet > "Hiện đảo" là đảo hiện ở giữa mép trên màn hình; tắt là đảo biến mất. Đảo chạy thành tiến trình riêng (`rustyfiles.exe --islet`), vẫn chạy khi đóng cửa sổ Rustyfiles, tắt theo khi bấm Thoát ở icon khay.
+- Kính của đảo chính là kính HyperGlass của Dock (cùng bộ máy, cùng các thanh trượt Frost/Tint/Refraction/Saturation), chỉ khác độ bo góc.
+- Lúc nghỉ đảo là viên thuốc hiện giờ. Bấm vào thì đảo nở ra thành thẻ lớn (giờ to, ngày, có độ nảy nhẹ); bấm lần nữa hoặc rời chuột khỏi thẻ khoảng 2,5 giây thì thu lại.
+- Kéo đảo sang trái/phải dọc mép trên; thả gần giữa thì tự bắt về giữa.
+- Có chương trình toàn màn hình (game, video) trên màn hình đó thì đảo ẩn đi.
+- Các cài đặt đã có tác dụng: kích thước, màn hình (chính hoặc màn hình có con trỏ, chọn lúc đảo bật), tốc độ hoạt ảnh, đảo sáng. Tắt hoạt ảnh của Windows/Rustyfiles thì đảo đổi kích thước tức thì.
+- Chưa có: nhạc, pin, gửi file, clipboard (các giai đoạn sau). Vị trí sau khi kéo chưa được nhớ khi bật lại.
+
 ## Islet 0.1.0 (04/12/2026), trên rustyfiles 1.1.0
 
 Giai đoạn 0: nền.

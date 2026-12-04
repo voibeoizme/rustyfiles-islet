@@ -2605,5 +2605,7 @@
  "e76debf4": "Giọng bạn từ micro mặc định.",
  "0803845b": "Ghi âm thanh hệ thống",
  "6d09300a": "Âm thanh đang phát ra loa.",
- "ef120d5c": "Bản cá nhân này (rustyfiles + Islet) không tự cập nhật từ app gốc. Bản mới được gửi dưới dạng file .zip."
+ "ef120d5c": "Bản cá nhân này (rustyfiles + Islet) không tự cập nhật từ app gốc. Bản mới được gửi dưới dạng file .zip.",
+ "dd4e215a": "Kích thước, màn hình, tốc độ và đảo sáng đã dùng được; đảo luôn ẩn khi có chương trình toàn màn hình. Các công tắc khác ở đây sẽ hoạt động khi phần của chúng được thêm vào.",
+ "10cd2bcd": "Nhạc, pin, gửi file và nhiều thứ khác sẽ có ở các bản sau."
 }

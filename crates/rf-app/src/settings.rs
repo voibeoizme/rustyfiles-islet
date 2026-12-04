@@ -2269,6 +2269,7 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
         }
         // after the save: the dock process reads the file when it is told to reload
         crate::dock::control::sync_process(&s);
+        crate::islet::control::sync_process(&s);
     });
     // (Ferry follows its settings: started, stopped, started anew, or shown to others differently)
     crate::ferry::apply(cx);
@@ -2309,6 +2310,7 @@ pub fn update_live(cx: &mut App, f: impl FnOnce(&mut Settings)) {
                     snapshot.save();
                     // the running dock takes the look from the file: tell it, or it hears of a slider only at its next look at the file
                     crate::dock::control::sync_process(&snapshot);
+                    crate::islet::control::sync_process(&snapshot);
                 });
             });
         }

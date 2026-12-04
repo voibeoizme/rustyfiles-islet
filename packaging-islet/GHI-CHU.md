@@ -7,4 +7,4 @@
 Lưu ý: nếu máy đang chạy rustyfiles gốc, hãy thoát nó trước (chuột phải icon khay > Thoát), vì hai bản dùng chung tên tiến trình
 và bản mới sẽ chuyển sang cửa sổ của bản đang chạy.
 
-Islet nằm ở Settings > Islet (ngay dưới Dock).
+Islet nằm ở Settings > Islet (ngay dưới Dock). Bật "Hiện đảo" là đảo hiện ở mép trên màn hình.

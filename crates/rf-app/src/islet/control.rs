@@ -1,0 +1,234 @@
+//! Starting and stopping Islet's island process from the main rustyfiles, made like the dock's (`dock/control.rs`).
+//!
+//! The island is its own process (`rustyfiles.exe --islet`), a single instance of the group "rustyfiles-islet". Its pipe carries one
+//! word per line: `ping` (are you there?), `reload` (the settings file changed: read it again) and `stop` (go away). The main
+//! rustyfiles starts it when Settings › Islet › "Show the island" goes on (and at its own start while the switch is on), tells it to
+//! reload when an Islet setting changes, and stops it when the switch goes off or on "Exit". The island also reads the file itself
+//! when told to reload, and ends when it finds the switch off there.
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use crate::settings::Settings;
+use crate::islet::settings::IsletSettings;
+
+/// The single-instance group of the island.
+pub const APP: &str = "rustyfiles-islet";
+
+/// The command-line argument of the island's process.
+pub const ARG: &str = "--islet";
+
+/// Whether `arg` (the first argument) starts the island's process.
+pub fn is_arg(arg: Option<&str>) -> bool {
+    arg == Some(ARG)
+}
+
+/// What a message on the island's pipe asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Stop,
+    Reload,
+    Nothing,
+}
+
+pub fn parse_command(line: &str) -> Command {
+    match line.trim() {
+        "stop" => Command::Stop,
+        "reload" => Command::Reload,
+        _ => Command::Nothing,
+    }
+}
+
+/// What the main rustyfiles does about the island.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Start,
+    Stop,
+    Reload,
+    Nothing,
+}
+
+pub fn plan(wanted: bool, running: bool) -> Step {
+    match (wanted, running) {
+        (true, false) => Step::Start,
+        (true, true) => Step::Reload,
+        (false, true) => Step::Stop,
+        (false, false) => Step::Nothing,
+    }
+}
+
+/// `RUSTYFILES_NO_DOCK=1` (automated runs, a test copy) keeps the island away too.
+fn disabled_by_environment() -> bool {
+    std::env::var_os("RUSTYFILES_NO_DOCK").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// Whether an island answers on its pipe right now.
+pub fn is_running() -> bool {
+    rf_win::single_instance::send_to(APP, "ping")
+}
+
+fn start_process() -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    let exe = std::env::current_exe()?;
+    std::process::Command::new(exe)
+        .arg(ARG)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+        .spawn()
+        .map(|_| ())
+}
+
+static BUSY: Mutex<()> = Mutex::new(());
+
+/// When this process last started an island, and which Islet settings it was last told about.
+struct Told {
+    started: Option<Instant>,
+    seen: Option<IsletSettings>,
+}
+
+static TOLD: Mutex<Told> = Mutex::new(Told { started: None, seen: None });
+
+/// A started island has no pipe for a moment.
+const STARTING: Duration = Duration::from_secs(8);
+
+fn may_still_be_starting(started: Option<Instant>, now: Instant) -> bool {
+    started.is_some_and(|t| now.saturating_duration_since(t) < STARTING)
+}
+
+fn wait_until_running(started: Option<Instant>) -> bool {
+    while may_still_be_starting(started, Instant::now()) {
+        if is_running() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    is_running()
+}
+
+/// Brings the island in line with the settings (after they were saved). Blocks briefly: call it off the UI thread.
+pub fn sync_process(s: &Settings) {
+    if crate::background::side_process() || disabled_by_environment() {
+        return;
+    }
+    let _one_at_a_time = BUSY.lock().unwrap_or_else(|p| p.into_inner());
+    let mut running = is_running();
+    if !running {
+        let started = TOLD.lock().unwrap_or_else(|p| p.into_inner()).started;
+        if may_still_be_starting(started, Instant::now()) {
+            running = wait_until_running(started);
+        }
+    }
+    match plan(s.islet.enabled, running) {
+        Step::Start => match start_process() {
+            Ok(()) => {
+                log::info!("islet: started");
+                let mut told = TOLD.lock().unwrap_or_else(|p| p.into_inner());
+                told.started = Some(Instant::now());
+                told.seen = Some(s.islet.clone());
+            }
+            Err(e) => log::warn!("islet: cannot start: {e}"),
+        },
+        Step::Stop => {
+            if !tell_to_stop() {
+                log::warn!("islet: could not be told to stop; it stops when it reads the settings");
+            }
+            let mut told = TOLD.lock().unwrap_or_else(|p| p.into_inner());
+            told.started = None;
+            told.seen = None;
+        }
+        Step::Reload => {
+            let mut told = TOLD.lock().unwrap_or_else(|p| p.into_inner());
+            // the island acts on its own table and on the HyperGlass look (shared with the dock)
+            if told.seen.as_ref() != Some(&s.islet) || LOOK.lock().map(|l| *l != look_of(s)).unwrap_or(true) {
+                told.seen = Some(s.islet.clone());
+                if let Ok(mut l) = LOOK.lock() {
+                    *l = look_of(s);
+                }
+                let _ = rf_win::single_instance::send_to(APP, "reload");
+            }
+        }
+        Step::Nothing => {}
+    }
+}
+
+/// The glass's look sliders, last told.
+static LOOK: Mutex<[u8; 4]> = Mutex::new([0; 4]);
+
+fn look_of(s: &Settings) -> [u8; 4] {
+    [s.hg_frost, s.hg_tint, s.hg_refraction, s.hg_saturation]
+}
+
+fn tell_to_stop() -> bool {
+    for _ in 0..20 {
+        if rf_win::single_instance::send_to(APP, "stop") {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        if !is_running() {
+            return false;
+        }
+    }
+    false
+}
+
+/// "Exit" in the tray: the island is told to end, without waiting.
+pub fn stop_now() -> bool {
+    if crate::background::side_process() || disabled_by_environment() || !is_running() {
+        return false;
+    }
+    rf_win::single_instance::send_to(APP, "stop")
+}
+
+/// At the start of the main rustyfiles: starts the island when the switch is on (off the UI thread).
+pub fn start_if_wanted(s: &Settings) {
+    if !s.islet.enabled || crate::background::side_process() || disabled_by_environment() {
+        return;
+    }
+    let s = s.clone();
+    std::thread::spawn(move || sync_process(&s));
+}
+
+/// Takes the island's single-instance place. `None`: an island is already running and this process should end.
+pub fn acquire() -> Option<(rf_win::single_instance::InstanceGuard, futures::channel::mpsc::UnboundedReceiver<String>)> {
+    match rf_win::single_instance::acquire_app(APP, "hello") {
+        rf_win::single_instance::Role::Forwarded => None,
+        rf_win::single_instance::Role::Primary(guard) => {
+            let (tx, rx) = futures::channel::mpsc::unbounded::<String>();
+            rf_win::single_instance::serve_app(APP, move |m| {
+                let _ = tx.unbounded_send(m);
+            });
+            Some((guard, rx))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_are_understood_and_unknown_ones_are_harmless() {
+        assert_eq!(parse_command("stop\r\n"), Command::Stop);
+        assert_eq!(parse_command(" reload"), Command::Reload);
+        assert_eq!(parse_command("ping"), Command::Nothing);
+        assert_eq!(parse_command("hello"), Command::Nothing);
+    }
+
+    #[test]
+    fn the_switch_decides() {
+        assert_eq!(plan(true, false), Step::Start);
+        assert_eq!(plan(true, true), Step::Reload);
+        assert_eq!(plan(false, true), Step::Stop);
+        assert_eq!(plan(false, false), Step::Nothing);
+    }
+
+    #[test]
+    fn only_its_own_argument_starts_the_island() {
+        assert!(is_arg(Some("--islet")));
+        assert!(!is_arg(Some("--dock")) && !is_arg(None));
+    }
+}
