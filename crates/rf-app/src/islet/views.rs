@@ -112,8 +112,22 @@ fn content(me: &mut Island, view: View, f: Size, g: [f32; 4], a: f32, current: b
     let inner = match view {
         View::Rest if me.copied_at != 0 && now.saturating_sub(me.copied_at) < 1500 => copied_pill(me, look),
         View::Rest if me.main_act() == Some(Act::Music) => music_pill(me, size, look, now, window),
-        View::Rest => time_pill(me, size, look, now),
-        View::Clock => hub(me, View::Clock, size, look, now, window, cx),
+        View::Rest => {
+            if me.rest_extras() {
+                let need = time_pill_width(me, window, now) / k;
+                if (need - me.rest_w).abs() > 0.5 {
+                    me.rest_w = need;
+                }
+            }
+            time_pill(me, size, look, now)
+        }
+        View::Clock => {
+            let pad = 20. * k;
+            if current && me.tab == Tab::Music {
+                me.bar = Some((g[0] + left + pad, size.w - 2. * pad));
+            }
+            hub(me, View::Clock, size, look, now, window, cx)
+        }
         View::Paste => paste_card(me, size, look, cx),
         View::Notice => notice(me, size, look, now, cx),
         View::Share => share_card(me, size, look, cx),
@@ -155,6 +169,27 @@ fn time_pill(me: &Island, size: Size, look: Look, now: u64) -> Div {
         row = row.child(h_flex().gap(px(4. * k)).items_center().text_color(look.effect).child(Icon::new(L::Watch).size(px(fs * 1.1))).child(clock::stopwatch_text(me.stopwatch.shown(now))));
     }
     row
+}
+
+/// How wide the pill must be for what [`time_pill`] shows (logical px, with `k`): the time, the weather, the timer or stopwatch, and a
+/// margin each side. A count is measured with all its digits as 0, so the pill does not move every second.
+fn time_pill_width(me: &Island, window: &Window, now: u64) -> f32 {
+    let k = me.k;
+    let fs = shape::PILL.h * k * 0.39;
+    let zeros = |s: String| s.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect::<String>();
+    let part = |text: &str| 12. * k + fs * 1.1 + 4. * k + text_width(window, text, fs, false);
+    let mut w = 2. * 16. * k + text_width(window, &me.time, fs, true);
+    if me.s.rest_weather
+        && let Some(wx) = me.weather
+    {
+        w += part(&wx.text());
+    }
+    match me.main_act() {
+        Some(Act::Timer) => w += part(&zeros(clock::countdown_text(me.timer.left(now)))),
+        Some(Act::Stopwatch) => w += part(&zeros(clock::stopwatch_text(me.stopwatch.shown(now)))),
+        _ => {}
+    }
+    w.max(120. * k)
 }
 
 fn weather_icon(code: u8, day: bool) -> L {
@@ -320,7 +355,8 @@ fn hub(me: &Island, view: View, size: Size, look: Look, now: u64, window: &mut W
     let tabs_h = 40. * k;
     let mut tabs = h_flex().w(px(size.w)).h(px(tabs_h)).pt(px(12. * k)).px(px(20. * k)).gap(px(6. * k)).items_center();
     let mut list = vec![(Tab::Clock, t!("Clock"), L::AlarmClock), (Tab::Clipboard, t!("Clipboard"), L::ClipboardList), (Tab::Notes, t!("Notes"), L::StickyNote)];
-    if view == View::Big {
+    // (the music's tab whenever music plays: the card opened from a timer on the pill has it too)
+    if view == View::Big || me.has_music() {
         list.insert(0, (Tab::Music, t!("Music"), L::Music));
     }
     for (i, (tab, label, icon)) in list.into_iter().enumerate() {
@@ -349,7 +385,7 @@ fn hub(me: &Island, view: View, size: Size, look: Look, now: u64, window: &mut W
     }
     let body = Size { h: size.h - tabs_h, ..size };
     let inner = match me.tab {
-        Tab::Music if view == View::Big => big(me, body, 20. * k, look, now, window, cx),
+        Tab::Music if me.has_music() => big(me, body, 20. * k, look, now, window, cx),
         Tab::Music | Tab::Clock => clock_card(me, body, look, now, cx),
         Tab::Clipboard => clipboard_tab(me, body, look, cx),
         Tab::Notes => notes_tab(me, body, look, cx),
@@ -862,14 +898,16 @@ fn music_pill(me: &Island, size: Size, look: Look, now: u64, window: &mut Window
         .child(bars(k, look.effect, playing, now).ml(px(6. * k)))
 }
 
-/// A bubble beside the pill (`acts.rs`): the cover for the music, what is left or counted for a timer or a stopwatch. A click puts it
-/// on the pill.
+/// A bubble beside the pill (`acts.rs`), round: in the middle the cover for the music, the timer's or the stopwatch's symbol; around
+/// it a ring of light that runs as the time does (the song's progress, what is left of the timer, the stopwatch's seconds). A click
+/// puts it on the pill.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bubble(me: &Island, act: Act, size: Size, pal: Palette, fallback: bool, now: u64, island: WeakEntity<Island>) -> Div {
     let look = look_of(me, pal);
     let k = me.k;
     let mut b = div()
         .size_full()
+        .relative()
         .rounded(px(size.r))
         .overflow_hidden()
         .flex()
@@ -883,15 +921,55 @@ pub(super) fn bubble(me: &Island, act: Act, size: Size, pal: Palette, fallback: 
     if fallback {
         b = b.bg(look.panel);
     }
-    let text = |s: String| div().text_size(px(12.5 * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(look.effect).whitespace_nowrap().child(s);
-    match act {
-        Act::Music => {
-            let art = size.h - 8. * k;
-            b.child(art_box(me, art, art / 2., look, now, false))
-        }
-        Act::Timer => b.child(text(clock::countdown_text(me.timer.left(now)))),
-        Act::Stopwatch => b.child(text(clock::stopwatch_text(me.stopwatch.shown(now)))),
-    }
+    let stroke = 2.5 * k;
+    let inset = 3. * k;
+    let fraction = match act {
+        Act::Music => me.position().filter(|(_, len)| *len > 0).map_or(0.0, |(p, len)| p as f32 / len as f32),
+        Act::Timer if me.timer.set_ms > 0 => me.timer.left(now) as f32 / me.timer.set_ms as f32,
+        Act::Timer => 0.0,
+        Act::Stopwatch => (me.stopwatch.shown(now) % 60_000) as f32 / 60_000.0,
+    };
+    let inner = size.h - 2. * (inset + stroke + 2. * k);
+    let middle = match act {
+        Act::Music => art_box(me, inner, inner / 2., look, now, false).into_any_element(),
+        Act::Timer => Icon::new(L::Timer).size(px(size.h * 0.42)).text_color(look.effect).into_any_element(),
+        Act::Stopwatch => Icon::new(L::Watch).size(px(size.h * 0.42)).text_color(look.effect).into_any_element(),
+    };
+    b.child(middle).child(ring(size.h, inset, stroke, fraction, effect_fill(me, look), alpha(look.track, 0.9)))
+}
+
+/// A ring of light around a round bubble: the track all round, the part done from the top, clockwise.
+fn ring(d: f32, inset: f32, stroke: f32, fraction: f32, color: Hsla, track: Hsla) -> impl IntoElement {
+    let fraction = fraction.clamp(0.0, 1.0);
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds: Bounds<Pixels>, _, window: &mut Window, _| {
+            let c = bounds.center();
+            let r = d / 2. - inset - stroke / 2.;
+            let arc = |to: f32| {
+                let n = ((to * 96.).ceil() as usize).max(2);
+                let mut p = gpui::PathBuilder::stroke(px(stroke));
+                for i in 0..=n {
+                    let a = -std::f32::consts::FRAC_PI_2 + to * std::f32::consts::TAU * i as f32 / n as f32;
+                    let at = point(c.x + px(r * a.cos()), c.y + px(r * a.sin()));
+                    if i == 0 { p.move_to(at) } else { p.line_to(at) }
+                }
+                p.build().ok()
+            };
+            if let Some(p) = arc(1.0) {
+                window.paint_path(p, track);
+            }
+            if fraction > 0.002
+                && let Some(p) = arc(fraction.min(0.9995))
+            {
+                window.paint_path(p, color);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size(px(d))
 }
 
 #[allow(clippy::too_many_arguments)]

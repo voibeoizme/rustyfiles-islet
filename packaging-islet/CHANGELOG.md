@@ -8,6 +8,9 @@ Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfil
 - **Đảo đổi nền theo Dock:** bật "Solid background" (nền đơn màu) trong Settings > Dock thì đảo và các bong bóng cũng chuyển sang nền đơn màu ngay, tắt thì về lại kính. Chế độ hiệu năng của Dock cũng vậy.
 - **Dock: chuột phải vào thùng rác** giờ có menu gồm **Mở** (mở thùng rác trong Rustyfiles) và **Dọn sạch Thùng rác** (Windows hỏi xác nhận trước khi xoá). Xoá xong thì icon thùng rác tự đổi sang hình trống.
 - Bỏ giờ hiện tại trên viên nhạc (thêm ở 0.6.1), viên nhạc trở lại như cũ: ảnh bìa, tên bài, cột nhạc.
+- **Bong bóng tròn đều, có vòng sáng:** bong bóng nào cũng là hình tròn cố định. Ở giữa là icon theo việc (hẹn giờ, bấm giờ) hoặc ảnh bìa (nhạc). Quanh viền có vòng sáng chạy theo thời gian: hẹn giờ thì vòng ngắn dần theo thời gian còn lại, bấm giờ thì vòng chạy hết một vòng mỗi phút, nhạc thì vòng chạy theo tiến độ bài hát. Không còn hiện số giây trong bong bóng.
+- **Viên đảo vừa khít nội dung:** khi có hẹn giờ, bấm giờ hoặc thời tiết, viên đảo chỉ rộng vừa đủ cho giờ và phần đang đếm, không còn khoảng trống thừa hai bên.
+- **Sửa:** đang hẹn giờ (đồng hồ ở đảo chính, nhạc ở bong bóng) mà bấm mở đảo thì trước đây mất tab Nhạc. Giờ cứ có nhạc là đảo mở ra có đủ tab Nhạc / Đồng hồ / Clipboard / Ghi chú, với kích thước đảo to.
 
 ## Islet 0.6.1 (04/12/2026), trên rustyfiles 1.1.0
 

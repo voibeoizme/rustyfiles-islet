@@ -212,6 +212,8 @@ pub struct Island {
     picked: Option<Act>,
     /// The bubbles' windows.
     bubbles: Vec<BubbleWin>,
+    /// The resting pill's width with a timer, a stopwatch or the weather (logical px at 100 %; 0 before it is measured).
+    pub(super) rest_w: f32,
 }
 
 impl Island {
@@ -231,8 +233,11 @@ impl Island {
     pub(super) fn size_of(&self, view: View) -> Size {
         match view {
             View::Rest if self.main_act() == Some(Act::Music) => shape::MUSIC_PILL,
-            View::Rest if self.rest_extras() => shape::WIDE_PILL,
+            // (as wide as what it shows: measured as it is drawn, `views::time_pill_width`)
+            View::Rest if self.rest_extras() => Size::new(if self.rest_w > 0. { self.rest_w } else { shape::WIDE_PILL.w }, shape::WIDE_PILL.h, shape::WIDE_PILL.r),
             View::Rest => shape::PILL,
+            // (with music the card has the music's tab: the big island's size)
+            View::Clock if self.has_music() => shape::BIG,
             View::Clock => shape::CLOCK_CARD,
             View::Paste => shape::PASTE,
             View::Player => shape::PLAYER,
@@ -273,15 +278,12 @@ impl Island {
 
     /// What bubble `slot` holds and its size (logical px, with `k`).
     pub(super) fn bubble_at(&self, slot: usize, now: u64) -> Option<(Act, Size)> {
+        let _ = now;
         let act = *acts::arrange(&self.running_acts(), self.picked).1.get(slot)?;
-        let h = 36. * self.k;
-        let chars = match act {
-            Act::Music => 0,
-            Act::Timer => clock::countdown_text(self.timer.left(now)).chars().count(),
-            Act::Stopwatch => clock::stopwatch_text(self.stopwatch.shown(now)).chars().count(),
-        };
-        let w = (chars as f32 * 7.4 * self.k + 20. * self.k).max(h);
-        Some((act, Size::new(w, h, h / 2.)))
+        // a round bubble, always (a whole, even number of device px across, so that it is round on the screen)
+        let d = (36. * self.k * self.dev / 2.).round() * 2.;
+        let h = d / self.dev;
+        Some((act, Size::new(h, h, h / 2.)))
     }
 
     /// A click on a bubble: its activity goes on the pill, the pill's becomes a bubble.
@@ -360,7 +362,7 @@ impl Island {
         // the big island opens on the music; the clock card has no music tab
         if view == View::Big && self.view == View::Player {
             self.tab = Tab::Music;
-        } else if view == View::Clock && self.tab == Tab::Music {
+        } else if view == View::Clock && self.tab == Tab::Music && !self.has_music() {
             self.tab = Tab::Clock;
         }
         if view != View::Paste {
@@ -1191,6 +1193,9 @@ impl Island {
                 }
                 self.snap = snap;
                 self.want_lyrics(cx);
+                if !self.has_music() && self.tab == Tab::Music && self.view == View::Clock {
+                    self.tab = Tab::Clock;
+                }
                 if !self.has_music() && self.view == View::Big && self.tab != Tab::Music {
                     // (the music stopped while another tab is open: that tab stays, on the clock card)
                     self.go(View::Clock, cx);
@@ -1437,7 +1442,12 @@ impl Render for Island {
             self.tick_soon(cx);
         }
         self.sync_bubbles(f, now, cx);
-        super::views::island(self, pal, fallback, f, g, t, now, window, cx)
+        let out = super::views::island(self, pal, fallback, f, g, t, now, window, cx);
+        // the pill was measured again as it was drawn: it moves to its width
+        if self.view == View::Rest && !moving {
+            self.retarget(cx);
+        }
+        out
     }
 }
 
@@ -1650,6 +1660,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         front_before: 0,
         picked: None,
         bubbles: Vec::new(),
+        rest_w: 0.,
     };
     me.restore_clips();
     me.sync_quick_paste();
