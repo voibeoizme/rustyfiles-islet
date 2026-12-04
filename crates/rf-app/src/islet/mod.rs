@@ -6,12 +6,16 @@
 //! STAGE 0 (0.1.0): the Settings › Islet page and the settings themselves, saved in `settings.toml` under `[islet]`.
 //! STAGE 1 (0.2.0): the island itself, a process of its own (`rustyfiles.exe --islet`, `control.rs`) with one window at the top of the
 //! screen and the Dock's glass (`island.rs`); its shape and motion are pure and tested (`shape.rs`).
+//! STAGE 2 (0.3.0): the music: the song on the pill, the player (seek, -10 s / +10 s, the output device) and the big island with the
+//! lyrics (`lyrics.rs`: LRCLIB, then NetEase); drawn in `views.rs`.
 
 /// The Islet part's own version (3 numbers; the 2nd and 3rd go up to 10, then carry: 0.1.10 -> 0.2.0).
-pub(crate) const VERSION: &str = "0.2.1";
+pub(crate) const VERSION: &str = "0.3.0";
 
 pub(crate) mod control;
 pub(crate) mod island;
+pub(crate) mod lyrics;
 pub(crate) mod page;
 pub(crate) mod shape;
+mod views;
 pub(crate) mod settings;

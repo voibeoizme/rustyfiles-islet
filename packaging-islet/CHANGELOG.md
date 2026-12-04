@@ -2,6 +2,18 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.3.0 (04/12/2026), trên rustyfiles 1.1.0
+
+Giai đoạn 2: nhạc. Nguồn nhạc là phiên phát nhạc của Windows, nên Spotify, YouTube trên trình duyệt, Apple Music, ... đều hiện.
+
+- **Viên đảo khi có nhạc:** dài ra, hiện ảnh bìa nhỏ, tên bài (dài quá thì chạy chữ liên tục sau 1 giây đứng yên) và 4 cột sóng nhạc nhảy theo khi đang phát, đứng yên khi tạm dừng.
+- **Bấm lần 1, thẻ trình phát:** ảnh bìa, tên bài, ca sĩ, tên ứng dụng; thanh tiến độ bấm hoặc kéo để tua, thời gian đã phát và còn lại; các nút lùi 10 giây, bài trước, phát/dừng, bài sau, tới 10 giây; nút loa bên phải mở danh sách thiết bị phát (bấm một thiết bị là chuyển âm thanh sang đó).
+- **Bấm lần 2, đảo lớn:** lời bài hát chạy theo nhạc (dòng đang hát to và đậm, dòng trước và hai dòng sau mờ), cùng nút điều khiển và thanh tiến độ. Lời lấy miễn phí từ LRCLIB, không có thì thử NetEase; chỉ gửi tên bài, ca sĩ và độ dài bài.
+- **Bấm lần 3** (hoặc rời chuột khỏi đảo khoảng 5 giây): thu về viên đảo.
+- **Hiệu ứng thẻ nhạc:** vòng sáng quanh ảnh bìa. Neon (sáng đều), Breathe (sáng mờ chậm), Pulse (nhịp nhanh) đã có; EQ là cột sóng nhạc; Không có thì tắt hẳn. Các hiệu ứng còn lại tạm hiện như Neon. Màu theo skin (màu nhấn của Windows) hoặc theo ảnh bìa.
+- Các công tắc Nhạc trong Settings > Islet đã có tác dụng: tắt "Nhạc" là đảo không theo dõi nhạc nữa; tắt "Lời bài hát" là không tải lời.
+- Không có nhạc thì đảo vẫn như 0.2.x (giờ và thẻ đồng hồ).
+
 ## Islet 0.2.1 (04/12/2026), trên rustyfiles 1.1.0
 
 Sửa lỗi của 0.2.0.

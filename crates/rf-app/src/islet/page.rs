@@ -44,7 +44,7 @@ impl Section {
     pub(crate) fn arrives(self) -> &'static str {
         match self {
             Section::Island => t!("Size, screen, speed and the light island work now; a full-screen program always hides the island. The other switches here work as their parts arrive."),
-            Section::Music => t!("Works from stage 2."),
+            Section::Music => t!("Works now. Of the effects, Neon, Breathe, Pulse and the bars (EQ) are drawn; the others show Neon for now."),
             Section::Clock | Section::Battery => t!("Works from stage 3."),
             Section::Sharing => t!("Works from stage 4."),
             Section::Clipboard => t!("Works from stage 5."),

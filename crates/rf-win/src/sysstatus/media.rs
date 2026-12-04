@@ -252,6 +252,8 @@ enum Msg {
     Transport(Transport),
     /// The user turned the card to the next program that plays.
     NextSource,
+    /// Islet's player card: go to this place in the track (ms from its start).
+    Seek(u64),
     Quit,
 }
 
@@ -267,6 +269,12 @@ impl Media {
     /// The user clicked previous, play / pause or next.
     pub fn transport(&self, t: Transport) {
         let _ = self.tx.send(Msg::Transport(t));
+    }
+
+    /// Islet's player card: the user dragged the progress bar or pressed -10 s / +10 s. `position_ms` is from the start of the track.
+    /// A program may refuse (a live stream); the events then say where it really is.
+    pub fn seek(&self, position_ms: u64) {
+        let _ = self.tx.send(Msg::Seek(position_ms));
     }
 
     /// The user clicked the source's name: the card turns to the next program that has a media session (and round again).
@@ -321,6 +329,10 @@ pub fn subscribe(callback: impl Fn(&MediaSnapshot) + Send + Sync + 'static) -> M
                     state.send(t);
                     continue;
                 }
+                Msg::Seek(ms) => {
+                    state.seek(ms);
+                    continue;
+                }
                 Msg::NextSource => state.turn(&mgr),
                 Msg::Read => {}
             }
@@ -328,6 +340,7 @@ pub fn subscribe(callback: impl Fn(&MediaSnapshot) + Send + Sync + 'static) -> M
                 match rx.recv_timeout(BURST) {
                     Ok(Msg::Quit) => break 'run,
                     Ok(Msg::Transport(t)) => state.send(t),
+                    Ok(Msg::Seek(ms)) => state.seek(ms),
                     Ok(Msg::NextSource) => state.turn(&mgr),
                     Ok(Msg::Read) => continue,
                     Err(_) => break,
@@ -499,6 +512,13 @@ impl Reader {
             Transport::PlayPause => s.TryTogglePlayPauseAsync(),
             Transport::Next => s.TrySkipNextAsync(),
         };
+    }
+
+    /// Moves the shown session's track to `ms` from its start (the session's position counts from its own start time).
+    fn seek(&self, ms: u64) {
+        let Some((s, ..)) = self.current.as_ref() else { return };
+        let start = s.GetTimelineProperties().ok().and_then(|t| t.StartTime().ok()).map(|d| d.Duration).unwrap_or(0);
+        let _ = s.TryChangePlaybackPositionAsync(start.saturating_add((ms as i64).saturating_mul(10_000)));
     }
 
     /// Takes the handlers off the session they are on.

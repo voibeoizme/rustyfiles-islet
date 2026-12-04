@@ -1,17 +1,50 @@
-//! The island's shape, pure (no window is touched here): its two sizes, the easing between them, the window that holds it, and where
-//! a drag along the top of the screen leaves it. Lengths are logical px at 100 % unless said otherwise; `k` is Settings › Islet › Size
-//! as a factor (85 % = 0.85), `dev` the monitor's device px per logical px.
+//! The island's shapes, pure (no window is touched here): its sizes (the pill, the music pill, the clock card, the player card and the
+//! big island), the easing from one to another, the window that holds them, and where a drag along the top of the screen leaves it.
+//! Lengths are logical px at 100 % unless said otherwise; `k` is Settings › Islet › Size as a factor (85 % = 0.85), `dev` the
+//! monitor's device px per logical px.
 
-/// The resting pill (Islet's collapsed island).
-pub const PILL: (f32, f32) = (200.0, 36.0);
-/// The open card (the big island; later stages fill it).
-pub const CARD: (f32, f32) = (380.0, 150.0);
-/// The open card's corner radius.
-pub const CARD_RADIUS: f32 = 32.0;
+/// A shape of the island: width, height, corner radius.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Size {
+    pub w: f32,
+    pub h: f32,
+    pub r: f32,
+}
+
+impl Size {
+    pub const fn new(w: f32, h: f32, r: f32) -> Size {
+        Size { w, h, r }
+    }
+
+    /// At Settings › Islet › Size.
+    pub fn at(self, k: f32) -> Size {
+        Size { w: self.w * k, h: self.h * k, r: self.r * k }
+    }
+
+    fn area(self) -> f32 {
+        self.w * self.h
+    }
+}
+
+/// The resting pill (nothing playing): the time.
+pub const PILL: Size = Size::new(200.0, 36.0, 18.0);
+/// The resting pill while music plays: cover, title, bars.
+pub const MUSIC_PILL: Size = Size::new(300.0, 36.0, 18.0);
+/// The first click with nothing playing: the clock card.
+pub const CLOCK_CARD: Size = Size::new(380.0, 150.0, 32.0);
+/// The first click while music plays: the player.
+pub const PLAYER: Size = Size::new(420.0, 184.0, 34.0);
+/// The second click while music plays: the big island (lyrics).
+pub const BIG: Size = Size::new(460.0, 300.0, 38.0);
+/// The biggest of them: the window is made for it.
+pub const LARGEST: Size = BIG;
+
 /// Between the top of the screen and the island.
 pub const TOP_GAP: f32 = 8.0;
-/// Room around the open card inside the window, for the spring's overshoot.
+/// Room around the biggest shape inside the window, for the spring's overshoot.
 pub const ROOM: f32 = 16.0;
+/// The spring's overshoot at most (the opening grows this much past its size, see [`ease_out_back`]).
+pub const OVERSHOOT: f32 = 0.06;
 /// How far from the middle a drag still snaps back to it (logical px).
 pub const SNAP: f32 = 48.0;
 /// How far the pointer moves (logical px) before a press is a drag, not a click.
@@ -23,19 +56,19 @@ pub fn factor(scale_pct: u8) -> f32 {
     p as f32 / 100.0
 }
 
-/// How long the island takes to open or close: Islet's speeds 1.0x, 1.4x (default) and 1.8x of a 560 ms base.
+/// How long a change of shape takes: Islet's speeds 1.0x, 1.4x (default) and 1.8x of a 560 ms base.
 pub fn duration_ms(speed_tenths: u8) -> u64 {
     let s = speed_tenths.clamp(5, 30) as u64;
     560 * 10 / s
 }
 
-/// The window around the island (logical px): as wide as the open card plus its overshoot and some room, as tall as the gap, the
-/// card and the room. The window never changes size while the island moves: only the glass's shape and the window's region do.
+/// The window around the island (logical px): as big as the biggest shape plus its overshoot and some room. The window never changes
+/// size while the island moves: only the glass's shape and the window's region do.
 pub fn window_size(k: f32) -> (f32, f32) {
-    ((CARD.0 * 1.08 + ROOM * 2.0) * k, (TOP_GAP + CARD.1 * 1.08 + ROOM) * k)
+    ((LARGEST.w * (1.0 + OVERSHOOT + 0.02) + ROOM * 2.0) * k, (TOP_GAP + LARGEST.h * (1.0 + OVERSHOOT + 0.02) + ROOM) * k)
 }
 
-/// The spring of the opening: a quick ease out with a little overshoot (Islet's island bounces as it grows).
+/// The spring of a growth: a quick ease out with a little overshoot (Islet's island bounces as it grows).
 pub fn ease_out_back(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     let c1 = 1.25;
@@ -43,56 +76,47 @@ pub fn ease_out_back(t: f32) -> f32 {
     1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
 }
 
-/// The closing: an ease out without overshoot.
+/// A shrink: an ease out without overshoot.
 pub fn ease_out_cubic(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
 }
 
-/// How open the island is (0 the pill, 1 the card; a little over 1 in the overshoot) at `elapsed_ms` of a move from `from` to `to`
-/// that takes `duration_ms`.
-pub fn openness(from: f32, to: f32, elapsed_ms: u64, duration_ms: u64) -> f32 {
-    if duration_ms == 0 {
-        return to;
-    }
-    let t = elapsed_ms as f32 / duration_ms as f32;
-    let e = if to > from { ease_out_back(t) } else { ease_out_cubic(t) };
-    from + (to - from) * e
+/// Whether going from `a` to `b` is a growth (it gets the spring).
+pub fn grows(a: Size, b: Size) -> bool {
+    b.area() > a.area()
 }
 
-/// Whether a move that started `elapsed_ms` ago is over.
-pub fn settled(elapsed_ms: u64, duration_ms: u64) -> bool {
-    elapsed_ms >= duration_ms
+/// How far along a move is (0 to 1) after `elapsed_ms` of `duration_ms`.
+pub fn progress(elapsed_ms: u64, duration_ms: u64) -> f32 {
+    if duration_ms == 0 { 1.0 } else { (elapsed_ms as f32 / duration_ms as f32).clamp(0.0, 1.0) }
 }
 
-/// The island at openness `p`: width, height and corner radius (logical px, `k` applied).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Frame {
-    pub w: f32,
-    pub h: f32,
-    pub r: f32,
+/// The eased share of a move at progress `t`.
+pub fn eased(a: Size, b: Size, t: f32) -> f32 {
+    if grows(a, b) { ease_out_back(t) } else { ease_out_cubic(t) }
 }
 
-pub fn frame(p: f32, k: f32) -> Frame {
-    let lerp = |a: f32, b: f32| a + (b - a) * p;
-    let w = lerp(PILL.0, CARD.0) * k;
-    let h = lerp(PILL.1, CARD.1).max(PILL.1 * 0.8) * k;
-    // a pill while small; the card's radius once open (never more than half the height)
-    let r = (lerp(PILL.1 / 2.0, CARD_RADIUS) * k).min(h / 2.0);
-    Frame { w, h, r }
+/// The shape at the eased share `e` of the way from `a` to `b` (past 1 in the overshoot). The radius never exceeds half the height.
+pub fn between(a: Size, b: Size, e: f32) -> Size {
+    let lerp = |x: f32, y: f32| x + (y - x) * e;
+    let h = lerp(a.h, b.h).max(a.h.min(b.h) * 0.8);
+    let w = lerp(a.w, b.w).max(a.w.min(b.w) * 0.8);
+    Size { w, h, r: lerp(a.r, b.r).min(h / 2.0).max(0.0) }
 }
 
-/// How open the island gets at most during a move from `from` to `to` (the opening's spring overshoots a little): the window's region
-/// is made this big for the whole move and fitted to the island only when it has settled, so the region (a costly change for Windows)
-/// is set twice per move, not at every frame.
-pub fn envelope(from: f32, to: f32) -> f32 {
-    if to > from { to + 0.06 } else { from.max(to) }
+/// The biggest the island gets during a move from `a` to `b`: the window's region is made this big for the whole move and fitted to
+/// the island only when it has settled, so the region (a costly change for Windows) is set twice per move, not at every frame.
+pub fn envelope(a: Size, b: Size) -> Size {
+    let grow = 1.0 + OVERSHOOT;
+    let big = Size { w: a.w.max(b.w * grow), h: a.h.max(b.h * grow), r: a.r.max(b.r) };
+    Size { r: big.r.min(big.h / 2.0), ..big }
 }
 
-/// Where the glass is in the window (logical px: x, y, w, h): centred, below the gap.
-pub fn glass_in_window(f: Frame, k: f32) -> [f32; 4] {
+/// Where a shape is in the window (logical px: x, y, w, h): centred, below the gap.
+pub fn in_window(s: Size, k: f32) -> [f32; 4] {
     let (ww, _) = window_size(k);
-    [(ww - f.w) / 2.0, TOP_GAP * k, f.w, f.h]
+    [(ww - s.w) / 2.0, TOP_GAP * k, s.w, s.h]
 }
 
 /// The window's left edge (device px) for a monitor from `mon_left` to `mon_right` and a sideways offset from its middle.
@@ -111,6 +135,17 @@ pub fn snapped(offset: i32, dev: f32) -> i32 {
     if (offset.abs() as f32) < SNAP * dev { 0 } else { offset }
 }
 
+/// The marquee: how far a text that is `text_w` wide (in a box narrower than it) has scrolled at `ms`, moving at `speed` px a
+/// second, with `gap` between the end and the copy that follows it. It starts still for a moment, then runs round without a jump.
+pub fn marquee_offset(text_w: f32, gap: f32, speed: f32, ms: u64) -> f32 {
+    const REST_MS: u64 = 1200;
+    let cycle = text_w + gap;
+    if cycle <= 0.0 || speed <= 0.0 || ms < REST_MS {
+        return 0.0;
+    }
+    ((ms - REST_MS) as f32 / 1000.0 * speed) % cycle
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,6 +155,7 @@ mod tests {
         assert_eq!(factor(100), 1.0);
         assert_eq!(factor(85), 0.85);
         assert_eq!(factor(0), 0.85);
+        assert_eq!(PILL.at(0.5), Size::new(100.0, 18.0, 9.0));
     }
 
     #[test]
@@ -130,36 +166,43 @@ mod tests {
     }
 
     #[test]
-    fn the_move_ends_where_it_was_going() {
-        assert_eq!(openness(0.0, 1.0, 0, 400), 0.0);
-        assert!((openness(0.0, 1.0, 400, 400) - 1.0).abs() < 1e-5);
-        assert!((openness(1.0, 0.0, 400, 400)).abs() < 1e-5);
-        // the opening overshoots a little on the way, the closing never goes below the pill
-        let peak = (0..=40).map(|i| openness(0.0, 1.0, i * 10, 400)).fold(0.0f32, f32::max);
-        assert!(peak > 1.0 && peak < 1.08);
-        assert!((0..=40).all(|i| openness(1.0, 0.0, i * 10, 400) >= -1e-5));
-        assert_eq!(openness(0.0, 1.0, 5, 0), 1.0);
-    }
-
-    #[test]
-    fn the_pill_is_round_and_the_card_fits_its_window() {
-        let pill = frame(0.0, 1.0);
-        assert_eq!((pill.w, pill.h, pill.r), (PILL.0, PILL.1, PILL.1 / 2.0));
-        let card = frame(1.0, 1.0);
-        assert_eq!(card.r, CARD_RADIUS);
-        // the overshoot still fits
-        let over = frame(1.08, 1.0);
-        let g = glass_in_window(over, 1.0);
-        let (ww, wh) = window_size(1.0);
-        assert!(g[0] >= 0.0 && g[0] + g[2] <= ww && g[1] + g[3] <= wh);
-    }
-
-    #[test]
-    fn the_envelope_holds_every_frame_of_a_move() {
-        for (from, to) in [(0.0, 1.0), (1.0, 0.0), (0.4, 1.0), (0.7, 0.0)] {
-            let e = envelope(from, to);
-            assert!((0..=50).all(|i| openness(from, to, i * 10, 400) <= e + 1e-4), "{from} -> {to}");
+    fn a_move_ends_where_it_was_going() {
+        for (a, b) in [(PILL, CLOCK_CARD), (CLOCK_CARD, PILL), (MUSIC_PILL, PLAYER), (PLAYER, BIG), (BIG, MUSIC_PILL), (PILL, MUSIC_PILL)] {
+            assert_eq!(between(a, b, eased(a, b, 0.0)), a);
+            let end = between(a, b, eased(a, b, 1.0));
+            assert!((end.w - b.w).abs() < 1e-3 && (end.h - b.h).abs() < 1e-3 && (end.r - b.r).abs() < 1e-3, "{a:?} -> {b:?}");
         }
+        assert_eq!(progress(5, 0), 1.0);
+        assert_eq!(progress(200, 400), 0.5);
+    }
+
+    #[test]
+    fn growths_overshoot_a_little_and_shrinks_never_go_below() {
+        let peak = (0..=40).map(|i| eased(PILL, CLOCK_CARD, i as f32 / 40.0)).fold(0.0f32, f32::max);
+        assert!(peak > 1.0 && peak < 1.0 + OVERSHOOT);
+        assert!((0..=40).all(|i| eased(CLOCK_CARD, PILL, i as f32 / 40.0) <= 1.0 + 1e-5));
+    }
+
+    #[test]
+    fn every_frame_of_a_move_fits_its_envelope_and_the_window() {
+        let (ww, wh) = window_size(1.0);
+        for (a, b) in [(PILL, CLOCK_CARD), (CLOCK_CARD, PILL), (MUSIC_PILL, PLAYER), (PLAYER, BIG), (BIG, MUSIC_PILL)] {
+            let env = envelope(a, b);
+            for i in 0..=40 {
+                let s = between(a, b, eased(a, b, i as f32 / 40.0));
+                assert!(s.w <= env.w + 1e-3 && s.h <= env.h + 1e-3, "{a:?} -> {b:?} at {i}");
+                let g = in_window(s, 1.0);
+                assert!(g[0] >= 0.0 && g[0] + g[2] <= ww && g[1] + g[3] <= wh);
+            }
+            let g = in_window(env, 1.0);
+            assert!(g[0] >= 0.0 && g[0] + g[2] <= ww && g[1] + g[3] <= wh);
+        }
+    }
+
+    #[test]
+    fn the_pill_is_round() {
+        assert_eq!(PILL.r, PILL.h / 2.0);
+        assert_eq!(MUSIC_PILL.r, MUSIC_PILL.h / 2.0);
     }
 
     #[test]
@@ -170,5 +213,15 @@ mod tests {
         assert_eq!(snapped(30, 1.0), 0);
         assert_eq!(snapped(-30, 1.5), 0);
         assert_eq!(snapped(300, 1.0), 300);
+    }
+
+    #[test]
+    fn the_marquee_rests_then_runs_round() {
+        assert_eq!(marquee_offset(300.0, 40.0, 30.0, 500), 0.0);
+        assert!((marquee_offset(300.0, 40.0, 30.0, 2200) - 30.0).abs() < 1e-3);
+        // one full turn later it is where it was
+        let a = marquee_offset(300.0, 40.0, 30.0, 5000);
+        let b = marquee_offset(300.0, 40.0, 30.0, 5000 + (340.0 / 30.0 * 1000.0) as u64);
+        assert!((a - b).abs() < 0.1);
     }
 }

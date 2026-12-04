@@ -1,33 +1,58 @@
-//! The island itself (stage 1): one window at the top of the screen, made exactly like a Dock island (a GPUI pop-up with a transparent
-//! background that `rf_win::dock::island::make_island` makes always on top, never activated and without a taskbar button), with the
-//! Dock's own glass behind it (`dock::backdrop::IslandGlass`, the HyperGlass engine; only its corner radius is the island's).
+//! The island itself: one window at the top of the screen, made exactly like a Dock island (a GPUI pop-up with a transparent background
+//! that `rf_win::dock::island::make_island` makes always on top, never activated and without a taskbar button), with the Dock's own
+//! glass behind it (`dock::backdrop::IslandGlass`, the HyperGlass engine; only its corner radius is the island's).
 //!
-//! The window does not change size while the island moves: it is as big as the open card, and the glass's SHAPE and the window's REGION
-//! (`rf_win::dock::hit`) follow the island, so everything around it lets the pointer through. A click opens the card and closes it again;
-//! a drag moves the island along the top of the screen and it snaps back to the middle when let go near it. A full-screen program on the
-//! island's monitor hides it.
+//! The window does not change size while the island moves: it is as big as the biggest shape, and the glass's SHAPE and the window's
+//! REGION (`rf_win::dock::hit`) follow the island, so everything around it lets the pointer through. A drag moves the island along the
+//! top of the screen and it snaps back to the middle when let go near it. A full-screen program on the island's monitor hides it.
+//!
+//! WHAT A CLICK DOES (Islet's rules). Nothing playing: the pill (the time) opens the clock card, a click closes it. Music playing: the
+//! pill shows the cover, the title (running when it is too long) and bars; the first click opens the player (seekable progress, -10 s,
+//! previous, play / pause, next, +10 s, the output device), the second the big island (the lyrics), the third closes it. An open card
+//! closes by itself a moment after the pointer has left it.
+//!
+//! The music is Windows' media session (`rf_win::sysstatus::media`, any program that plays: Spotify, a browser, ...); the output devices
+//! are `rf_win::sysstatus::audio`; the lyrics come from `lyrics.rs`. The drawing is in `views.rs`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use futures::channel::mpsc::UnboundedReceiver;
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use gpui_kit::*;
-use gpui_kit::component::v_flex;
 use rf_win::dock::layout::Rect;
 use rf_win::dock::{MonitorInfo, hit, island};
+use rf_win::sysstatus::Subscription;
+use rf_win::sysstatus::audio::{self, AudioSnapshot};
+use rf_win::sysstatus::media::{self, Artwork, Media, MediaSnapshot, Transport};
 
 use super::control::{self, Command};
+use super::lyrics::{self, Line};
 use super::settings::{IsletScreen, IsletSettings};
-use super::shape;
+use super::shape::{self, Size};
 use crate::dock::backdrop::{self, IslandGlass};
-use crate::dock::look::Palette;
 use crate::settings::Settings;
-use crate::t;
 
-/// After this long with the pointer away from the open card, it closes by itself.
-const CLOSE_AWAY_MS: u64 = 2500;
+/// What the island shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum View {
+    /// The pill: the time, or the song while one plays.
+    Rest,
+    /// The clock card (a click with nothing playing).
+    Clock,
+    /// The player (the first click while music plays).
+    Player,
+    /// The big island with the lyrics (the second click).
+    Big,
+}
+
+/// What the other threads tell the island.
+pub(super) enum Event {
+    Media(MediaSnapshot),
+    Audio(AudioSnapshot),
+}
 
 /// A press on the island, followed until the button is let go (the pointer is read from the system, so a drag that leaves the window
 /// is still followed while the window itself moves under it).
@@ -41,58 +66,119 @@ struct Press {
 }
 
 pub struct Island {
-    glass: Rc<RefCell<IslandGlass>>,
+    pub(super) glass: Rc<RefCell<IslandGlass>>,
     hwnd: isize,
     mon: MonitorInfo,
     /// Device px per logical px on the island's monitor.
-    dev: f32,
+    pub(super) dev: f32,
     /// Settings › Islet › Size as a factor.
-    k: f32,
-    speed: u8,
+    pub(super) k: f32,
+    pub(super) s: IsletSettings,
     /// The island's offset from the middle of the monitor (device px), moved by a drag.
     offset: i32,
-    /// The move between the pill (0) and the card (1): from, to, start (`backdrop::now_ms`).
-    from: f32,
-    to: f32,
+    pub(super) view: View,
+    /// What it showed before the last change (its content fades out while the new one fades in).
+    pub(super) prev_view: View,
+    /// The move from one shape to another: from, to (both with `k`), start (`backdrop::now_ms`).
+    from: Size,
+    to: Size,
     since: u64,
     press: Option<Press>,
-    /// The pointer left the open card at this time (closes it after `CLOSE_AWAY_MS`).
+    /// The pointer left the open card at this time (closes it after a moment).
     away_since: Option<u64>,
     hidden: bool,
-    time: String,
-    date: String,
+    pub(super) time: String,
+    pub(super) date: String,
     /// What the window's region was last made of (sent only when it changes).
     region: Option<Vec<hit::Part>>,
+    // ---- music
+    events: UnboundedSender<Event>,
+    media: Option<Media>,
+    audio_sub: Option<Subscription>,
+    pub(super) snap: MediaSnapshot,
+    pub(super) audio: AudioSnapshot,
+    /// The cover as a picture GPUI draws (made once per artwork) and its average colour.
+    pub(super) art: Option<(u64, Arc<RenderImage>, Hsla)>,
+    lyrics_key: Option<(String, String)>,
+    pub(super) lyrics: Vec<Line>,
+    pub(super) lyrics_loading: bool,
+    /// The progress bar is being dragged: where to (0 to 1).
+    pub(super) seeking: Option<f32>,
+    /// The progress bar in the window (logical px: left, width), as last drawn.
+    pub(super) bar: Option<(f32, f32)>,
+    /// The list of output devices is open in the player.
+    pub(super) devices_open: bool,
+    /// When the song shown last changed (`backdrop::now_ms`): a running title starts still for a moment.
+    pub(super) track_since: u64,
+    /// A redraw is booked (the bars, the marquee and the progress move ~30 times a second while music shows).
+    ticking: bool,
 }
 
 impl Island {
     fn duration(&self) -> u64 {
-        if crate::settings::animations() { shape::duration_ms(self.speed) } else { 0 }
+        if crate::settings::animations() { shape::duration_ms(self.s.speed) } else { 0 }
     }
 
-    /// How open the island is now, and whether it is still moving.
-    fn openness(&self, now: u64) -> (f32, bool) {
-        let d = self.duration();
-        let el = now.saturating_sub(self.since);
-        (shape::openness(self.from, self.to, el, d), !shape::settled(el, d))
+    pub(super) fn has_music(&self) -> bool {
+        self.s.music && self.snap.session.as_ref().is_some_and(|m| !m.title.trim().is_empty())
     }
 
-    fn open(&self) -> bool {
-        self.to > 0.5
+    pub(super) fn playing(&self) -> bool {
+        self.snap.session.as_ref().is_some_and(|m| m.playing)
     }
 
-    fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        let target = if open { 1.0 } else { 0.0 };
-        if self.to == target {
-            return;
+    /// The shape a view has (with `k`).
+    pub(super) fn size_of(&self, view: View) -> Size {
+        match view {
+            View::Rest if self.has_music() => shape::MUSIC_PILL,
+            View::Rest => shape::PILL,
+            View::Clock => shape::CLOCK_CARD,
+            View::Player => shape::PLAYER,
+            View::Big => shape::BIG,
         }
+        .at(self.k)
+    }
+
+    /// The shape now, how far the move is (0 to 1), and whether it is still moving.
+    pub(super) fn current(&self, now: u64) -> (Size, f32, bool) {
+        let t = shape::progress(now.saturating_sub(self.since), self.duration());
+        (shape::between(self.from, self.to, shape::eased(self.from, self.to, t)), t, t < 1.0)
+    }
+
+    /// Turns to `view` from wherever the island is now (a click in the middle of a move turns it around without a jump).
+    fn go(&mut self, view: View, cx: &mut Context<Self>) {
         let now = backdrop::now_ms();
-        // from wherever it is now, so a click in the middle of a move turns it around without a jump
-        self.from = self.openness(now).0.clamp(0.0, 1.0);
-        self.to = target;
+        self.from = self.current(now).0;
+        self.prev_view = self.view;
+        self.view = view;
+        self.to = self.size_of(view);
         self.since = now;
         self.away_since = None;
+        self.devices_open = false;
+        self.seeking = None;
         cx.notify();
+    }
+
+    /// The view stays, its shape changed (music came or went, the size setting moved): it moves to the new shape.
+    fn retarget(&mut self, cx: &mut Context<Self>) {
+        let want = self.size_of(self.view);
+        if want != self.to {
+            let now = backdrop::now_ms();
+            self.from = self.current(now).0;
+            self.to = want;
+            self.prev_view = self.view;
+            self.since = now;
+            cx.notify();
+        }
+    }
+
+    fn next_view(&self) -> View {
+        match self.view {
+            View::Rest if self.has_music() => View::Player,
+            View::Rest => View::Clock,
+            View::Player => View::Big,
+            View::Clock | View::Big => View::Rest,
+        }
     }
 
     /// The window's rectangle on the screen (device px).
@@ -103,10 +189,9 @@ impl Island {
         Rect::from_xywh(left, self.mon.rect.top, w, h)
     }
 
-    /// The open card on the screen (device px), to tell whether the pointer is on it.
-    fn card_on_screen(&self, now: u64) -> Rect {
-        let f = shape::frame(self.openness(now).0, self.k);
-        let g = shape::glass_in_window(f, self.k);
+    /// The island on the screen (device px), to tell whether the pointer is on it.
+    fn island_on_screen(&self, now: u64) -> Rect {
+        let g = shape::in_window(self.current(now).0, self.k);
         let w = self.window_rect();
         let d = self.dev;
         Rect::from_xywh(w.left + (g[0] * d) as i32, w.top + (g[1] * d) as i32, (g[2] * d) as i32, (g[3] * d) as i32)
@@ -117,7 +202,7 @@ impl Island {
         island::place(self.hwnd, self.window_rect());
     }
 
-    fn on_press(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn on_press(&mut self, cx: &mut Context<Self>) {
         let Some((x, _, _)) = rf_win::dock::zoomwatch::pointer() else { return };
         self.press = Some(Press { x, offset: self.offset, dragging: false });
         // follow the pointer until the button is let go
@@ -163,15 +248,163 @@ impl Island {
                 self.offset = snapped;
                 self.place();
             }
+        } else if self.devices_open {
+            // a click beside the list closes it
+            self.devices_open = false;
         } else {
-            let open = !self.open();
-            self.set_open(open, cx);
+            let next = self.next_view();
+            self.go(next, cx);
         }
         cx.notify();
         false
     }
 
-    /// Every quarter second: the clock's text, a full-screen program in front, and the open card closing when the pointer has left it.
+    // ---- the player's buttons and bar
+
+    pub(super) fn transport(&mut self, t: Transport) {
+        if let Some(m) = &self.media {
+            m.transport(t);
+        }
+    }
+
+    /// The track's place now (ms) and its length, when the program tells.
+    pub(super) fn position(&self) -> Option<(u64, u64)> {
+        let t = self.snap.timeline?;
+        Some((t.position_at(Instant::now(), self.playing()), t.duration_ms))
+    }
+
+    /// -10 s / +10 s.
+    pub(super) fn jump(&mut self, by_ms: i64) {
+        if let (Some((pos, len)), Some(m)) = (self.position(), &self.media) {
+            m.seek((pos as i64 + by_ms).clamp(0, len as i64) as u64);
+        }
+    }
+
+    pub(super) fn bar_fraction(&self, x: f32) -> Option<f32> {
+        let (left, w) = self.bar?;
+        (w > 0.0).then(|| ((x - left) / w).clamp(0.0, 1.0))
+    }
+
+    pub(super) fn seek_end(&mut self, cx: &mut Context<Self>) {
+        if let Some(f) = self.seeking.take() {
+            if let (Some((_, len)), Some(m)) = (self.position(), &self.media) {
+                m.seek((f * len as f32) as u64);
+            }
+            cx.notify();
+        }
+    }
+
+    pub(super) fn choose_output(&mut self, id: String, cx: &mut Context<Self>) {
+        audio::set_default_output(&id);
+        self.devices_open = false;
+        cx.notify();
+    }
+
+    pub(super) fn toggle_devices(&mut self, cx: &mut Context<Self>) {
+        self.devices_open = !self.devices_open && self.audio.devices.len() > 1;
+        cx.notify();
+    }
+
+    /// Books a redraw in about 33 ms (the bars, the running title and the progress move while music shows). One at a time.
+    pub(super) fn tick_soon(&mut self, cx: &mut Context<Self>) {
+        if self.ticking {
+            return;
+        }
+        self.ticking = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(33)).await;
+            let _ = this.update(cx, |me, cx| {
+                me.ticking = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ---- music
+
+    fn start_music(&mut self) {
+        if self.media.is_some() {
+            return;
+        }
+        let tx = self.events.clone();
+        self.media = Some(media::subscribe(move |snap| {
+            let _ = tx.unbounded_send(Event::Media(snap.clone()));
+        }));
+        let tx = self.events.clone();
+        self.audio_sub = Some(audio::subscribe(move |a| {
+            let _ = tx.unbounded_send(Event::Audio(a.clone()));
+        }));
+    }
+
+    fn stop_music(&mut self) {
+        self.media = None;
+        self.audio_sub = None;
+        self.snap = MediaSnapshot::default();
+        self.art = None;
+        self.lyrics_key = None;
+        self.lyrics.clear();
+        self.lyrics_loading = false;
+    }
+
+    fn on_event(&mut self, e: Event, cx: &mut Context<Self>) {
+        match e {
+            Event::Audio(a) => self.audio = a,
+            Event::Media(snap) => {
+                let art_id = snap.session.as_ref().and_then(|s| s.artwork.as_ref()).map(|a| a.id);
+                if art_id != self.art.as_ref().map(|(id, ..)| *id) {
+                    self.art = snap.session.as_ref().and_then(|s| s.artwork.as_deref()).and_then(|a| art_image(a).map(|(img, c)| (a.id, img, c)));
+                }
+                let key = |s: &MediaSnapshot| s.session.as_ref().map(|m| (m.title.clone(), m.artist.clone()));
+                if key(&snap) != key(&self.snap) {
+                    self.track_since = backdrop::now_ms();
+                }
+                self.snap = snap;
+                self.want_lyrics(cx);
+                if !self.has_music() && matches!(self.view, View::Player | View::Big) {
+                    self.go(View::Rest, cx);
+                } else {
+                    self.retarget(cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Fetches the lyrics of the song playing when it changed (and they are wanted).
+    fn want_lyrics(&mut self, cx: &mut Context<Self>) {
+        let key = self.snap.session.as_ref().map(|m| (m.title.trim().to_string(), m.artist.trim().to_string()));
+        if !self.s.lyrics || key.is_none() || key == self.lyrics_key {
+            if !self.s.lyrics {
+                self.lyrics_key = None;
+                self.lyrics.clear();
+                self.lyrics_loading = false;
+            }
+            return;
+        }
+        self.lyrics_key = key.clone();
+        self.lyrics.clear();
+        self.lyrics_loading = true;
+        let Some((title, artist)) = key else { return };
+        let duration = self.snap.timeline.map_or(0, |t| t.duration_ms);
+        cx.spawn(async move |this, cx| {
+            let (t, a) = (title.clone(), artist.clone());
+            let lines = cx.background_executor().spawn(async move { lyrics::fetch(&t, &a, duration) }).await;
+            let _ = this.update(cx, |me, cx| {
+                if me.lyrics_key.as_ref() == Some(&(title, artist)) {
+                    log::info!("islet: lyrics: {} lines", lines.len());
+                    me.lyrics = lines;
+                    me.lyrics_loading = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    // ---- the timers
+
+    /// Every quarter second: the clock's text, a full-screen program in front, and an open card closing when the pointer has left it.
     fn housekeeping(&mut self, cx: &mut Context<Self>) {
         let lines = rf_win::dock::clock::system_lines(false);
         if lines.time != self.time || lines.date != self.date {
@@ -183,29 +416,31 @@ impl Island {
         if full != self.hidden {
             self.hidden = full;
             island::set_visible(self.hwnd, !full);
-            if full {
-                self.set_open(false, cx);
+            if full && self.view != View::Rest {
+                self.go(View::Rest, cx);
             }
         }
-        if self.open() && self.press.is_none() {
+        if self.view != View::Rest && self.press.is_none() && self.seeking.is_none() && !self.devices_open {
             let now = backdrop::now_ms();
-            let on_card = rf_win::dock::zoomwatch::pointer().is_some_and(|(x, y, _)| {
-                let r = self.card_on_screen(now);
+            let on = rf_win::dock::zoomwatch::pointer().is_some_and(|(x, y, _)| {
+                let r = self.island_on_screen(now);
                 x >= r.left && x < r.right && y >= r.top && y < r.bottom
             });
-            match (on_card, self.away_since) {
+            let wait = if self.view == View::Clock { 2500 } else { 5000 };
+            match (on, self.away_since) {
                 (true, _) => self.away_since = None,
                 (false, None) => self.away_since = Some(now),
-                (false, Some(t)) if now.saturating_sub(t) >= CLOSE_AWAY_MS => self.set_open(false, cx),
+                (false, Some(t)) if now.saturating_sub(t) >= wait => self.go(View::Rest, cx),
                 _ => {}
             }
         }
     }
 
-    /// The settings were read again: size, speed, light or dark, monitor.
-    fn apply(&mut self, s: &IsletSettings, cx: &mut Context<Self>) {
+    /// The settings were read again.
+    fn apply(&mut self, s: IsletSettings, cx: &mut Context<Self>) {
+        let music_was = self.s.music;
+        let lyrics_were = self.s.lyrics;
         self.k = shape::factor(s.scale);
-        self.speed = s.speed;
         if let Some(mon) = monitor_for(s.screen) {
             if mon != self.mon {
                 self.mon = mon;
@@ -214,7 +449,23 @@ impl Island {
             }
         }
         self.glass.borrow_mut().sync(!s.light, self.dev, backdrop::now_ms());
+        self.s = s;
+        match (music_was, self.s.music) {
+            (false, true) => self.start_music(),
+            (true, false) => self.stop_music(),
+            _ => {}
+        }
+        if lyrics_were != self.s.lyrics {
+            self.lyrics_key = None;
+            self.want_lyrics(cx);
+        }
+        if !self.has_music() && matches!(self.view, View::Player | View::Big) {
+            self.view = View::Rest;
+        }
         self.place();
+        // the shapes are in the new size: start from there
+        self.from = self.size_of(self.view);
+        self.to = self.from;
         cx.notify();
     }
 }
@@ -222,7 +473,7 @@ impl Island {
 impl Render for Island {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = backdrop::now_ms();
-        let (p, moving) = self.openness(now);
+        let (f, t, moving) = self.current(now);
         let (pal, fallback, tone_moving) = {
             let g = self.glass.borrow();
             (g.palette(now), g.fallback() || g.plain(), !g.tone_settled(now))
@@ -231,8 +482,7 @@ impl Render for Island {
             window.request_animation_frame();
         }
         let k = self.k;
-        let f = shape::frame(p, k);
-        let g = shape::glass_in_window(f, k);
+        let g = shape::in_window(f, k);
         // The glass follows the island at every frame, from here: it is one message to the glass engine's thread (no window message),
         // and sent in the same frame as the content it sits under, its edge never lags the island. Shape and radius go as one change.
         let d = self.dev;
@@ -240,8 +490,8 @@ impl Render for Island {
         self.glass.borrow_mut().set_frame(shape_px, f.r);
         // The region (what takes the pointer) is a window change Windows redraws for: while the island moves it is the biggest the move
         // makes it, and fitted to the island once it has settled.
-        let held = if moving { shape::frame(shape::envelope(self.from, self.to), k) } else { f };
-        let hg = shape::glass_in_window(held, k);
+        let held = if moving { shape::envelope(self.from, self.to) } else { f };
+        let hg = shape::in_window(held, k);
         let (ww, wh) = shape::window_size(k);
         let parts = hit::parts([hg[0] * d, hg[1] * d, hg[2] * d, hg[3] * d], held.r * d, &[], (ww * d).round() as i32, (wh * d).round() as i32);
         if self.region.as_ref() != Some(&parts) {
@@ -254,71 +504,30 @@ impl Render for Island {
                 })
                 .detach();
         }
-        island_view(self, pal, fallback, p, f, g, cx)
+        // music on the screen moves by itself (bars, running title, progress): about 30 frames a second, and none while hidden
+        if !self.hidden && self.has_music() && (self.playing() || self.view != View::Rest) {
+            self.tick_soon(cx);
+        }
+        super::views::island(self, pal, fallback, f, g, t, now, window, cx)
     }
 }
 
-fn island_view(me: &Island, pal: Palette, fallback: bool, p: f32, f: shape::Frame, g: [f32; 4], cx: &mut Context<Island>) -> Div {
-    let k = me.k;
-    let text = pal.text().hsla();
-    let dim = pal.text_secondary().hsla();
-    // the pill's text fades out in the first half of the opening, the card's in in the second
-    let pill_a = (1.0 - p * 2.5).clamp(0.0, 1.0);
-    let card_a = ((p - 0.45) * 2.2).clamp(0.0, 1.0);
-    let mut body = div()
-        .absolute()
-        .left(px(g[0]))
-        .top(px(g[1]))
-        .w(px(f.w))
-        .h(px(f.h))
-        .rounded(px(f.r))
-        .overflow_hidden()
-        .text_color(text)
-        .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| me.on_press(cx)));
-    if fallback {
-        body = body.bg(pal.fallback_fill().hsla());
+/// The picture GPUI draws from decoded BGRA pixels, and the cover's average colour (for the effects' "cover" colours).
+fn art_image(a: &Artwork) -> Option<(Arc<RenderImage>, Hsla)> {
+    let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
+    for px in a.bgra.chunks_exact(4).step_by(7) {
+        b += px[0] as u64;
+        g += px[1] as u64;
+        r += px[2] as u64;
+        n += 1;
     }
-    // The content is laid out at the size it has at rest (the pill's, the card's) and the island only uncovers it: nothing in it
-    // reflows or wraps while the island grows, which is what made the opening look stepped.
-    let pill = shape::frame(0.0, k);
-    let card = shape::frame(1.0, k);
-    if pill_a > 0.0 {
-        body = body.child(
-            div()
-                .absolute()
-                .left(px((f.w - pill.w) / 2.0))
-                .top(px(0.))
-                .w(px(pill.w))
-                .h(px(pill.h))
-                .flex()
-                .items_center()
-                .justify_center()
-                .opacity(pill_a)
-                .text_size(px(14. * k))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .whitespace_nowrap()
-                .child(me.time.clone()),
-        );
-    }
-    if card_a > 0.0 {
-        let line = |size: f32| div().w_full().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(size * k));
-        body = body.child(
-            v_flex()
-                .absolute()
-                .left(px((f.w - card.w) / 2.0))
-                .top(px(0.))
-                .w(px(card.w))
-                .h(px(card.h))
-                .justify_center()
-                .px(px(24. * k))
-                .gap(px(2. * k))
-                .opacity(card_a)
-                .child(line(40.).font_weight(gpui::FontWeight::SEMIBOLD).child(me.time.clone()))
-                .child(line(14.).text_color(dim).child(me.date.clone()))
-                .child(line(12.).mt(px(8. * k)).text_color(dim).child(t!("Music, battery, file sharing and more come in the next versions."))),
-        );
-    }
-    div().size_full().relative().child(body)
+    let avg = if n > 0 { ((r / n) << 16 | (g / n) << 8 | (b / n)) as u32 } else { 0x808080 };
+    let mut color: Hsla = gpui_kit::rgb(avg).into();
+    // a cover's average is often muddy: lifted so it reads as a colour on the glass
+    color.s = (color.s * 1.4).min(1.0);
+    color.l = color.l.clamp(0.45, 0.7);
+    let buf = image::RgbaImage::from_raw(a.size, a.size, a.bgra.clone())?;
+    Some((Arc::new(RenderImage::new(vec![image::Frame::new(buf)])), color))
 }
 
 /// The monitor the island stands on: the primary one, or the one under the pointer.
@@ -358,16 +567,20 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     let k = shape::factor(s.scale);
     let lines = rf_win::dock::clock::system_lines(false);
     let glass = Rc::new(RefCell::new(IslandGlass::new()));
+    let (events_tx, mut events_rx) = futures::channel::mpsc::unbounded::<Event>();
+    let pill = shape::PILL.at(k);
     let mut me = Island {
         glass: glass.clone(),
         hwnd: 0,
         mon,
         dev,
         k,
-        speed: s.speed,
+        s: s.clone(),
         offset: 0,
-        from: 0.0,
-        to: 0.0,
+        view: View::Rest,
+        prev_view: View::Rest,
+        from: pill,
+        to: pill,
         since: 0,
         press: None,
         away_since: None,
@@ -375,7 +588,24 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         time: lines.time,
         date: lines.date,
         region: None,
+        events: events_tx,
+        media: None,
+        audio_sub: None,
+        snap: MediaSnapshot::default(),
+        audio: AudioSnapshot::default(),
+        art: None,
+        lyrics_key: None,
+        lyrics: Vec::new(),
+        lyrics_loading: false,
+        seeking: None,
+        bar: None,
+        devices_open: false,
+        track_since: 0,
+        ticking: false,
     };
+    if s.music {
+        me.start_music();
+    }
     let rect = me.window_rect();
     let (x, y, w, h) = (rect.left as f32 / dev, rect.top as f32 / dev, rect.width() as f32 / dev, rect.height() as f32 / dev);
     let opts = WindowOptions {
@@ -392,30 +622,23 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     };
     let slot: Rc<RefCell<Option<Entity<Island>>>> = Rc::new(RefCell::new(None));
     let put = slot.clone();
-    let handle = match cx.open_window(opts, move |window, cx| {
+    if let Err(e) = cx.open_window(opts, move |window, cx| {
         me.hwnd = crate::look::window::hwnd_of(window);
         let view = cx.new(|_| me);
         *put.borrow_mut() = Some(view.clone());
         view
     }) {
-        Ok(h) => h,
-        Err(e) => {
-            log::error!("islet: cannot open the island: {e:#}");
-            cx.quit();
-            return;
-        }
-    };
+        log::error!("islet: cannot open the island: {e:#}");
+        cx.quit();
+        return;
+    }
     let Some(view) = slot.borrow_mut().take() else {
         cx.quit();
         return;
     };
-    let _ = handle;
-    let (hwnd, first_shape) = {
-        let me = view.read(cx);
-        let f = shape::frame(0.0, k);
-        let g = shape::glass_in_window(f, k);
-        (me.hwnd, ([g[0] * dev, g[1] * dev, g[2] * dev, g[3] * dev], f.r))
-    };
+    let hwnd = view.read(cx).hwnd;
+    let g = shape::in_window(pill, k);
+    let first_shape = [g[0] * dev, g[1] * dev, g[2] * dev, g[3] * dev];
     // style, place and region first, then the glass (as the Dock's `start_windows`), from the message loop
     {
         let glass = glass.clone();
@@ -426,11 +649,9 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                     log::warn!("islet: island style: {e:#}");
                 }
                 island::place(hwnd, rect);
-                let (shape_px, r) = first_shape;
-                let (ww, wh) = (rect.width(), rect.height());
-                hit::set_region(hwnd, &hit::parts(shape_px, r * dev, &[], ww, wh));
+                hit::set_region(hwnd, &hit::parts(first_shape, pill.r * dev, &[], rect.width(), rect.height()));
                 let mut g = glass.borrow_mut();
-                g.set_frame(shape_px, r);
+                g.set_frame(first_shape, pill.r);
                 g.start(hwnd, !light, dev, backdrop::now_ms());
             })
             .detach();
@@ -457,13 +678,26 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         .detach();
     }
 
-    // the clock, full-screen programs, the open card closing by itself
+    // the clock, full-screen programs, an open card closing by itself
     {
         let view = view.downgrade();
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(250)).await;
                 if view.update(cx, |me, cx| me.housekeeping(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    // the music and the sound devices, from their threads
+    {
+        let view = view.downgrade();
+        cx.spawn(async move |cx| {
+            while let Some(e) = events_rx.next().await {
+                if view.update(cx, |me, cx| me.on_event(e, cx)).is_err() {
                     break;
                 }
             }
@@ -492,7 +726,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                             if !islet.enabled {
                                 return true;
                             }
-                            view.update(cx, |me, cx| me.apply(&islet, cx));
+                            view.update(cx, |me, cx| me.apply(islet, cx));
                             false
                         });
                         if off {
