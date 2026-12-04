@@ -155,6 +155,18 @@ pub fn snapped(offset: i32, dev: f32) -> i32 {
     if (offset.abs() as f32) < SNAP * dev { 0 } else { offset }
 }
 
+/// The pill under the pointer (`amount` 1) is a little bigger, about 3 %: 10 px wider and 2 px taller (the top stays); pressed
+/// (`amount` -1) it is a little smaller. `k`: the size setting.
+pub fn swollen(s: Size, amount: f32, k: f32) -> Size {
+    if amount == 0.0 {
+        return s;
+    }
+    let (dw, dh) = if amount > 0.0 { (10.0, 2.0) } else { (6.0, 1.5) };
+    let w = s.w + dw * k * amount;
+    let h = s.h + dh * k * amount;
+    Size::new(w, h, (s.r * h / s.h.max(1.0)).min(h / 2.0))
+}
+
 /// The marquee: how far a text that is `text_w` wide (in a box narrower than it) has scrolled at `ms`, moving at `speed` px a
 /// second, with `gap` between the end and the copy that follows it. Each turn rests a moment at the start, then sets off and slows
 /// down again smoothly (Islet's), so it never jumps: the turn ends where the copy started, which is the start again.

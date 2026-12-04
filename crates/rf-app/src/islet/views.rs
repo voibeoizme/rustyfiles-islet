@@ -69,6 +69,10 @@ pub(super) fn island(me: &mut Island, pal: Palette, fallback: bool, f: Size, g: 
         .on_mouse_down(MouseButton::Right, cx.listener(|me, _, _, cx| me.open_clock(cx)))
         // dragging the progress bar: followed while the button is held, the track goes there when it is let go
         .on_mouse_move(cx.listener(|me, ev: &MouseMoveEvent, _, cx| {
+            // (the pointer came onto the resting pill: a frame, where it starts to swell)
+            if me.hover == 0.0 && me.view == View::Rest {
+                cx.notify();
+            }
             if me.seeking.is_some() {
                 if ev.pressed_button == Some(MouseButton::Left) {
                     me.seeking = me.bar_fraction(f32::from(ev.position.x)).or(me.seeking);

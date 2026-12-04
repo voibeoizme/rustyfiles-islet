@@ -286,6 +286,9 @@ pub struct Island {
     /// The music's beat now, 0 to 1 (the output's level, falling slowly): the bars and the progress bar bounce with it.
     pub(super) beat: f32,
     beat_at: u64,
+    /// The pointer on the resting pill: it swells a little (0 to 1, eased), and sinks a little while pressed (below 0).
+    pub(super) hover: f32,
+    hover_at: u64,
     /// HyperDownload's downloads now, and what its thread last read (`watch_downloads`).
     pub(super) downloads: Vec<super::downloads::Dl>,
     dl_feed: Arc<std::sync::Mutex<DlFeed>>,
@@ -522,7 +525,7 @@ impl Island {
 
     /// The island on the screen (device px), to tell whether the pointer is on it.
     fn island_on_screen(&self, now: u64) -> Rect {
-        let g = shape::in_window(self.current(now).0, self.k);
+        let g = shape::in_window(shape::swollen(self.current(now).0, self.hover, self.k), self.k);
         let w = self.window_rect();
         let d = self.dev;
         Rect::from_xywh(w.left + (g[0] * d) as i32, w.top + (g[1] * d) as i32, (g[2] * d) as i32, (g[3] * d) as i32)
@@ -2103,6 +2106,25 @@ impl Render for Island {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = backdrop::now_ms();
         let (f, t, moving) = self.current(now);
+        // the pointer on the resting pill: it swells a little to say it is under the pointer (and sinks a little while pressed); the
+        // check uses the swollen shape, so a pointer on its edge does not make it swell and shrink in turn
+        let want: f32 = if self.view == View::Rest && !moving && !self.hidden && self.pointer_on_island(now) {
+            if self.press.as_ref().is_some_and(|p| !p.dragging) { -1.0 } else { 1.0 }
+        } else {
+            0.0
+        };
+        let dt = now.saturating_sub(self.hover_at).min(100) as f32;
+        self.hover_at = now;
+        self.hover = if crate::settings::animations() { self.hover + (want - self.hover) * (1.0 - (-dt / 55.0).exp()) } else { want };
+        if (want - self.hover).abs() < 0.01 {
+            self.hover = want;
+        }
+        // (frames while it moves, and while the pointer is on it: leaving is seen at the next frame)
+        if self.hover != want || want != 0.0 {
+            window.request_animation_frame();
+        }
+        let rest_f = f;
+        let f = shape::swollen(f, self.hover, self.k);
         let (pal, fallback, tone_moving) = {
             let g = self.glass.borrow();
             (g.palette(now), g.fallback() || g.plain(), !g.tone_settled(now))
@@ -2119,7 +2141,14 @@ impl Render for Island {
         self.glass.borrow_mut().set_frame(shape_px, f.r);
         // The region (what takes the pointer) is a window change Windows redraws for: while the island moves it is the biggest the move
         // makes it, and fitted to the island once it has settled.
-        let held = if moving { shape::envelope(self.from, self.to) } else { f };
+        // (the resting pill's region is the swollen one all along: no window change at each frame of the swelling)
+        let held = if moving {
+            shape::envelope(self.from, self.to)
+        } else if self.view == View::Rest {
+            shape::swollen(rest_f, 1.0, self.k)
+        } else {
+            f
+        };
         let hg = shape::in_window(held, k);
         let (ww, wh) = shape::window_size(k);
         let parts = hit::parts([hg[0] * d, hg[1] * d, hg[2] * d, hg[3] * d], held.r * d, &[], (ww * d).round() as i32, (wh * d).round() as i32);
@@ -2481,6 +2510,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         note_windows: Vec::new(),
         beat: 0.,
         beat_at: 0,
+        hover: 0.,
+        hover_at: 0,
         downloads: Vec::new(),
         dl_feed: Default::default(),
         dl_on: Arc::new(std::sync::atomic::AtomicBool::new(s.downloads)),
