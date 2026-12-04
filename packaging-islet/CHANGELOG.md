@@ -2,7 +2,12 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
-## Islet 0.6.2 (04/12/2026), trên rustyfiles 1.1.0
+## Islet 0.8.0 (05/12/2026), trên rustyfiles 1.1.0
+
+Gộp 0.6.2, 0.7.0 và 0.8.0 vào một bản.
+
+- **Độ sáng màn hình về mặc định:** trong bảng điều khiển của Dock, bấm đúp vào thanh độ sáng (hoặc icon mặt trời / số màn hình bên trái) thì màn hình về độ sáng mặc định. Màn hình rời được yêu cầu khôi phục độ sáng gốc của nhà máy (giống mục Reset trong menu của màn hình; lệnh này khôi phục cả độ tương phản). Màn hình không hỗ trợ lệnh đó, và màn hình laptop, sẽ về mức lúc Rustyfiles đọc lần đầu khi mở bảng điều khiển.
+- **Cột nhạc nhún theo nhịp:** cột nhạc trên đảo và màu hiệu ứng nhún theo âm lượng thật của bài đang phát. Bỏ mục chọn hiệu ứng nhạc trong cài đặt.
 
 - **Icon ở khay hệ thống (góc phải thanh taskbar):** khi đảo đang chạy sẽ có icon "Rustyfiles Islet". Bấm vào icon để mở Rustyfiles. Chuột phải có các mục **Mở Rustyfiles**, **Cài đặt Islet** và **Thoát**. Thoát sẽ tắt hết: cửa sổ Rustyfiles, Dock và đảo. Nếu bạn đã bật chế độ chạy nền của Rustyfiles (khi đó Rustyfiles có icon riêng ở khay) thì icon của đảo tự ẩn đi, để khay chỉ còn một icon.
 - **Đảo đổi nền theo Dock:** bật "Solid background" (nền đơn màu) trong Settings > Dock thì đảo và các bong bóng cũng chuyển sang nền đơn màu ngay, tắt thì về lại kính. Chế độ hiệu năng của Dock cũng vậy.

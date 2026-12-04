@@ -7,7 +7,7 @@
 use gpui_kit::assets::IconName as L;
 use gpui_kit::*;
 
-use super::settings::{FPS, IsletScreen, MUSIC_EFFECTS, MusicColors, RecordArea, SCALES, SPEEDS};
+use super::settings::{FPS, IsletScreen, MusicColors, RecordArea, SCALES, SPEEDS};
 use crate::settings::Settings;
 use crate::settings_view::{card_body, dropdown, section, shell, sw};
 use crate::t;
@@ -44,7 +44,7 @@ impl Section {
     pub(crate) fn arrives(self) -> &'static str {
         match self {
             Section::Island => t!("Size, screen, speed and the light island work now; a full-screen program always hides the island. The other switches here work as their parts arrive."),
-            Section::Music => t!("Works now. Of the effects, Neon, Breathe, Pulse and the bars (EQ) are drawn; the others show Neon for now."),
+            Section::Music => t!("Works now. The bars and the progress bar bounce to the music's beat."),
             Section::Clock => t!("Works now. The weather is that of the city set in Settings › Dock (or of this PC's position when that is on there). Right-click the island for the clock card: timer and stopwatch."),
             Section::Battery => t!("Works now: the clock card shows the batteries, and a card comes up once when one goes down to 15 %."),
             Section::Sharing => t!("Works now: drag files onto the island to send them to a phone or PC that has Islet open on the same Wi-Fi; what they send you shows on the island to accept or decline, and goes to Downloads. The first time, let rustyfiles through the Windows firewall (private networks)."),
@@ -100,31 +100,8 @@ fn speed_choice(id: &'static str, p: &Palette, s: &Settings) -> AnyElement {
     dropdown(id, p, s.islet.speed, labels, |s, v| s.islet.speed = v)
 }
 
-/// An effect's name.
-pub(crate) fn effect_name(id: &str) -> &'static str {
-    match id {
-        "none" => t!("No effect"),
-        "eq" => t!("Equalizer bars"),
-        "breathe" => t!("Breathe"),
-        "retro" => t!("Retro VU"),
-        "drop" => t!("Bass drop"),
-        "aurora" => t!("Aurora"),
-        "bolt" => t!("Lightning"),
-        "wave" => t!("Waves"),
-        "marquee" => t!("Running lights"),
-        "spark" => t!("Sparkle"),
-        "pulse" => t!("Heartbeat"),
-        _ => t!("Neon"),
-    }
-}
-
-fn effect_choice(id: &'static str, p: &Palette, s: &Settings) -> AnyElement {
-    let labels = MUSIC_EFFECTS.iter().map(|&e| (e, effect_name(e).to_string())).collect();
-    dropdown(id, p, s.islet.effect(), labels, |s, v| s.islet.music_effect = v.to_string())
-}
-
 fn colors_choice(id: &'static str, p: &Palette, s: &Settings) -> AnyElement {
-    let labels = vec![(MusicColors::Skin, t!("Follow the island's skin").to_string()), (MusicColors::Cover, t!("Follow the cover art").to_string())];
+    let labels = vec![(MusicColors::Skin, t!("Windows accent colour").to_string()), (MusicColors::Cover, t!("Follow the cover art").to_string())];
     dropdown(id, p, s.islet.music_colors, labels, |s, v| s.islet.music_colors = v)
 }
 
@@ -198,13 +175,12 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("Synced lyrics from LRCLIB, NetEase when LRCLIB has none. Only the song's title and artist are sent."),
             Switch(|s| s.islet.lyrics, |s, v| s.islet.lyrics = v),
         ),
-        e("islet-music-effect", Music, L::Sparkles, t!("Music card effect"), t!("The animation behind the music card."), Choice(effect_choice)),
         e(
             "islet-music-colors",
             Music,
             L::Palette,
             t!("Effect colours"),
-            t!("Neon, Aurora, Running lights, Equalizer bars and Breathe take these colours."),
+            t!("The bars, the progress bar and the bubble's ring bounce to the music's beat in these colours."),
             Choice(colors_choice),
         ),
         e(

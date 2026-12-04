@@ -214,6 +214,8 @@ pub struct Island {
     bubbles: Vec<BubbleWin>,
     /// The resting pill's width with a timer, a stopwatch or the weather (logical px at 100 %; 0 before it is measured).
     pub(super) rest_w: f32,
+    /// The music's beat now, 0 to 1 (the output's level, falling slowly): the bars and the progress bar bounce with it.
+    pub(super) beat: f32,
     /// Notes open in windows of their own (`note_window.rs`).
     note_windows: Vec<(u64, AnyWindowHandle)>,
 }
@@ -1483,6 +1485,13 @@ impl Render for Island {
             self.tick_soon(cx);
         }
         self.sync_bubbles(f, now, cx);
+        // the beat: the output's peak, boosted for quiet music, and falling off smoothly between the peaks
+        self.beat = if !self.hidden && self.playing() && self.has_music() {
+            let level = rf_win::sysstatus::audio::output_level().sqrt();
+            level.max(self.beat * 0.82)
+        } else {
+            0.
+        };
         let out = super::views::island(self, pal, fallback, f, g, t, now, window, cx);
         // the pill was measured again as it was drawn: it moves to its width
         if self.view == View::Rest && !moving {
@@ -1703,6 +1712,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         bubbles: Vec::new(),
         rest_w: 0.,
         note_windows: Vec::new(),
+        beat: 0.,
     };
     me.restore_clips();
     me.sync_quick_paste();

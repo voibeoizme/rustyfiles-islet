@@ -1511,6 +1511,12 @@ impl CcView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    // a double click on a display's slider puts it back to its default brightness
+                    if e.click_count >= 2 && (SL_SCREEN..SL_APP).contains(&which) {
+                        this.reset_screen(which - SL_SCREEN, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                     let b = b_down.get();
                     this.drag = Some(which);
                     let f = cc_model::slider_fraction_at(f32::from(e.position.x), f32::from(b.left()), f32::from(b.size.width));
@@ -1531,6 +1537,16 @@ impl CcView {
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.drag_ended(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.drag_ended(cx)))
             .into_any_element()
+    }
+
+    /// Display `index` goes back to its default brightness (the monitor's factory level, else where it was when the panel first read
+    /// it: `brightness::Screens::reset`); the slider follows when the new level is read.
+    fn reset_screen(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.drag = None;
+        if let Some(live) = self.live.as_ref() {
+            live.brightness.reset(index);
+        }
+        cx.notify();
     }
 
     fn drag_ended(&mut self, cx: &mut Context<Self>) {
@@ -2008,10 +2024,29 @@ impl CcView {
                     .when(is_open, |d| d.bg(look.accent).text_color(look.on_accent))
                     .when(!is_open, |d| d.bg(look.pal.field_fill().hsla()).hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed)))
                     .child((i + 1).to_string())
-                    .on_click(cx.listener(move |this, _, _, cx| this.press_screen(i, cx)))
+                    .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
+                        if e.click_count() >= 2 {
+                            this.reset_screen(i, cx);
+                        } else {
+                            this.press_screen(i, cx);
+                        }
+                    }))
                     .into_any_element()
             } else {
-                div().size(px(cc_model::HEAD)).flex_shrink_0().flex().items_center().justify_center().child(Icon::new(L::Sun).size(px(16.)).text_color(look.pal.text().hsla())).into_any_element()
+                div()
+                    .id(("cc-sun", i))
+                    .size(px(cc_model::HEAD))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(L::Sun).size(px(16.)).text_color(look.pal.text().hsla()))
+                    .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
+                        if e.click_count() >= 2 {
+                            this.reset_screen(i, cx);
+                        }
+                    }))
+                    .into_any_element()
             };
             let mut item = h_flex().w(px(cc_model::swap_width(share, open_w))).h_full().flex_shrink_0().gap(px(cc_model::ROW_GAP)).items_center().overflow_hidden().child(head);
             if share > 0.02 {

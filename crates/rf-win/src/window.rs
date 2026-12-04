@@ -439,3 +439,10 @@ pub fn exists(hwnd: isize) -> bool {
 pub fn foreground() -> isize {
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize }
 }
+
+/// Keeps the window out of screenshots, recordings and screen sharing (`WDA_EXCLUDEFROMCAPTURE`, Windows 10 2004 and later: the
+/// window is not in the picture at all), or puts it back in. False when Windows refused.
+pub fn exclude_from_capture(hwnd: isize, exclude: bool) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE};
+    unsafe { SetWindowDisplayAffinity(HWND(hwnd as *mut _), if exclude { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }).is_ok() }
+}

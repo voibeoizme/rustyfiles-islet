@@ -665,3 +665,49 @@ mod tests {
         assert_ne!(OWN_CONTEXT, GUID::zeroed());
     }
 }
+
+// ---------------------------------------------------------------- the output's level (Islet's beat)
+
+/// The default output's loudness now, 0 to 1 (`IAudioMeterInformation`: the peak of what is played, after the volume), sampled ~30
+/// times a second by a thread of its own while anyone looks. Islet's island makes its bars and its card's effect bounce with it, so
+/// they follow the music's beat. 0 when there is no output or nothing plays.
+pub fn output_level() -> f32 {
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+    static LEVEL: AtomicU32 = AtomicU32::new(0);
+    static ASKED: AtomicU64 = AtomicU64::new(0);
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    fn now_ms() -> u64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    }
+    ASKED.store(now_ms(), Ordering::Relaxed);
+    if !RUNNING.swap(true, Ordering::Relaxed) {
+        let started = std::thread::Builder::new().name("rf-audio-level".into()).spawn(|| {
+            use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+            init_mta();
+            let mut meter: Option<IAudioMeterInformation> = None;
+            let mut made_at = 0u64;
+            // (stops 3 s after the last look: nothing samples while the island shows no music)
+            while now_ms().saturating_sub(ASKED.load(Ordering::Relaxed)) < 3000 {
+                // the default device may change: a new meter every 2 s
+                if meter.is_none() || now_ms().saturating_sub(made_at) > 2000 {
+                    made_at = now_ms();
+                    meter = unsafe {
+                        CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                            .ok()
+                            .and_then(|en| en.GetDefaultAudioEndpoint(eRender, eConsole).ok())
+                            .and_then(|dev| dev.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None).ok())
+                    };
+                }
+                let v = meter.as_ref().and_then(|m| unsafe { m.GetPeakValue().ok() }).unwrap_or(0.0);
+                LEVEL.store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+                std::thread::sleep(Duration::from_millis(33));
+            }
+            LEVEL.store(0, Ordering::Relaxed);
+            RUNNING.store(false, Ordering::Relaxed);
+        });
+        if started.is_err() {
+            RUNNING.store(false, Ordering::Relaxed);
+        }
+    }
+    f32::from_bits(LEVEL.load(Ordering::Relaxed))
+}

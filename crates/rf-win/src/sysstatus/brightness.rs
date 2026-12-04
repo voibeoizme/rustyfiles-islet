@@ -83,6 +83,8 @@ pub struct Brightness {
 
 enum Msg {
     Write,
+    /// Put display `n` (its place in the list) back to its default brightness (see [`Screens::reset`]).
+    Reset(usize),
     Quit,
 }
 
@@ -175,6 +177,18 @@ impl Screens {
         }
         let _ = self.wake.send(Msg::Write);
     }
+
+    /// Puts display `index` back to its default brightness: a monitor is asked to restore its factory luminance (DDC/CI code 0x05,
+    /// as its own menu's reset does); one that does not do it, and a laptop's panel, go back to the level they had when Rustyfiles
+    /// first read them in this run. The new level comes to the callback of [`open_all`] again. Returns at once.
+    pub fn reset(&self, index: usize) {
+        if let Ok(mut q) = self.queue.lock()
+            && let Some(v) = q.get_mut(index)
+        {
+            *v = None;
+        }
+        let _ = self.wake.send(Msg::Reset(index));
+    }
 }
 
 /// The displays in the order of the panel's rows: the primary one first, the others as Windows lists them.
@@ -251,15 +265,41 @@ pub fn open_all(callback: impl Fn(&[BrightnessSnapshot]) + Send + 'static) -> Sc
         // (a laptop's own panel first, when it answers; then the displays that are asked over DDC/CI)
         let lcd = Lcd::open().and_then(|l| l.read().map(|s| (l, s)));
         let opened: Vec<(Option<Monitors>, BrightnessSnapshot)> = displays().into_iter().map(|d| reading_of(|| Monitors::of(HMONITOR(d as *mut _)))).collect();
-        let snaps: Vec<BrightnessSnapshot> = lcd.iter().map(|(_, s)| *s).chain(opened.iter().map(|(_, s)| *s)).collect();
+        let mut snaps: Vec<BrightnessSnapshot> = lcd.iter().map(|(_, s)| *s).chain(opened.iter().map(|(_, s)| *s)).collect();
+        // (the levels of the first reading: what a reset goes back to when a monitor has no factory reset)
+        let first = snaps.clone();
         let first_ddc = usize::from(lcd.is_some());
         callback(&snaps);
         if !snaps.iter().any(|s| s.available) {
             return;
         }
         while let Ok(msg) = rx.recv() {
-            if matches!(msg, Msg::Quit) {
-                break;
+            match msg {
+                Msg::Quit => break,
+                Msg::Reset(i) => {
+                    let Some(start) = first.get(i).copied().filter(|s| s.available) else { continue };
+                    let now = if i < first_ddc {
+                        lcd.as_ref().and_then(|(panel, _)| {
+                            panel.write(start.value);
+                            panel.read()
+                        })
+                    } else if let Some((Some(m), _)) = opened.get(i - first_ddc) {
+                        m.factory_reset().or_else(|| {
+                            m.write(start.value);
+                            Some(BrightnessSnapshot { value: start.value, ..start })
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(now) = now
+                        && let Some(s) = snaps.get_mut(i)
+                    {
+                        *s = now;
+                        callback(&snaps);
+                    }
+                    continue;
+                }
+                Msg::Write => {}
             }
             let asked: Vec<Option<u32>> = q.lock().map(|mut q| q.iter_mut().map(Option::take).collect()).unwrap_or_default();
             for (i, v) in asked.into_iter().enumerate() {
@@ -322,6 +362,12 @@ const WRITE_GAP: std::time::Duration = std::time::Duration::from_millis(150);
 /// The luminance control of the DDC/CI command set.
 const VCP_LUMINANCE: u8 = 0x10;
 
+/// "Restore factory luminance / contrast defaults" of the DDC/CI command set (any nonzero value starts it).
+const VCP_RESTORE_LUMINANCE_CONTRAST: u8 = 0x05;
+
+/// How long a monitor is given to apply a reset before it is read again.
+const RESET_SETTLE: std::time::Duration = std::time::Duration::from_millis(400);
+
 impl Monitors {
     fn primary() -> Option<Monitors> {
         Monitors::of(unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) })
@@ -361,6 +407,24 @@ impl Monitors {
             }
         }
         None
+    }
+
+    /// Asks the monitor that answered the reading to restore its factory luminance (and contrast: the one DDC/CI code does both) and
+    /// reads the level it went to. `None` when it does not do it (it did not take the code, or its level did not come back).
+    fn factory_reset(&self) -> Option<BrightnessSnapshot> {
+        let (i, _) = self.answered.get()?;
+        let m = self.all.get(i)?;
+        if let Some(wait) = self.last_write.get().and_then(|t| WRITE_GAP.checked_sub(t.elapsed())) {
+            std::thread::sleep(wait);
+        }
+        let took = unsafe { SetVCPFeature(m.hPhysicalMonitor, VCP_RESTORE_LUMINANCE_CONTRAST, 1) } != 0;
+        self.last_write.set(Some(std::time::Instant::now()));
+        if !took {
+            return None;
+        }
+        // (a monitor takes a moment to apply a reset before it answers again)
+        std::thread::sleep(RESET_SETTLE);
+        self.read()
     }
 
     /// Sets the monitor that answered the reading, the way it answered, after the gap since the last write.

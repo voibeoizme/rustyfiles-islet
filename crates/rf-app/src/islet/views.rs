@@ -909,7 +909,7 @@ fn music_pill(me: &Island, size: Size, look: Look, now: u64, window: &mut Window
         .items_center()
         .child(art_box(me, art, 7. * k, look, now, false))
         .child(marquee(window, &title, text_w, 13. * k, true, look.text, now.saturating_sub(me.track_since)))
-        .child(bars(k, look.effect, playing, now).ml(px(6. * k)))
+        .child(bars(k, look.effect, playing, me.beat, now).ml(px(6. * k)))
 }
 
 /// A bubble beside the pill (`acts.rs`), round: in the middle the cover for the music, the timer's or the stopwatch's symbol; around
@@ -1222,27 +1222,22 @@ fn art_box(me: &Island, size: f32, radius: f32, look: Look, now: u64, glow: bool
     div().flex_shrink_0().child(pic)
 }
 
-/// The progress bar's fill with the music effect: none / EQ the text colour; Neon the effect colour; Breathe a slow swell of it; Pulse
-/// a quick beat. (The other effects use Neon's until they are made.)
+/// The progress bar's (and the ring's) fill: the effect colour, brighter on the music's beat (Islet's one effect kept).
 fn effect_fill(me: &Island, look: Look) -> Hsla {
-    let wave = |period: f32| ((crate::dock::backdrop::now_ms() as f32 / period).sin() + 1.0) / 2.0;
-    let playing = me.playing();
-    match me.s.effect() {
-        "none" | "eq" => look.text,
-        "breathe" if playing => alpha(look.effect, 0.55 + 0.45 * wave(900.0)),
-        "pulse" if playing => alpha(look.effect, 0.5 + 0.5 * wave(260.0)),
-        _ => look.effect,
-    }
+    if me.playing() { alpha(look.effect, 0.55 + 0.45 * me.beat) } else { look.effect }
 }
 
-/// The "now playing" bars: they move while the music plays and rest low while it is paused.
-fn bars(k: f32, color: Hsla, playing: bool, now: u64) -> Div {
+/// The "now playing" bars: they bounce to the music's beat (the output's level, `beat`) while it plays, each a little differently, and
+/// rest low while it is paused.
+fn bars(k: f32, color: Hsla, playing: bool, beat: f32, now: u64) -> Div {
     const SPEED: [f32; 4] = [5.1, 7.3, 4.2, 6.4];
     const PHASE: [f32; 4] = [0.0, 1.3, 2.1, 0.7];
+    const WEIGHT: [f32; 4] = [0.85, 1.0, 0.7, 0.92];
     let h = 14. * k;
     let mut row = h_flex().h(px(h)).items_end().gap(px(2. * k)).flex_shrink_0();
     for i in 0..4 {
-        let level = if playing { 0.3 + 0.7 * ((now as f32 / 1000.0 * SPEED[i] + PHASE[i]).sin().abs()) } else { 0.25 };
+        let wobble = 0.75 + 0.25 * (now as f32 / 1000.0 * SPEED[i] + PHASE[i]).sin().abs();
+        let level = if playing { 0.22 + 0.78 * (beat * WEIGHT[i] * wobble).clamp(0.0, 1.0) } else { 0.25 };
         row = row.child(div().w(px(3. * k)).h(px(h * level)).rounded(px(1.5 * k)).bg(color));
     }
     row
