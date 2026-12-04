@@ -27,6 +27,7 @@ pub enum Page {
     General,
     Appearance,
     Dock,
+    Islet,
     Desktop,
     Layout,
     Files,
@@ -43,10 +44,11 @@ pub enum Page {
     About,
 }
 
-const PAGES: [(Page, L, &str); 17] = [
+const PAGES: [(Page, L, &str); 18] = [
     (Page::General, L::Settings, "Genel"),
     (Page::Appearance, L::Palette, "Görünüm"),
     (Page::Dock, L::PanelBottom, "Dock"),
+    (Page::Islet, L::PanelTop, "Islet"),
     (Page::Desktop, L::Monitor, "Masaüstü"),
     (Page::Layout, L::LayoutGrid, "Sayfa düzeni"),
     (Page::Files, L::Folder, "Dosyalar ve klasörler"),
@@ -67,7 +69,7 @@ const PAGES: [(Page, L, &str); 17] = [
 /// NOT part of the page name in [`PAGES`], so the search and the translations still know the pages as "Dock" and "Masaüstü".
 fn experimental(page: Page) -> bool {
     // (the Dock and the desktop are no longer experimental since 1.0.7)
-    matches!(page, Page::Ferry)
+    matches!(page, Page::Ferry | Page::Islet)
 }
 
 /// The heading of a page: its name, and "(deneysel)" after it for an experimental page.
@@ -222,6 +224,7 @@ fn build_page(page: Page, p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyEle
             // (the weather-from-position card is part of the page, directly under the weather city's row: `dock_page::page`)
             crate::dock_page::page(p, s, Some(size))
         }
+        Page::Islet => crate::islet::page::page(p, s),
         Page::Desktop => crate::desktop_page::page(p, s),
         Page::Layout => layout(p, s, cx),
         Page::Files => files(p, s, cx),
@@ -4429,7 +4432,8 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
     use crate::installer::State;
     let state = crate::installer::state();
     let text = match &state {
-        State::NotInstalled => t!("Bu kopya kurulum programıyla kurulmadı: güncellemeleri GitHub'dan indirin.").to_string(),
+        // (this personal build has no update source: `installer::manager`)
+        State::NotInstalled => t!("This personal build (rustyfiles + Islet) does not update itself from the original app. New versions come as a .zip.").to_string(),
         State::Idle => t!("Güncellemeler GitHub'dan gelir.").to_string(),
         State::Checking => t!("Denetleniyor…").to_string(),
         State::UpToDate => t!("rustyfiles güncel.").to_string(),
@@ -4439,7 +4443,7 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
         State::Failed(e) => format!("{} {e}", t!("Denetlenemedi:")),
     };
     let control = match state {
-        State::NotInstalled => button("upd-web", p, t!("Sürümler sayfası"), |_, _| open_url(RELEASES_URL)),
+        State::NotInstalled => div().into_any_element(),
         State::Ready(_) => button("upd-restart", p, t!("Yeniden başlat ve güncelle"), |_, _| {
             std::thread::spawn(crate::installer::restart_to_update);
         }),
@@ -4581,7 +4585,7 @@ fn about_wordmark(p: &Palette) -> AnyElement {
 
 fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
     let ver = crate::installer::version_full();
-    let version = format!("{} {ver}", t!("Sürüm:"));
+    let version = format!("{} {ver} + Islet {}", t!("Sürüm:"), crate::islet::VERSION);
     let pp = *p;
     let s = cx.global::<Settings>().clone();
     vec![
@@ -5151,7 +5155,8 @@ mod desktop_page_tests {
     fn the_desktop_page_follows_the_dock_page_and_the_search_finds_every_desktop_setting_on_it() {
         crate::dock_page::while_turkish(|| {
             let at = |pg: Page| PAGES.iter().position(|x| x.0 == pg).unwrap();
-            assert_eq!(at(Page::Desktop), at(Page::Dock) + 1, "the Masaüstü page comes right after Dock");
+            assert_eq!(at(Page::Islet), at(Page::Dock) + 1, "Islet comes right after Dock");
+            assert_eq!(at(Page::Desktop), at(Page::Islet) + 1, "the Masaüstü page comes right after Islet");
             for p in [Palette::light(), Palette::dark()] {
                 for dock_enabled in [false, true] {
                     let s = Settings { dock_enabled, ..Default::default() };
@@ -5171,7 +5176,7 @@ mod desktop_page_tests {
     fn the_experimental_pages_are_marked_and_the_mark_is_not_part_of_their_names() {
         crate::dock_page::while_turkish(|| {
             let exp: Vec<Page> = PAGES.iter().map(|x| x.0).filter(|p| experimental(*p)).collect();
-            assert_eq!(exp, [Page::Ferry], "exactly these (the Dock and the desktop are no longer experimental)");
+            assert_eq!(exp, [Page::Islet, Page::Ferry], "exactly these (the Dock and the desktop are no longer experimental)");
             for (page, _, name) in PAGES {
                 let title = page_title(page, name);
                 if experimental(page) {

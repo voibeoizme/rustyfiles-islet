@@ -1327,6 +1327,8 @@ pub struct Settings {
     /// A request, taken once: the next time rustyfiles' own desktop starts, it takes the icon positions of Windows' desktop again (as the
     /// first start does) and clears this. Off by itself afterwards.
     pub desktop_copy_windows: bool,
+    /// Islet (this personal build): the dynamic island's settings, the `[islet]` table (`islet/settings.rs`).
+    pub islet: crate::islet::settings::IsletSettings,
 
     // ---- Ferry (sending files to rustyfiles on the network's other devices; Settings -> "Ferry"; crates/rf-nearby and ferry.rs)
     /// Ferry runs in the main process (off by default: it listens on a network port, and Windows' firewall may ask about that).
@@ -1656,6 +1658,7 @@ impl Default for Settings {
             desktop_show_icons: Default::default(),
             desktop_corner_radius: 0,
             desktop_copy_windows: false,
+            islet: Default::default(),
             ferry_enabled: false,
             ferry_visibility: FerryVisibility::Trusted,
             ferry_name: String::new(),

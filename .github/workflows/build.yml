@@ -1,0 +1,44 @@
+name: Build (rustyfiles + Islet)
+
+# The personal build: on every push to main and by hand. Tests of rf-app first (the Settings and Islet tests are there), then the
+# release build, packed as a portable .zip (a `.portable` file next to `current\`, so the settings stay in `data\` beside it and never
+# mix with an installed rustyfiles), with the Vietnamese changelog.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 50
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test rf-app
+        run: cargo test -p rf-app
+      - name: Release build
+        run: cargo build --release -p rf-app -p rf-dialog -p rf-shellguard
+      - name: Pack
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path crates/rf-app/src/islet/mod.rs -Pattern 'VERSION: &str = "([^"]+)"').Matches[0].Groups[1].Value
+          $name = "Rustyfiles-Islet-$ver"
+          New-Item -ItemType Directory "$name/current" -Force | Out-Null
+          Copy-Item target/release/rustyfiles.exe, target/release/directlook.exe, target/release/rustyfiles-shellguard.exe, target/release/rustyfiles_dialog.dll, LICENSE "$name/current"
+          New-Item -ItemType File "$name/.portable" | Out-Null
+          Copy-Item packaging-islet/CHANGELOG.md, packaging-islet/GHI-CHU.md, "packaging-islet/Mo Rustyfiles.bat" $name
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          "NAME=$name" | Out-File -Append $env:GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: ${{ env.NAME }}.zip
+          if-no-files-found: error

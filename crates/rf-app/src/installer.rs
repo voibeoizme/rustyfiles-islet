@@ -11,6 +11,8 @@ use velopack::sources::GithubSource;
 use velopack::{UpdateCheck, UpdateInfo, UpdateManager, VelopackApp};
 
 pub const REPO: &str = "https://github.com/gelenmedya/rustyfiles";
+/// Off in this personal build (see [`manager`]).
+const UPDATES_FROM_UPSTREAM: bool = false;
 /// AppUserModelID of the installed app (Velopack names shortcuts "velopack.<pack id>").
 pub const APP_ID: &str = "velopack.rustyfiles";
 
@@ -242,6 +244,11 @@ pub fn takes_betas(switch_on: bool, this_version: &str) -> bool {
 }
 
 fn manager() -> Option<UpdateManager> {
+    // This personal build (rustyfiles + Islet) never updates from the original app's releases: an update from there would replace it
+    // with a copy without Islet. So there is no update source at all, and every copy runs as "not installed by Setup".
+    if !UPDATES_FROM_UPSTREAM {
+        return None;
+    }
     let betas = takes_betas(BETAS.load(std::sync::atomic::Ordering::Relaxed), env!("CARGO_PKG_VERSION"));
     UpdateManager::new(GithubSource::new(REPO, None, betas), None, None).ok()
 }

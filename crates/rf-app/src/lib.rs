@@ -29,6 +29,8 @@ mod disk_usage;
 pub mod dock;
 mod desktop_page;
 mod dock_page;
+// Islet (this personal build): the dynamic island, Settings › Islet
+mod islet;
 mod fluent_menu;
 mod flyout;
 mod glass;
@@ -1055,6 +1057,7 @@ pub fn main() {
                     "general" => settings_view::Page::General,
                     "appearance" => settings_view::Page::Appearance,
                     "dock" => settings_view::Page::Dock,
+                    "islet" => settings_view::Page::Islet,
                     "filetypes" => settings_view::Page::FileTypes,
                     "hypersearch" => settings_view::Page::Search,
                     "advanced" => settings_view::Page::Advanced,
