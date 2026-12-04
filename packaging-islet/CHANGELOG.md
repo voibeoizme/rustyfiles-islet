@@ -2,6 +2,12 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.6.1 (04/12/2026), trên rustyfiles 1.1.0
+
+- **Đảo to giờ có đủ chức năng khi đang phát nhạc:** bấm vào đảo lần 2 (khi có nhạc) mở đảo to với 4 tab **Nhạc / Đồng hồ / Clipboard / Ghi chú**. Đảo mở sẵn ở tab Nhạc (ảnh bìa, nút điều khiển, lời bài hát, thanh tiến độ kéo được). Các tab còn lại giống thẻ đồng hồ, dùng được hết trong lúc nhạc vẫn chạy.
+- Đang viết ghi chú trên đảo to thì bấm vào đảo không làm đảo thu lại.
+- Nhạc tắt khi đang mở tab Đồng hồ, Clipboard hoặc Ghi chú trên đảo to thì đảo chuyển sang thẻ đồng hồ và giữ nguyên tab đó, không đóng mất.
+
 ## Islet 0.6.0 (04/12/2026), trên rustyfiles 1.1.0
 
 Giai đoạn 5: clipboard, dán nhanh và ghi chú.

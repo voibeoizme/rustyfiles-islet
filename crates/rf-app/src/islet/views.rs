@@ -107,7 +107,7 @@ fn content(me: &mut Island, view: View, f: Size, g: [f32; 4], a: f32, current: b
         View::Rest if me.copied_at != 0 && now.saturating_sub(me.copied_at) < 1500 => copied_pill(me, look),
         View::Rest if me.has_music() => music_pill(me, size, look, now, window),
         View::Rest => time_pill(me, size, look, now),
-        View::Clock => hub(me, size, look, now, cx),
+        View::Clock => hub(me, View::Clock, size, look, now, window, cx),
         View::Paste => paste_card(me, size, look, cx),
         View::Notice => notice(me, size, look, now, cx),
         View::Share => share_card(me, size, look, cx),
@@ -121,10 +121,10 @@ fn content(me: &mut Island, view: View, f: Size, g: [f32; 4], a: f32, current: b
         }
         View::Big => {
             let pad = 20. * k;
-            if current {
+            if current && me.tab == Tab::Music {
                 me.bar = Some((g[0] + left + pad, size.w - 2. * pad));
             }
-            big(me, size, pad, look, now, window, cx)
+            hub(me, View::Big, size, look, now, window, cx)
         }
     };
     div().absolute().left(px(left)).top(px(0.)).w(px(size.w)).h(px(size.h)).opacity(a).child(inner)
@@ -306,11 +306,16 @@ fn copied_pill(me: &Island, look: Look) -> Div {
 }
 
 /// The clock card with its tabs: the clock, the clipboard's history, the notes.
-fn hub(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island>) -> Div {
+#[allow(clippy::too_many_arguments)]
+fn hub(me: &Island, view: View, size: Size, look: Look, now: u64, window: &mut Window, cx: &mut Context<Island>) -> Div {
     let k = me.k;
     let tabs_h = 40. * k;
     let mut tabs = h_flex().w(px(size.w)).h(px(tabs_h)).pt(px(12. * k)).px(px(20. * k)).gap(px(6. * k)).items_center();
-    for (i, (tab, label, icon)) in [(Tab::Clock, t!("Clock"), L::AlarmClock), (Tab::Clipboard, t!("Clipboard"), L::ClipboardList), (Tab::Notes, t!("Notes"), L::StickyNote)].into_iter().enumerate() {
+    let mut list = vec![(Tab::Clock, t!("Clock"), L::AlarmClock), (Tab::Clipboard, t!("Clipboard"), L::ClipboardList), (Tab::Notes, t!("Notes"), L::StickyNote)];
+    if view == View::Big {
+        list.insert(0, (Tab::Music, t!("Music"), L::Music));
+    }
+    for (i, (tab, label, icon)) in list.into_iter().enumerate() {
         let on = me.tab == tab;
         tabs = tabs.child(
             h_flex()
@@ -336,7 +341,8 @@ fn hub(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island>) 
     }
     let body = Size { h: size.h - tabs_h, ..size };
     let inner = match me.tab {
-        Tab::Clock => clock_card(me, body, look, now, cx),
+        Tab::Music if view == View::Big => big(me, body, 20. * k, look, now, window, cx),
+        Tab::Music | Tab::Clock => clock_card(me, body, look, now, cx),
         Tab::Clipboard => clipboard_tab(me, body, look, cx),
         Tab::Notes => notes_tab(me, body, look, cx),
     };
@@ -928,11 +934,12 @@ fn big(me: &Island, size: Size, pad: f32, look: Look, now: u64, window: &mut Win
                 .child(button("islet-big-play", if m.playing { L::Pause } else { L::Play }, b, m.can_toggle, look, cx, |me, _| me.transport(Transport::PlayPause)))
                 .child(button("islet-big-next", L::SkipForward, b, m.can_next, look, cx, |me, _| me.transport(Transport::Next))),
         );
-    let lyric_h = size.h - 2. * pad - art - 12. * k - 34. * k;
+    // (under the tabs: half the padding on top)
+    let lyric_h = size.h - 1.5 * pad - art - 12. * k - 34. * k;
     v_flex()
         .size_full()
         .px(px(pad))
-        .pt(px(pad))
+        .pt(px(pad * 0.5))
         .child(head)
         .child(lyrics_view(me, iw, lyric_h, look))
         .child(progress(me, iw, look, cx))

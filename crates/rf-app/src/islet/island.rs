@@ -60,7 +60,7 @@ pub(super) enum View {
     Clock,
     /// The player (the first click while music plays).
     Player,
-    /// The big island with the lyrics (the second click).
+    /// The big island (the second click while music plays): the music with the lyrics, and the clock card's tabs beside it.
     Big,
     /// A notice: the timer ran out, or a battery is low.
     Notice,
@@ -75,6 +75,8 @@ pub(super) enum View {
 /// The clock card's tabs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tab {
+    /// The music and its lyrics (the big island only).
+    Music,
     Clock,
     Clipboard,
     Notes,
@@ -249,8 +251,14 @@ impl Island {
 
     /// Turns to `view` from wherever the island is now (a click in the middle of a move turns it around without a jump).
     fn go(&mut self, view: View, cx: &mut Context<Self>) {
-        if view != View::Clock && self.editing.is_some() {
+        if !matches!(view, View::Clock | View::Big) && self.editing.is_some() {
             self.close_note(cx);
+        }
+        // the big island opens on the music; the clock card has no music tab
+        if view == View::Big && self.view == View::Player {
+            self.tab = Tab::Music;
+        } else if view == View::Clock && self.tab == Tab::Music {
+            self.tab = Tab::Clock;
         }
         if view != View::Paste {
             self.paste_at = None;
@@ -286,7 +294,7 @@ impl Island {
             View::Rest => View::Clock,
             View::Player => View::Big,
             // (a note being written stays open on a click)
-            View::Clock if self.editing.is_some() => View::Clock,
+            View::Clock | View::Big if self.editing.is_some() => self.view,
             View::Clock | View::Big | View::Notice | View::Paste => View::Rest,
             // (an offer waits for its buttons; a send goes on)
             View::Offer => View::Offer,
@@ -1079,7 +1087,10 @@ impl Island {
                 }
                 self.snap = snap;
                 self.want_lyrics(cx);
-                if !self.has_music() && matches!(self.view, View::Player | View::Big) {
+                if !self.has_music() && self.view == View::Big && self.tab != Tab::Music {
+                    // (the music stopped while another tab is open: that tab stays, on the clock card)
+                    self.go(View::Clock, cx);
+                } else if !self.has_music() && matches!(self.view, View::Player | View::Big) {
                     self.go(View::Rest, cx);
                 } else {
                     self.retarget(cx);
@@ -1189,7 +1200,7 @@ impl Island {
         }
         let share_holds = match self.view {
             View::Offer => true,
-            View::Clock => self.editing.is_some(),
+            View::Clock | View::Big => self.editing.is_some(),
             View::Share => self.outgoing.as_ref().is_none_or(|o| o.to.is_some() || o.files.is_empty()),
             _ => false,
         };
@@ -1241,6 +1252,9 @@ impl Island {
             self.want_lyrics(cx);
         }
         if !self.has_music() && matches!(self.view, View::Player | View::Big) {
+            if self.editing.is_some() {
+                self.close_note(cx);
+            }
             self.view = View::Rest;
         }
         self.start_batteries();
