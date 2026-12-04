@@ -12,6 +12,9 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
@@ -37,8 +40,23 @@ jobs:
           Copy-Item packaging-islet/CHANGELOG.md, packaging-islet/GHI-CHU.md, "packaging-islet/Mo Rustyfiles.bat" $name
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           "NAME=$name" | Out-File -Append $env:GITHUB_ENV
+          "VER=$ver" | Out-File -Append $env:GITHUB_ENV
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.NAME }}
           path: ${{ env.NAME }}.zip
           if-no-files-found: error
+      # A release per Islet version holds the .zip too (a release asset downloads from github.com; the build's artifact is only a
+      # fallback). Building the same version again replaces the file.
+      - name: Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "islet-v$env:VER"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag "$env:NAME.zip" --clobber
+          } else {
+            gh release create $tag "$env:NAME.zip" --target $env:GITHUB_SHA --prerelease --title "Rustyfiles + Islet $env:VER" --notes-file packaging-islet/CHANGELOG.md
+          }
