@@ -53,10 +53,13 @@ pub(super) struct NoteWindow {
     /// Cancel was chosen: closing writes nothing.
     cancelled: bool,
     _subs: Vec<Subscription>,
+    /// The folders (id, name), as the island had them; the window never reads the island while it draws (the island may be in the
+    /// middle of an update then, and reading it would end the process).
+    folders: Vec<(u64, String)>,
 }
 
 /// Opens note `id` (`note`: what it holds now; `None` for a new one) in a window of its own.
-pub(super) fn open(island: WeakEntity<Island>, id: u64, note: Option<Note>, cx: &mut App) -> Option<AnyWindowHandle> {
+pub(super) fn open(island: WeakEntity<Island>, id: u64, note: Option<Note>, folders: Vec<(u64, String)>, cx: &mut App) -> Option<AnyWindowHandle> {
     let (w, h) = (px(500.), px(640.));
     let bounds = match cx.primary_display().map(|d| d.bounds()) {
         Some(d) => Bounds::new(point(d.origin.x + (d.size.width - w) / 2., d.origin.y + (d.size.height - h) / 2.), size(w, h)),
@@ -71,8 +74,11 @@ pub(super) fn open(island: WeakEntity<Island>, id: u64, note: Option<Note>, cx: 
         show: true,
         ..Default::default()
     };
-    match gpui_kit::open_window(opts, cx, move |window, cx| cx.new(|cx| NoteWindow::new(island, id, note, window, cx))) {
-        Ok((handle, _)) => Some(handle),
+    match gpui_kit::open_window(opts, cx, move |window, cx| cx.new(|cx| NoteWindow::new(island, id, note, folders, window, cx))) {
+        Ok((handle, _)) => {
+            super::raise(handle, cx);
+            Some(handle)
+        }
         Err(e) => {
             log::warn!("islet: cannot open the note window: {e:#}");
             None
@@ -97,7 +103,7 @@ fn rand_tail() -> u16 {
 }
 
 impl NoteWindow {
-    fn new(island: WeakEntity<Island>, id: u64, note: Option<Note>, window: &mut Window, cx: &mut Context<Self>) -> NoteWindow {
+    fn new(island: WeakEntity<Island>, id: u64, note: Option<Note>, folders: Vec<(u64, String)>, window: &mut Window, cx: &mut Context<Self>) -> NoteWindow {
         let note = note.unwrap_or_else(|| Note::blank(id, 0));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Title")).default_value(note.title.clone()));
         let body = cx.new(|cx| {
@@ -142,6 +148,7 @@ impl NoteWindow {
             preview: false,
             cancelled: false,
             _subs: subs,
+            folders,
         };
         for c in &note.checklist {
             me.push_check(c.done, &c.text, window, cx);
@@ -240,12 +247,20 @@ impl NoteWindow {
 
     // ---- folders
 
+    /// The folders again from the island (after this window changed them: never while drawing).
+    fn refresh_folders(&mut self, cx: &mut Context<Self>) {
+        if let Ok(f) = self.island.update(cx, |isl, _| isl.folder_names()) {
+            self.folders = f;
+        }
+    }
+
     fn start_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let st = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Folder name")));
         self._subs.push(cx.subscribe_in(&st, window, |me, st, e: &InputEvent, _, cx| {
             if let InputEvent::PressEnter { .. } = e {
                 let name = st.read(cx).value().to_string();
                 let made = me.island.update(cx, |isl, cx| isl.folder_add(&name, cx)).ok().flatten();
+                me.refresh_folders(cx);
                 if made.is_some() {
                     me.folder = made;
                 }
@@ -446,7 +461,7 @@ impl Render for NoteWindow {
         );
 
         // the folder: none, or one of the folders (a right click on one removes it), or a new one
-        let folders: Vec<(u64, String)> = self.island.upgrade().map(|i| i.read(cx).folders.list.iter().map(|f| (f.id, f.name.clone())).collect()).unwrap_or_default();
+        let folders = self.folders.clone();
         let mut folder_row = h_flex().flex_wrap().gap(px(6.)).items_center().child(pill(("note-folder-none", 0), t!("General").to_string(), self.folder.is_none()).on_click(cx.listener(|me, _, _, cx| {
             me.folder = None;
             cx.notify();
@@ -463,6 +478,7 @@ impl Render for NoteWindow {
                         MouseButton::Right,
                         cx.listener(move |me, _, _, cx| {
                             let _ = me.island.update(cx, |isl, cx| isl.folder_remove(id, cx));
+                            me.refresh_folders(cx);
                             if me.folder == Some(id) {
                                 me.folder = None;
                             }

@@ -888,7 +888,8 @@ impl Island {
     /// The screenshot's mark-up window.
     pub(super) fn edit_shot(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         let me = cx.entity().downgrade();
-        super::shot_window::open(me, path, cx);
+        // (opened once this update is over, like a note's window)
+        cx.defer(move |cx| super::shot_window::open(me, path, cx));
         self.dismiss_notice(cx);
     }
 
@@ -1427,10 +1428,15 @@ impl Island {
         }
         let id = id.unwrap_or_else(|| self.notebook.notes.iter().map(|n| n.id).chain(self.note_windows.iter().map(|(n, _)| *n)).max().unwrap_or(0) + 1);
         let note = self.notebook.get(id).cloned();
+        let folders = self.folder_names();
         rf_win::look::win::allow_any_foreground();
-        if let Some(h) = super::note_window::open(cx.entity().downgrade(), id, note, cx) {
-            self.note_windows.push((id, h));
-        }
+        // (opened once this update is over: Windows draws a new window at once, and its first frame must not find the island locked)
+        let me = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            if let Some(h) = super::note_window::open(me.clone(), id, note, folders, cx) {
+                let _ = me.update(cx, |isl, _| isl.note_windows.push((id, h)));
+            }
+        });
         let v = self.rest_view();
         self.go(v, cx);
     }
@@ -1449,6 +1455,11 @@ impl Island {
     // ---- folders (the notes' and the pinned clips')
 
     /// A new folder (or the one of that name); its id.
+    /// The folders (id, name), for a note window.
+    pub(super) fn folder_names(&self) -> Vec<(u64, String)> {
+        self.folders.list.iter().map(|f| (f.id, f.name.clone())).collect()
+    }
+
     pub(super) fn folder_add(&mut self, name: &str, cx: &mut Context<Self>) -> Option<u64> {
         let id = self.folders.add(name)?;
         self.save_folders();

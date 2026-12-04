@@ -15,7 +15,7 @@
 //! and quick paste (hold the middle button; `rf_win::quickpaste`).
 
 /// The Islet part's own version (3 numbers; the 2nd and 3rd go up to 10, then carry: 0.1.10 -> 0.2.0).
-pub(crate) const VERSION: &str = "0.9.0";
+pub(crate) const VERSION: &str = "0.9.1";
 
 pub(crate) mod acts;
 pub(crate) mod room;
@@ -38,3 +38,23 @@ pub(crate) mod shape;
 pub(crate) mod share;
 mod views;
 pub(crate) mod settings;
+
+/// Brings a window just opened from the island to the front of every app, with the keyboard. The island never takes the foreground,
+/// so Windows' foreground lock would often leave the new window under the app in use: on top of all for a second (it shows above
+/// whatever is in front), the foreground taken the sure way, then an ordinary window again.
+pub(crate) fn raise(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_kit::App) {
+    let Ok(hwnd) = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)) else {
+        return;
+    };
+    if hwnd == 0 {
+        return;
+    }
+    rf_win::look::win::allow_any_foreground();
+    let _ = rf_win::window::set_topmost(hwnd, true);
+    rf_win::window::bring_to_front(hwnd);
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_millis(1000)).await;
+        let _ = rf_win::window::set_topmost(hwnd, false);
+    })
+    .detach();
+}

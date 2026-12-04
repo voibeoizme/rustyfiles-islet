@@ -26,6 +26,11 @@ enum Tool {
 /// The colours (0xRRGGBB): red, yellow, green, blue, white, black.
 const COLORS: [u32; 6] = [0xFF3B30, 0xFFCC00, 0x34C759, 0x0A84FF, 0xFFFFFF, 0x1C1C1E];
 const BAR_H: f32 = 52.;
+/// Window widths (logical px) at which the bar is whole; below `BAR_FULL` Copy and Save lose their words, below `BAR_SMALL` the six
+/// colours become one (a click takes the next); `BAR_MIN` is as narrow as the window gets, all buttons still in it.
+const BAR_FULL: f32 = 720.;
+const BAR_SMALL: f32 = 600.;
+const BAR_MIN: f32 = 470.;
 const PAD: f32 = 16.;
 
 pub(super) struct ShotWindow {
@@ -58,7 +63,7 @@ pub(super) fn open(island: WeakEntity<Island>, path: PathBuf, cx: &mut App) {
     // a window that fits the picture, at most most of the screen
     let (sw, sh) = cx.primary_display().map(|d| (f32::from(d.bounds().size.width), f32::from(d.bounds().size.height))).unwrap_or((1280., 800.));
     let scale = ((sw * 0.8 - 2. * PAD) / pw as f32).min((sh * 0.8 - BAR_H - 2. * PAD) / ph as f32).min(1.0);
-    let (w, h) = ((pw as f32 * scale + 2. * PAD).max(560.), (ph as f32 * scale + BAR_H + 2. * PAD).max(320.));
+    let (w, h) = ((pw as f32 * scale + 2. * PAD).max(BAR_FULL), (ph as f32 * scale + BAR_H + 2. * PAD).max(320.));
     let bounds = match cx.primary_display().map(|d| d.bounds()) {
         Some(d) => Bounds::new(point(d.origin.x + (d.size.width - px(w)) / 2., d.origin.y + (d.size.height - px(h)) / 2.), size(px(w), px(h))),
         None => Bounds::new(point(px(100.), px(100.)), size(px(w), px(h))),
@@ -66,7 +71,7 @@ pub(super) fn open(island: WeakEntity<Island>, path: PathBuf, cx: &mut App) {
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions { title: Some(t!("Mark up the screenshot").into()), ..Default::default() }),
-        window_min_size: Some(size(px(520.), px(300.))),
+        window_min_size: Some(size(px(BAR_MIN), px(300.))),
         focus: true,
         show: true,
         ..Default::default()
@@ -74,8 +79,9 @@ pub(super) fn open(island: WeakEntity<Island>, path: PathBuf, cx: &mut App) {
     let r = gpui_kit::open_window(opts, cx, move |_, cx| {
         cx.new(|_| ShotWindow { island, path, w: pw as f32, h: ph as f32, tool: Tool::Pen, color: 0, marks: Vec::new(), drawing: None, said: None })
     });
-    if let Err(e) = r {
-        log::warn!("islet: the mark-up window did not open: {e:#}");
+    match r {
+        Ok((handle, _)) => super::raise(handle, cx),
+        Err(e) => log::warn!("islet: the mark-up window did not open: {e:#}"),
     }
 }
 
@@ -291,11 +297,18 @@ impl Render for ShotWindow {
                     }),
                 )
         };
+        let vw = f32::from(window.viewport_size().width);
+        let words = vw >= BAR_FULL;
+        let one_colour = vw < BAR_SMALL;
         let action = |id: &'static str, icon: L, label: String, main: bool, cx: &mut Context<Self>, on: fn(&mut ShotWindow, &mut Context<ShotWindow>)| {
+            // without its word (a narrow window) but for Send; the word as a tooltip then
+            let words = words || main;
+            let tip = label.clone();
             h_flex()
                 .id(id)
                 .h(px(32.))
-                .px(px(12.))
+                .px(px(if words { 12. } else { 9. }))
+                .when(!words, |d| d.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
                 .gap(px(6.))
                 .items_center()
                 .rounded(theme::RADIUS)
@@ -305,12 +318,17 @@ impl Render for ShotWindow {
                 .when(!main, |d| d.bg(p.hover).text_color(p.text))
                 .hover(|s| s.opacity(0.85))
                 .child(Icon::new(icon).size(px(15.)))
-                .child(label)
+                .when(words, |d| d.child(label))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |w, _, _, cx| on(w, cx)))
         };
         let mut swatches = h_flex().gap(px(6.)).items_center();
         for (i, c) in COLORS.iter().enumerate() {
+            if one_colour && i != self.color {
+                continue;
+            }
             let on = self.color == i;
+            // one colour shown: a click takes the next
+            let pick = if one_colour { (i + 1) % COLORS.len() } else { i };
             swatches = swatches.child(
                 div()
                     .id(("shot-color", i))
@@ -319,11 +337,12 @@ impl Render for ShotWindow {
                     .bg(gpui::rgb(*c))
                     .border_2()
                     .border_color(if on { p.accent } else { p.border })
+                    .when(one_colour, |d| d.tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Next colour").to_string()).build(window, cx)))
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |w, _, _, cx| {
-                            w.color = i;
+                            w.color = pick;
                             cx.notify();
                         }),
                     ),
@@ -342,9 +361,9 @@ impl Render for ShotWindow {
             .child(tool_btn("shot-arrow", L::MoveUpRight, Tool::Arrow, t!("Arrow").to_string(), cx))
             .child(tool_btn("shot-box", L::Square, Tool::Box, t!("Box").to_string(), cx))
             .child(tool_btn("shot-text", L::Type, Tool::Text, t!("Text").to_string(), cx))
-            .child(div().w(px(10.)))
+            .child(div().w(px(if one_colour { 4. } else { 10. })))
             .child(swatches)
-            .child(div().w(px(10.)))
+            .child(div().w(px(if one_colour { 4. } else { 10. })))
             .child(
                 div()
                     .id("shot-undo")
@@ -362,7 +381,7 @@ impl Render for ShotWindow {
                     ),
             )
             .child(div().flex_1())
-            .when_some(self.said.clone(), |d, said| d.child(div().text_size(px(12.)).text_color(p.text_secondary).mr(px(6.)).child(said)))
+            .when_some(self.said.clone().filter(|_| words), |d, said| d.child(div().text_size(px(12.)).text_color(p.text_secondary).mr(px(6.)).child(said)))
             .child(action("shot-copy", L::Copy, t!("Copy").to_string(), false, cx, |w, cx| w.copy(cx)))
             .child(action("shot-save", L::Save, t!("Save").to_string(), false, cx, |w, cx| w.save(false, cx)))
             .child(action("shot-send", L::Send, t!("Send").to_string(), true, cx, |w, cx| w.save(true, cx)));

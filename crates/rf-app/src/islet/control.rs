@@ -131,6 +131,7 @@ pub fn sync_process(s: &Settings) {
         return;
     }
     let _one_at_a_time = BUSY.lock().unwrap_or_else(|p| p.into_inner());
+    WANTED.store(s.islet.enabled, std::sync::atomic::Ordering::Relaxed);
     let mut running = is_running();
     if !running {
         let started = TOLD.lock().unwrap_or_else(|p| p.into_inner()).started;
@@ -216,13 +217,60 @@ pub fn stop_now() -> bool {
     rf_win::single_instance::send_to(APP, "stop")
 }
 
-/// At the start of the main rustyfiles: starts the island when the switch is on (off the UI thread).
+/// The switch, as last brought in line (`sync_process`).
+static WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// At most this many restarts of an island that ended by itself, in [`RESTART_WINDOW`] (an island that ends at every start is left
+/// alone after that, until the switch is turned off and on).
+const RESTARTS: usize = 3;
+const RESTART_WINDOW: Duration = Duration::from_secs(120);
+
+/// Whether an island that ended by itself may be started again now, given the restarts before (and keeps this one).
+pub fn may_restart(before: &mut Vec<Instant>, now: Instant) -> bool {
+    before.retain(|t| now.saturating_duration_since(*t) < RESTART_WINDOW);
+    if before.len() >= RESTARTS {
+        return false;
+    }
+    before.push(now);
+    true
+}
+
+/// At the start of the main rustyfiles: starts the island when the switch is on (off the UI thread), and starts it again if it ends
+/// by itself while the switch is on (a crash: the user no longer turns the switch off and on to get it back).
 pub fn start_if_wanted(s: &Settings) {
-    if !s.islet.enabled || crate::background::side_process() || disabled_by_environment() {
+    if crate::background::side_process() || disabled_by_environment() {
         return;
     }
+    WANTED.store(s.islet.enabled, std::sync::atomic::Ordering::Relaxed);
     let s = s.clone();
-    std::thread::spawn(move || sync_process(&s));
+    std::thread::Builder::new()
+        .name("islet-watch".into())
+        .spawn(move || {
+            if s.islet.enabled {
+                sync_process(&s);
+            }
+            let mut restarts = Vec::new();
+            loop {
+                std::thread::sleep(Duration::from_secs(3));
+                if !WANTED.load(std::sync::atomic::Ordering::Relaxed) {
+                    continue;
+                }
+                let _one_at_a_time = BUSY.lock().unwrap_or_else(|p| p.into_inner());
+                let started = TOLD.lock().unwrap_or_else(|p| p.into_inner()).started;
+                if !WANTED.load(std::sync::atomic::Ordering::Relaxed) || is_running() || may_still_be_starting(started, Instant::now()) {
+                    continue;
+                }
+                if !may_restart(&mut restarts, Instant::now()) {
+                    continue;
+                }
+                log::warn!("islet: the island ended by itself; starting it again");
+                match start_process() {
+                    Ok(()) => TOLD.lock().unwrap_or_else(|p| p.into_inner()).started = Some(Instant::now()),
+                    Err(e) => log::warn!("islet: cannot start: {e}"),
+                }
+            }
+        })
+        .ok();
 }
 
 /// Takes the island's single-instance place. `None`: an island is already running and this process should end.
@@ -249,6 +297,17 @@ mod tests {
         assert_eq!(parse_command(" reload"), Command::Reload);
         assert_eq!(parse_command("ping"), Command::Nothing);
         assert_eq!(parse_command("hello"), Command::Nothing);
+    }
+
+    #[test]
+    fn a_crashing_island_is_restarted_only_a_few_times() {
+        let t0 = Instant::now();
+        let mut v = Vec::new();
+        assert!(may_restart(&mut v, t0));
+        assert!(may_restart(&mut v, t0 + Duration::from_secs(5)));
+        assert!(may_restart(&mut v, t0 + Duration::from_secs(10)));
+        assert!(!may_restart(&mut v, t0 + Duration::from_secs(15)), "a fourth time in two minutes: left alone");
+        assert!(may_restart(&mut v, t0 + Duration::from_secs(200)), "later again");
     }
 
     #[test]
