@@ -7,6 +7,10 @@ Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfil
 Gộp 0.6.2, 0.7.0 và 0.8.0 vào một bản.
 
 - **Độ sáng màn hình về mặc định:** trong bảng điều khiển của Dock, bấm đúp vào thanh độ sáng (hoặc icon mặt trời / số màn hình bên trái) thì màn hình về độ sáng mặc định. Màn hình rời được yêu cầu khôi phục độ sáng gốc của nhà máy (giống mục Reset trong menu của màn hình; lệnh này khôi phục cả độ tương phản). Màn hình không hỗ trợ lệnh đó, và màn hình laptop, sẽ về mức lúc Rustyfiles đọc lần đầu khi mở bảng điều khiển.
+- **Nhường chỗ cho cửa sổ khác** (Cài đặt › Islet): bật lên thì khi một cửa sổ chạm vào chỗ của đảo (ví dụ cửa sổ phóng to), đảo thu gọn lên mép màn hình. Đưa chuột lên sát mép trên một chút là đảo hiện lại, rời chuột đi thì nó lại thu.
+- **Ẩn đảo khi chụp/quay màn hình:** tắt mục "Hiện đảo trong ảnh chụp và video quay màn hình" thì đảo và bong bóng không xuất hiện trong ảnh chụp, video quay và khi chia sẻ màn hình (Teams, Zoom, Meet...). Bạn vẫn thấy đảo bình thường trên màn hình.
+- **Đảo nhớ vị trí:** kéo đảo sang một bên rồi thì lần sau mở lại đảo vẫn đứng ở chỗ đó.
+- **Esc để thu đảo:** khi đảo đang mở thẻ (sau khi bấm vào), nhấn Esc là đảo thu về viên. Đang viết ghi chú thì Esc lưu và đóng ghi chú trước. Đảo thu lại thì bàn phím trả về cửa sổ bạn đang dùng.
 - **Cột nhạc nhún theo nhịp:** cột nhạc trên đảo và màu hiệu ứng nhún theo âm lượng thật của bài đang phát. Bỏ mục chọn hiệu ứng nhạc trong cài đặt.
 
 - **Icon ở khay hệ thống (góc phải thanh taskbar):** khi đảo đang chạy sẽ có icon "Rustyfiles Islet". Bấm vào icon để mở Rustyfiles. Chuột phải có các mục **Mở Rustyfiles**, **Cài đặt Islet** và **Thoát**. Thoát sẽ tắt hết: cửa sổ Rustyfiles, Dock và đảo. Nếu bạn đã bật chế độ chạy nền của Rustyfiles (khi đó Rustyfiles có icon riêng ở khay) thì icon của đảo tự ẩn đi, để khay chỉ còn một icon.

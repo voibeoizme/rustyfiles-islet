@@ -140,7 +140,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             Island,
             L::Minimize2,
             t!("Make way for other windows"),
-            t!("The island steps aside under a full-screen app, a game or a video."),
+            t!("When a window reaches the island (a maximised one, say), the island tucks itself up the edge of the screen. Rest the pointer on the top edge to bring it back."),
             Switch(|s| s.islet.yield_to_windows, |s, v| s.islet.yield_to_windows = v),
         ),
         e(

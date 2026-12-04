@@ -138,7 +138,11 @@ pub struct Island {
     press: Option<Press>,
     /// The pointer left the open card at this time (closes it after a moment).
     away_since: Option<u64>,
+    /// A full-screen program is in front on the island's monitor: the island is not shown.
     hidden: bool,
+    /// Tucked away for a window in front that reaches its place (Settings › Islet › "Step aside for other windows": `room.rs`).
+    tucked: bool,
+    room: super::room::Room,
     pub(super) time: String,
     pub(super) date: String,
     /// What the window's region was last made of (sent only when it changes).
@@ -304,7 +308,7 @@ impl Island {
         if self.bubbles.is_empty() {
             return;
         }
-        let show = self.view == View::Rest && !self.hidden;
+        let show = self.view == View::Rest && !self.hidden && !self.tucked;
         let sizes: Vec<(f32, f32)> = if show { (0..acts::MAX_BUBBLES).filter_map(|i| self.bubble_at(i, now)).map(|(_, s)| (s.w, s.h)).collect() } else { Vec::new() };
         let d = self.dev;
         let g = shape::in_window(f, self.k);
@@ -381,6 +385,9 @@ impl Island {
         self.away_since = None;
         self.devices_open = false;
         self.seeking = None;
+        if view == View::Rest {
+            self.give_keyboard_back();
+        }
         cx.notify();
     }
 
@@ -492,6 +499,7 @@ impl Island {
                 self.offset = snapped;
                 self.place();
             }
+            self.save_place();
         } else if self.devices_open {
             // a click beside the list closes it
             self.devices_open = false;
@@ -504,6 +512,9 @@ impl Island {
         } else {
             let next = self.next_view();
             if next != self.view {
+                if next != View::Rest {
+                    self.take_keyboard();
+                }
                 self.go(next, cx);
             }
         }
@@ -834,8 +845,7 @@ impl Island {
             st.set_value(text, window, cx);
             st
         });
-        self.front_before = rf_win::window::foreground();
-        rf_win::window::bring_to_front_quietly(self.hwnd);
+        self.take_keyboard();
         state.update(cx, |st, cx| st.focus(window, cx));
         self.editing = Some((id, state));
         self.away_since = None;
@@ -848,10 +858,7 @@ impl Island {
         let text = state.read(cx).value().to_string();
         self.notebook.set(id, &text, chrono::Utc::now().timestamp_millis());
         self.save_notes();
-        if self.front_before != 0 && self.front_before != self.hwnd {
-            rf_win::dock::panel::give_back(self.front_before);
-        }
-        self.front_before = 0;
+        // (the keyboard stays while the card is open: it goes back when the island rests)
         cx.notify();
     }
 
@@ -900,10 +907,6 @@ impl Island {
             self.editing = None;
             self.notebook.remove(id);
             self.save_notes();
-            if self.front_before != 0 && self.front_before != self.hwnd {
-                rf_win::dock::panel::give_back(self.front_before);
-            }
-            self.front_before = 0;
         }
         cx.notify();
     }
@@ -1348,12 +1351,19 @@ impl Island {
             cx.notify();
         }
         let full = rf_win::dock::fullscreen::on_monitor(self.mon.rect);
-        if full != self.hidden {
+        let tucked = !full && self.tucks(now);
+        if full != self.hidden || tucked != self.tucked {
+            let was_out = !self.hidden && !self.tucked;
             self.hidden = full;
-            island::set_visible(self.hwnd, !full);
+            self.tucked = tucked;
+            let out = !full && !tucked;
+            if out != was_out {
+                island::set_visible(self.hwnd, out);
+            }
             if full && self.view != View::Rest {
                 self.go(View::Rest, cx);
             }
+            cx.notify();
         }
         let share_holds = match self.view {
             View::Offer => true,
@@ -1371,6 +1381,89 @@ impl Island {
                 _ => {}
             }
         }
+    }
+
+    /// Settings › Islet › "Show in screenshots and recordings": off keeps the island and its bubbles out of the picture.
+    fn apply_capture(&self, cx: &mut Context<Self>) {
+        let exclude = !self.s.in_capture;
+        let all: Vec<isize> = std::iter::once(self.hwnd).chain(self.bubbles.iter().map(|b| b.hwnd)).collect();
+        cx.foreground_executor()
+            .spawn(async move {
+                for h in all {
+                    if !rf_win::window::exclude_from_capture(h, exclude) && exclude {
+                        log::warn!("islet: Windows did not keep the island out of captures");
+                    }
+                }
+            })
+            .detach();
+    }
+
+    /// Whether the resting island makes room for the window in front now (`room.rs`).
+    fn tucks(&mut self, now: u64) -> bool {
+        if !self.s.yield_to_windows || self.view != View::Rest || self.press.is_some() {
+            self.room.reset();
+            return false;
+        }
+        let r = |b: Rect| [b.left, b.top, b.right, b.bottom];
+        let fg = rf_win::dock::fullscreen::foreground();
+        // (the island's own windows and the desktop make no one tuck; while one of ours is in front nothing changes)
+        if fg.as_ref().is_some_and(|f| f.own) {
+            return self.tucked;
+        }
+        let look = super::room::Look {
+            now,
+            monitor: r(self.mon.rect),
+            pill: r(self.island_on_screen(now)),
+            pointer: rf_win::dock::zoomwatch::pointer().map(|(x, y, _)| (x, y)),
+            front: fg.filter(|f| !f.shell).map(|f| r(f.rect)),
+            tucked: self.tucked,
+        };
+        self.room.step(look)
+    }
+
+    /// A card opened by a click takes the keyboard (Esc closes it); the window that had it gets it back when the island rests.
+    fn take_keyboard(&mut self) {
+        if self.front_before == 0 {
+            self.front_before = rf_win::window::foreground();
+            rf_win::window::bring_to_front_quietly(self.hwnd);
+        }
+    }
+
+    fn give_keyboard_back(&mut self) {
+        if self.front_before != 0 && self.front_before != self.hwnd && rf_win::window::is_foreground(self.hwnd) {
+            rf_win::dock::panel::give_back(self.front_before);
+        }
+        self.front_before = 0;
+    }
+
+    /// Esc on an open card: the note being written is kept and closed, else the island goes back to its pill.
+    pub(super) fn escape(&mut self, cx: &mut Context<Self>) {
+        if self.editing.is_some() {
+            self.close_note(cx);
+            return;
+        }
+        if self.view != View::Rest {
+            let v = self.rest_view();
+            self.go(v, cx);
+        }
+    }
+
+    /// Where the user left the island (a share of the monitor's width from its middle), kept across starts.
+    fn save_place(&self) {
+        let w = self.mon.rect.width().max(1) as f32;
+        let Some(f) = crate::settings::app_dir().map(|d| d.join("islet-state.json")) else { return };
+        let json = serde_json::json!({ "offset": self.offset as f32 / w });
+        if let Err(e) = std::fs::write(&f, json.to_string()) {
+            log::warn!("islet: cannot keep the island's place: {e}");
+        }
+    }
+
+    /// The place kept by [`save_place`], on this monitor.
+    fn restore_place(&mut self) {
+        let Some(json) = crate::settings::app_dir().and_then(|d| std::fs::read_to_string(d.join("islet-state.json")).ok()) else { return };
+        let Some(share) = serde_json::from_str::<serde_json::Value>(&json).ok().and_then(|v| v.get("offset").and_then(|o| o.as_f64())) else { return };
+        let w = self.window_rect().width();
+        self.offset = shape::clamp_offset((share as f32 * self.mon.rect.width() as f32).round() as i32, self.mon.rect.width(), w);
     }
 
     /// The pinned clips and the notes, from disk.
@@ -1411,7 +1504,17 @@ impl Island {
             b.glass.borrow_mut().sync(!s.light, self.dev, backdrop::now_ms());
             b.placed = b.placed.map(|(r, shown)| (Rect::from_xywh(r.left, r.top, 0, 0), shown));
         }
+        let capture_was = self.s.in_capture;
         self.s = s;
+        if capture_was != self.s.in_capture {
+            self.apply_capture(cx);
+        }
+        if !self.s.yield_to_windows && self.tucked {
+            self.tucked = false;
+            if !self.hidden {
+                island::set_visible(self.hwnd, true);
+            }
+        }
         match (music_was, self.s.music) {
             (false, true) => self.start_music(),
             (true, false) => self.stop_music(),
@@ -1481,7 +1584,7 @@ impl Render for Island {
                 .detach();
         }
         // music on the screen moves by itself (bars, running title, progress): about 30 frames a second, and none while hidden
-        if !self.hidden && self.has_music() && (self.playing() || self.view != View::Rest) {
+        if !self.hidden && !self.tucked && self.has_music() && (self.playing() || self.view != View::Rest) {
             self.tick_soon(cx);
         }
         self.sync_bubbles(f, now, cx);
@@ -1492,7 +1595,12 @@ impl Render for Island {
         } else {
             0.
         };
-        let out = super::views::island(self, pal, fallback, f, g, t, now, window, cx);
+        let out = super::views::island(self, pal, fallback, f, g, t, now, window, cx).on_key_down(cx.listener(|me, e: &KeyDownEvent, _, cx| {
+            if e.keystroke.key == "escape" {
+                me.escape(cx);
+                cx.stop_propagation();
+            }
+        }));
         // the pill was measured again as it was drawn: it moves to its width
         if self.view == View::Rest && !moving {
             self.retarget(cx);
@@ -1663,6 +1771,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         press: None,
         away_since: None,
         hidden: false,
+        tucked: false,
+        room: Default::default(),
         time: lines.time,
         date: lines.date,
         region: None,
@@ -1715,6 +1825,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         beat: 0.,
     };
     me.restore_clips();
+    me.restore_place();
     me.sync_quick_paste();
     if s.music {
         me.start_music();
@@ -1757,7 +1868,10 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     };
     let hwnd = view.read(cx).hwnd;
     let wins: Vec<BubbleWin> = (0..acts::MAX_BUBBLES).filter_map(|i| bubble::open(view.downgrade(), i, dev, s.light, cx)).collect();
-    view.update(cx, |me, _| me.bubbles = wins);
+    view.update(cx, |me, cx| {
+        me.bubbles = wins;
+        me.apply_capture(cx);
+    });
     start_tray(cx);
     view.update(cx, |me, cx| me.follow_weather(city, location, cx));
     let g = shape::in_window(pill, k);
