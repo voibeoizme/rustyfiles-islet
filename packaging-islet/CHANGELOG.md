@@ -17,6 +17,13 @@ Gộp 0.6.2, 0.7.0 và 0.8.0 vào một bản.
   - **Nhắc nhở:** Tắt, Một lần hoặc Hằng ngày, chỉnh giờ bằng − / +. Đến giờ đảo kêu một tiếng và hiện tên ghi chú, có nút **Báo lại +10m** và **X** (xong). Bấm vào đảo cũng là xong. Nhắc hằng ngày tự chuyển sang hôm sau.
   - **Ảnh:** "+ Thêm ảnh" để chọn file, "Dán ảnh" để dán ảnh đang có trong clipboard, hoặc kéo thả file ảnh vào cửa sổ (tối đa 12 ảnh). Bấm vào ảnh để mở, X để bỏ.
 - **Thư mục trên đảo:** khi đã có thư mục, tab Ghi chú và tab Clipboard có thêm hàng chọn thư mục (Tất cả hoặc từng thư mục) để lọc. Ở tab Clipboard, nút thư mục trên mỗi dòng đưa mục đó lần lượt vào từng thư mục (mục cho vào thư mục sẽ được ghim, giữ lại khi tắt app). Danh sách ghi chú hiện tên thư mục, biểu tượng chuông nếu có nhắc nhở và biểu tượng ảnh nếu có ảnh.
+- **Gửi và nhận với điện thoại bằng mã QR** (điện thoại không cần cài gì, chỉ cần cùng Wi-Fi, không qua internet):
+  - **Nhận:** trên đảo to / thẻ đồng hồ có nút điện thoại ở góc phải hàng tab. Bấm vào, đảo hiện mã QR. Quét bằng camera điện thoại sẽ mở một trang để gửi ảnh, video, file (vào thư mục Downloads) hoặc gửi chữ/đường link (vào clipboard máy tính). Đảo đếm số file đã nhận, có nút Hiện để mở thư mục.
+  - **Gửi:** kéo file vào đảo, chọn "Điện thoại, bằng mã QR". Quét mã, điện thoại thấy danh sách file và chạm để tải về.
+  - Mã QR giữ nguyên tới khi bấm X. Mỗi lần mở là một địa chỉ mới có mã bí mật, máy khác trong mạng không đoán được.
+- **Gửi được cả thư mục:** kéo thư mục vào đảo thì thư mục được nén thành file zip rồi gửi (cho máy có Islet lẫn điện thoại qua QR). File zip tạm tự xoá sau khi gửi xong.
+- **Xem trước file nhận được:** khi nhận xong, nếu là ảnh thì đảo hiện ảnh nhỏ, kèm tên file, nút **Mở** (mở bằng app mặc định) và **Hiện** (mở thư mục trong Rustyfiles).
+- **Tên máy này** (Cài đặt › Islet › Chia sẻ file): đặt tên mà điện thoại và máy khác thấy, để trống thì dùng tên máy tính.
 - **Nhường chỗ cho cửa sổ khác** (Cài đặt › Islet): bật lên thì khi một cửa sổ chạm vào chỗ của đảo (ví dụ cửa sổ phóng to), đảo thu gọn lên mép màn hình. Đưa chuột lên sát mép trên một chút là đảo hiện lại, rời chuột đi thì nó lại thu.
 - **Ẩn đảo khi chụp/quay màn hình:** tắt mục "Hiện đảo trong ảnh chụp và video quay màn hình" thì đảo và bong bóng không xuất hiện trong ảnh chụp, video quay và khi chia sẻ màn hình (Teams, Zoom, Meet...). Bạn vẫn thấy đảo bình thường trên màn hình.
 - **Đảo nhớ vị trí:** kéo đảo sang một bên rồi thì lần sau mở lại đảo vẫn đứng ở chỗ đó.

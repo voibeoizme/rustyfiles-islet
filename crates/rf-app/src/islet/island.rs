@@ -73,6 +73,31 @@ pub(super) enum View {
     Offer,
     /// Quick paste: the texts to paste where the press was.
     Paste,
+    /// A phone without Islet: the QR code of the page that takes or gives files (`phone.rs`).
+    Phone,
+}
+
+/// The phone's card: the page's server, its QR code and what the phone did.
+pub(super) struct PhoneCard {
+    _server: super::phone::Server,
+    /// Sending to the phone (else taking from it).
+    pub send: bool,
+    pub url: String,
+    pub qr: (usize, Vec<bool>),
+    /// The files that came, the texts that came, the files the phone took.
+    pub got: Vec<std::path::PathBuf>,
+    pub texts: usize,
+    pub took: usize,
+    /// The zips of the folders sent, removed when the card closes.
+    temp: Option<std::path::PathBuf>,
+}
+
+impl Drop for PhoneCard {
+    fn drop(&mut self) {
+        if let Some(t) = &self.temp {
+            let _ = std::fs::remove_dir_all(t);
+        }
+    }
 }
 
 /// The clock card's tabs.
@@ -123,6 +148,10 @@ pub(super) enum Event {
     /// The send from the island: bytes sent, of all.
     SendProgress(u64, u64),
     SendDone(rf_isletlan::SendResult),
+    /// The phone's page: something happened there.
+    Phone(super::phone::PhoneEvent),
+    /// The folders of a send to the phone are zipped (the files to give, the temporary folder), or could not be.
+    PhoneZipped(Option<(Vec<std::path::PathBuf>, std::path::PathBuf)>),
     QuickPaste(rf_win::quickpaste::Event),
 }
 
@@ -240,6 +269,7 @@ pub struct Island {
     /// The folders of the notes and the pinned clips, and the one the Notes and Clipboard tabs show (`None`: all).
     pub(super) folders: super::folders::Folders,
     pub(super) folder_filter: Option<u64>,
+    pub(super) phone: Option<PhoneCard>,
     /// The note open on the Notes tab and its text box.
     pub(super) editing: Option<(u64, Entity<gpui_kit::component::input::TextareaState>)>,
     /// The window that had the keyboard before a note was opened (it gets it back).
@@ -288,6 +318,7 @@ impl Island {
             View::Share => shape::NOTICE,
             View::Offer if self.incoming.first().is_some_and(|i| i.state == InState::Asking) => shape::OFFER,
             View::Offer => shape::NOTICE,
+            View::Phone => shape::PHONE,
         }
         .at(self.k)
     }
@@ -412,6 +443,9 @@ impl Island {
         if !matches!(view, View::Clock | View::Big) {
             self.alarm_edit = None;
         }
+        if view != View::Phone {
+            self.phone = None;
+        }
         let now = backdrop::now_ms();
         self.from = self.current(now).0;
         self.prev_view = self.view;
@@ -452,6 +486,8 @@ impl Island {
             View::Offer => View::Offer,
             View::Share if self.outgoing.as_ref().is_some_and(|o| o.sending()) => View::Share,
             View::Share => self.rest_view(),
+            // (the QR stays until its X)
+            View::Phone => View::Phone,
         }
     }
 
@@ -1183,7 +1219,7 @@ impl Island {
             return;
         }
         let save = rf_win::known::KnownFolder::Downloads.path().unwrap_or_else(|| std::env::temp_dir());
-        let mut cfg = rf_isletlan::Config::new(super::share::computer_name(), save);
+        let mut cfg = rf_isletlan::Config::new(self.device_name(), save);
         cfg.receiving = self.s.lan_receive;
         cfg.broadcasts = Box::new(rf_win::sysstatus::network::lan_broadcasts);
         let tx = self.events.clone();
@@ -1193,6 +1229,12 @@ impl Island {
             Ok(s) => self.lan = Some(s),
             Err(e) => log::warn!("islet: file sharing is off: {e:#}"),
         }
+    }
+
+    /// The name the other devices see: the one set in Settings › Islet, else the computer's.
+    fn device_name(&self) -> String {
+        let set = rf_isletlan::proto::display_name(self.s.device_name.trim());
+        if set.is_empty() { super::share::computer_name() } else { set }
     }
 
     /// Says bye to the other devices (the process ends).
@@ -1235,10 +1277,24 @@ impl Island {
             return;
         }
         o.to = Some(peer.name.clone());
-        let files = o.files.clone();
+        let mut files = o.files.clone();
+        let folders = o.folders.clone();
         let cancel = o.cancel.clone();
         let tx = self.events.clone();
         std::thread::spawn(move || {
+            // (each folder goes as a zip of it, made here and removed after the send)
+            let temp = std::env::temp_dir().join(format!("rustyfiles-islet-send-{}", chrono::Utc::now().timestamp_millis()));
+            if !folders.is_empty() {
+                match super::share::zip_folders(&folders, &temp, &cancel) {
+                    Ok(zips) => files.extend(zips),
+                    Err(e) => {
+                        log::warn!("islet: cannot zip the folders to send: {e}");
+                        let _ = std::fs::remove_dir_all(&temp);
+                        let _ = tx.unbounded_send(Event::SendDone(rf_isletlan::SendResult::Failed));
+                        return;
+                    }
+                }
+            }
             let mut last = Instant::now();
             let ptx = tx.clone();
             let r = lan.send(
@@ -1252,9 +1308,114 @@ impl Island {
                 },
                 &cancel,
             );
+            let _ = std::fs::remove_dir_all(&temp);
             let _ = tx.unbounded_send(Event::SendDone(r));
         });
         self.retarget(cx);
+    }
+
+    // ---- a phone without Islet (`phone.rs`)
+
+    fn phone_words() -> super::phone::Words {
+        super::phone::Words {
+            title_receive: t!("Send to this PC").to_string(),
+            title_send: t!("Files from this PC").to_string(),
+            sub: format!("{} · {}", super::share::computer_name(), t!("same Wi-Fi, nothing goes through the internet")),
+            pick: t!("Tap to choose photos, videos or files").to_string(),
+            send_files: t!("Send files").to_string(),
+            text_hint: t!("Or paste a text or a link to copy it on the PC").to_string(),
+            send_text: t!("Send text").to_string(),
+            sent: t!("Sent ✓").to_string(),
+            text_sent: t!("Sent: it is in the PC's clipboard ✓").to_string(),
+            failed: t!("Could not send. Check the Wi-Fi, or open the QR code again on the PC.").to_string(),
+        }
+    }
+
+    fn open_phone_card(&mut self, server: std::io::Result<super::phone::Server>, send: bool, temp: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let server = match server {
+            Ok(s) => s,
+            Err(e) => {
+                log::warn!("islet: the phone page did not start: {e}");
+                if let Some(t) = temp {
+                    let _ = std::fs::remove_dir_all(t);
+                }
+                return;
+            }
+        };
+        let url = server.url.clone();
+        let Some(qr) = super::phone::qr(&url) else { return };
+        self.phone = Some(PhoneCard { _server: server, send, url, qr, got: Vec::new(), texts: 0, took: 0, temp });
+        self.take_keyboard();
+        self.go(View::Phone, cx);
+    }
+
+    /// The QR code of the page where a phone sends this PC files or a text.
+    pub(super) fn phone_receive(&mut self, cx: &mut Context<Self>) {
+        let Some(ip) = super::phone::lan_ip() else {
+            self.show_notice(Notice::Link { wifi: true, name: t!("Not on a network").to_string(), up: false }, cx);
+            return;
+        };
+        let save = rf_win::known::KnownFolder::Downloads.path().unwrap_or_else(std::env::temp_dir);
+        let tx = self.events.clone();
+        let server = super::phone::receive(&ip, save, Self::phone_words(), move |e| {
+            let _ = tx.unbounded_send(Event::Phone(e));
+        });
+        self.open_phone_card(server, false, None, cx);
+    }
+
+    /// The QR code of the page that gives the dropped files (and folders, zipped first) to a phone.
+    pub(super) fn phone_send(&mut self, cx: &mut Context<Self>) {
+        let Some(o) = self.outgoing.take() else { return };
+        if o.folders.is_empty() {
+            self.phone_serve(o.files, None, cx);
+            return;
+        }
+        let tx = self.events.clone();
+        std::thread::spawn(move || {
+            let temp = std::env::temp_dir().join(format!("rustyfiles-islet-phone-{}", chrono::Utc::now().timestamp_millis()));
+            let r = super::share::zip_folders(&o.folders, &temp, &o.cancel).map(|zips| (o.files.into_iter().chain(zips).collect::<Vec<_>>(), temp.clone()));
+            if let Err(e) = &r {
+                log::warn!("islet: cannot zip the folders for the phone: {e}");
+                let _ = std::fs::remove_dir_all(&temp);
+            }
+            let _ = tx.unbounded_send(Event::PhoneZipped(r.ok()));
+        });
+        let v = self.rest_view();
+        self.go(v, cx);
+    }
+
+    fn phone_serve(&mut self, files: Vec<std::path::PathBuf>, temp: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let Some(ip) = super::phone::lan_ip() else {
+            if let Some(t) = temp {
+                let _ = std::fs::remove_dir_all(t);
+            }
+            self.show_notice(Notice::Link { wifi: true, name: t!("Not on a network").to_string(), up: false }, cx);
+            return;
+        };
+        let tx = self.events.clone();
+        let server = super::phone::send(&ip, files, Self::phone_words(), move |e| {
+            let _ = tx.unbounded_send(Event::Phone(e));
+        });
+        self.open_phone_card(server, true, temp, cx);
+    }
+
+    pub(super) fn close_phone(&mut self, cx: &mut Context<Self>) {
+        self.phone = None;
+        let v = self.rest_view();
+        self.go(v, cx);
+    }
+
+    /// Shows the files that came from the phone in rustyfiles.
+    pub(super) fn show_phone_files(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = self.phone.as_ref().and_then(|c| c.got.last().cloned()) {
+            show_in_rustyfiles(p);
+        }
+        cx.notify();
+    }
+
+    /// Opens a received file with its program.
+    pub(super) fn open_file(&mut self, p: std::path::PathBuf, cx: &mut Context<Self>) {
+        cx.open_with_system(&p);
     }
 
     /// Stops a send (or closes the list).
@@ -1489,6 +1650,22 @@ impl Island {
                     o.total = total;
                 }
             }
+            Event::Phone(e) => {
+                if let Some(c) = self.phone.as_mut() {
+                    match e {
+                        super::phone::PhoneEvent::Got(p) => c.got.push(p),
+                        super::phone::PhoneEvent::Text(t) => {
+                            c.texts += 1;
+                            cx.write_to_clipboard(ClipboardItem::new_string(t));
+                        }
+                        super::phone::PhoneEvent::Took(_) => c.took += 1,
+                    }
+                }
+            }
+            Event::PhoneZipped(r) => match r {
+                Some((files, temp)) => self.phone_serve(files, Some(temp), cx),
+                None => {}
+            },
             Event::SendDone(r) => {
                 if let Some(o) = self.outgoing.as_mut()
                     && o.to.is_some()
@@ -1610,7 +1787,7 @@ impl Island {
             && let Some(o) = &self.outgoing
         {
             // (a drag held still sends no moves: it has left when the pointer is off the island too)
-            let drag_left = o.files.is_empty() && !o.only_folders && o.to.is_none() && now.saturating_sub(self.drag_at) > 600 && !self.pointer_on_island(now);
+            let drag_left = !o.has_any() && !o.only_folders && o.to.is_none() && now.saturating_sub(self.drag_at) > 600 && !self.pointer_on_island(now);
             let ended = o.result.is_some() && now.saturating_sub(o.ended_at) > 3500;
             let folders = o.only_folders && now.saturating_sub(self.drag_at) > 3000;
             if drag_left || ended || folders {
@@ -1656,7 +1833,7 @@ impl Island {
             cx.notify();
         }
         let share_holds = match self.view {
-            View::Offer => true,
+            View::Offer | View::Phone => true,
             View::Clock | View::Big => self.editing.is_some(),
             View::Share => self.outgoing.as_ref().is_none_or(|o| o.to.is_some() || o.files.is_empty()),
             _ => false,
@@ -1829,6 +2006,7 @@ impl Island {
         }
         if let Some(lan) = &self.lan {
             lan.set_receiving(self.s.lan_receive);
+            lan.set_name(self.device_name());
         }
         self.follow_weather(city, location, cx);
         self.place();
@@ -2129,6 +2307,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         notebook: notes::file().and_then(|f| std::fs::read_to_string(f).ok()).map(|j| Notebook::from_json(&j)).unwrap_or_default(),
         folders: super::folders::file().and_then(|f| std::fs::read_to_string(f).ok()).map(|j| super::folders::Folders::from_json(&j)).unwrap_or_default(),
         folder_filter: None,
+        phone: None,
         editing: None,
         front_before: 0,
         picked: None,

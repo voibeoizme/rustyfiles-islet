@@ -132,6 +132,7 @@ fn content(me: &mut Island, view: View, f: Size, g: [f32; 4], a: f32, current: b
         View::Notice => notice(me, size, look, now, cx),
         View::Share => share_card(me, size, look, cx),
         View::Offer => offer_card(me, size, look, cx),
+        View::Phone => phone_card(me, size, look, cx),
         View::Player => {
             let pad = 18. * k;
             if current {
@@ -478,6 +479,8 @@ fn hub(me: &Island, view: View, size: Size, look: Look, now: u64, window: &mut W
                 ),
         );
     }
+    // (a phone without Islet sends files here through its browser: the QR code)
+    tabs = tabs.child(div().flex_1()).child(row_button(("islet-phone-receive", 0), L::Smartphone, look.dim, look, k, cx, |me, cx| me.phone_receive(cx)));
     let body = Size { h: size.h - tabs_h, ..size };
     let inner = match me.tab {
         Tab::Music if me.has_music() => big(me, body, 20. * k, look, now, window, cx),
@@ -821,9 +824,9 @@ fn share_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> 
     let Some(o) = &me.outgoing else { return div() };
     let close = |cx: &mut Context<Island>| Some(button("islet-share-x", L::X, 28. * k, true, look, cx, |me, cx| me.cancel_share(cx)).into_any_element());
     if o.only_folders {
-        return notice_row(k, size, L::FolderOpen, look.dim, t!("Folders can't be sent").to_string(), t!("Drop the files themselves").to_string(), look, None);
+        return notice_row(k, size, L::FolderOpen, look.dim, t!("Nothing to send").to_string(), t!("Drop files or folders").to_string(), look, None);
     }
-    if o.files.is_empty() {
+    if !o.has_any() {
         return notice_row(k, size, L::Send, look.effect, t!("Drop to send").to_string(), t!("To a phone or PC with Islet on this Wi-Fi").to_string(), look, None);
     }
     if let Some(to) = &o.to {
@@ -837,7 +840,12 @@ fn share_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> 
     // the devices to send to
     let pad = 18. * k;
     let iw = size.w - 2. * pad;
-    let names: Vec<&str> = o.files.iter().filter_map(|p| p.file_name().and_then(|n| n.to_str())).collect();
+    let names: Vec<&str> = o.files.iter().chain(o.folders.iter()).filter_map(|p| p.file_name().and_then(|n| n.to_str())).collect();
+    let what = match (o.files.len(), o.folders.len()) {
+        (f, 0) => format!("{f} · {}", share::size_text(o.total)),
+        (0, d) => format!("{d} {}", t!("folder(s), sent as zip")),
+        (f, d) => format!("{f} · {} + {d} {}", share::size_text(o.total), t!("folder(s), sent as zip")),
+    };
     let head = h_flex()
         .w(px(iw))
         .h(px(32. * k))
@@ -849,14 +857,40 @@ fn share_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> 
                 .flex_1()
                 .min_w_0()
                 .child(div().text_size(px(13. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(share::names_line(&names, 2)))
-                .child(div().text_size(px(11. * k)).text_color(look.dim).child(format!("{} · {}", o.files.len(), share::size_text(o.total)))),
+                .child(div().text_size(px(11. * k)).text_color(look.dim).child(what)),
         )
         .children(close(cx));
     let mut list = v_flex().w(px(iw)).gap(px(4. * k)).mt(px(8. * k));
+    // a phone without Islet: a QR code its camera opens
+    list = list.child(
+        h_flex()
+            .id("islet-peer-qr")
+            .w(px(iw))
+            .h(px(30. * k))
+            .px(px(10. * k))
+            .gap(px(10. * k))
+            .items_center()
+            .rounded(px(10. * k))
+            .bg(look.hover)
+            .cursor_pointer()
+            .hover(|s| s.bg(look.track))
+            .text_size(px(13. * k))
+            .child(Icon::new(L::QrCode).size(px(16. * k)))
+            .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().child(t!("A phone, with a QR code")))
+            .child(Icon::new(L::ChevronRight).size(px(14. * k)).text_color(look.dim))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|me, _, _, cx| {
+                    cx.stop_propagation();
+                    me.phone_send(cx);
+                    cx.notify();
+                }),
+            ),
+    );
     if me.peers.is_empty() {
         list = list.child(
             h_flex()
-                .h(px(120. * k))
+                .h(px(84. * k))
                 .gap(px(10. * k))
                 .items_center()
                 .justify_center()
@@ -867,7 +901,7 @@ fn share_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> 
         );
     } else {
         list = list.child(div().text_size(px(11. * k)).text_color(look.dim).child(t!("Send to")));
-        for (i, p) in me.peers.iter().take(4).enumerate() {
+        for (i, p) in me.peers.iter().take(3).enumerate() {
             let peer = p.clone();
             list = list.child(
                 h_flex()
@@ -950,19 +984,105 @@ fn offer_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> 
         }
         InState::Receiving { .. } => progress_row(k, size, L::Download, look.effect, format!("{} {}", t!("Receiving from"), o.from), i.fraction(), look, None),
         InState::Done(paths) if o.text.is_some() || paths.is_empty() => notice_row(k, size, L::CircleCheck, green, t!("Copied").to_string(), format!("{} {}", t!("Text from"), o.from), look, None),
-        InState::Done(paths) => notice_row(
-            k,
-            size,
-            L::CircleCheck,
-            green,
-            format!("{} {}", paths.len(), t!("received in Downloads")),
-            o.from.clone(),
-            look,
-            Some(text_button("islet-offer-show", t!("Show").to_string(), true, look, k, cx, |me, cx| me.show_received(cx)).into_any_element()),
-        ),
+        InState::Done(paths) => received_row(me, size, paths, o.from.clone(), look, cx),
         InState::Failed => notice_row(k, size, L::TriangleAlert, red, t!("The transfer broke off").to_string(), o.from.clone(), look, None),
         InState::Expired => notice_row(k, size, L::Clock, look.dim, t!("Not answered in time").to_string(), o.from.clone(), look, None),
     }
+}
+
+/// Files that came: the first one small when it is a picture, how many and from whom; Open (the first) and Show (in rustyfiles).
+fn received_row(me: &Island, size: Size, paths: &[std::path::PathBuf], from: String, look: Look, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let green: Hsla = gpui_kit::rgb(0x30D158).into();
+    let first = paths.first().cloned();
+    let face = match first.as_ref().filter(|p| share::is_picture(p)) {
+        Some(p) => img(p.clone()).size(px(40. * k)).rounded(px(8. * k)).object_fit(ObjectFit::Cover).into_any_element(),
+        None => div().size(px(36. * k)).rounded_full().bg(alpha(green, 0.18)).flex().items_center().justify_center().child(Icon::new(L::CircleCheck).size(px(20. * k)).text_color(green)).into_any_element(),
+    };
+    let title = match (paths.len(), first.as_ref().and_then(|p| p.file_name())) {
+        (1, Some(n)) => n.to_string_lossy().to_string(),
+        (n, _) => format!("{n} {}", t!("received in Downloads")),
+    };
+    let open = first.clone();
+    h_flex()
+        .w(px(size.w))
+        .h(px(size.h))
+        .px(px(16. * k))
+        .gap(px(12. * k))
+        .items_center()
+        .child(face)
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_size(px(14. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(title))
+                .child(div().text_size(px(12. * k)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(from)),
+        )
+        .when_some(open, |d, p| d.child(text_button("islet-offer-open", t!("Open").to_string(), false, look, k, cx, move |me, cx| me.open_file(p.clone(), cx))))
+        .child(text_button("islet-offer-show", t!("Show").to_string(), true, look, k, cx, |me, cx| me.show_received(cx)))
+}
+
+/// A phone without Islet: the QR code its camera opens (the page that takes files and texts, or gives the files dropped), what to do,
+/// and what the phone did.
+fn phone_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let Some(c) = &me.phone else { return div() };
+    let side = size.h - 36. * k;
+    let (n, bits) = (c.qr.0, c.qr.1.clone());
+    // (white with a quiet margin of two modules, as phones read best)
+    let code = gpui::canvas(
+        |_, _, _| (),
+        move |bounds: Bounds<Pixels>, _, window: &mut Window, _| {
+            let quiet = 2.;
+            let m = f32::from(bounds.size.width) / (n as f32 + 2. * quiet);
+            window.paint_quad(gpui::fill(bounds, gpui::white()));
+            for y in 0..n {
+                for x in 0..n {
+                    if bits[y * n + x] {
+                        let o = point(bounds.origin.x + px((x as f32 + quiet) * m), bounds.origin.y + px((y as f32 + quiet) * m));
+                        window.paint_quad(gpui::fill(Bounds::new(o, gpui::size(px(m + 0.5), px(m + 0.5))), gpui::black()));
+                    }
+                }
+            }
+        },
+    )
+    .size(px(side))
+    .rounded(px(12. * k));
+    let (title, what) = if c.send {
+        (t!("Send to a phone").to_string(), t!("Scan with the phone's camera, on the same Wi-Fi, and tap a file to download it.").to_string())
+    } else {
+        (t!("Receive from a phone").to_string(), t!("Scan with the phone's camera, on the same Wi-Fi: send photos, videos, files or a text.").to_string())
+    };
+    let mut status = Vec::new();
+    if !c.got.is_empty() {
+        status.push(format!("{} {}", c.got.len(), t!("received in Downloads")));
+    }
+    if c.texts > 0 {
+        status.push(format!("{} {}", c.texts, t!("text(s) copied")));
+    }
+    if c.took > 0 {
+        status.push(format!("{} {}", c.took, t!("downloaded")));
+    }
+    let right = v_flex()
+        .flex_1()
+        .min_w_0()
+        .h(px(side))
+        .gap(px(6. * k))
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .child(div().text_size(px(15. * k)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                .child(button("islet-phone-x", L::X, 26. * k, true, look, cx, |me, cx| me.close_phone(cx))),
+        )
+        .child(div().text_size(px(12. * k)).text_color(look.dim).child(what))
+        .child(div().text_size(px(10. * k)).text_color(look.dim).overflow_hidden().text_ellipsis().whitespace_nowrap().child(c.url.clone()))
+        .child(div().flex_1())
+        .when(!status.is_empty(), |d| d.child(div().text_size(px(12. * k)).text_color(look.effect).child(status.join(" · "))))
+        .when(!c.got.is_empty(), |d| {
+            d.child(h_flex().gap(px(6. * k)).child(text_button("islet-phone-show", t!("Show").to_string(), true, look, k, cx, |me, cx| me.show_phone_files(cx))))
+        });
+    h_flex().w(px(size.w)).h(px(size.h)).p(px(18. * k)).gap(px(16. * k)).items_center().child(code).child(right)
 }
 
 /// A rounded text button; the main one is filled with the accent.

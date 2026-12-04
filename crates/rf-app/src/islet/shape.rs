@@ -43,9 +43,11 @@ pub const PLAYER: Size = Size::new(420.0, 184.0, 34.0);
 /// The second click while music plays: the big island (lyrics).
 pub const BIG: Size = Size::new(460.0, 300.0, 38.0);
 /// Files dropped on the island: the devices to send them to.
-pub const SHARE: Size = Size::new(420.0, 214.0, 34.0);
+pub const SHARE: Size = Size::new(420.0, 244.0, 34.0);
 /// An offer that came in: who sends what, Accept / Decline.
 pub const OFFER: Size = Size::new(420.0, 148.0, 34.0);
+/// The QR code for a phone: the code at the left, what to do and what came at the right.
+pub const PHONE: Size = Size::new(440.0, 236.0, 36.0);
 /// The biggest of them: the window is made for it.
 pub const LARGEST: Size = BIG;
 

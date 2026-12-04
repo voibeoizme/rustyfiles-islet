@@ -9,7 +9,7 @@ use gpui_kit::*;
 
 use super::settings::{FPS, IsletScreen, MusicColors, RecordArea, SCALES, SPEEDS};
 use crate::settings::Settings;
-use crate::settings_view::{card_body, dropdown, section, shell, sw};
+use crate::settings_view::{button, card_body, dropdown, section, shell, sw};
 use crate::t;
 use crate::theme::Palette;
 
@@ -108,6 +108,25 @@ fn colors_choice(id: &'static str, p: &Palette, s: &Settings) -> AnyElement {
 fn area_choice(id: &'static str, p: &Palette, s: &Settings) -> AnyElement {
     let labels = vec![(RecordArea::Region, t!("A region I drag").to_string()), (RecordArea::Screen, t!("The whole screen").to_string())];
     dropdown(id, p, s.islet.record_area, labels, |s, v| s.islet.record_area = v)
+}
+
+/// The name other devices see: the computer's, or one typed in a small window.
+fn name_choice(id: &'static str, p: &Palette, s: &Settings) -> AnyElement {
+    let now = s.islet.device_name.trim().to_string();
+    let shown = if now.is_empty() { super::share::computer_name() } else { now.clone() };
+    gpui_kit::component::h_flex()
+        .gap_2()
+        .items_center()
+        .child(div().text_sm().child(shown))
+        .child(button(id, p, t!("Change…"), move |window, cx| {
+            let ok = crate::prompt::Button::new(t!("Save"), crate::prompt::Kind::Primary, |text, _, cx| {
+                let text = text.unwrap_or_default().trim().chars().take(40).collect::<String>();
+                crate::settings::update(cx, |s| s.islet.device_name = text);
+                Ok(())
+            });
+            crate::prompt::show(t!("Device name"), Some(t!("Leave it empty to use the computer's name.").to_string()), Some((now.clone(), super::share::computer_name())), vec![ok, crate::prompt::Button::cancel()], window, cx);
+        }))
+        .into_any_element()
 }
 
 fn fps_choice(id: &'static str, p: &Palette, s: &Settings) -> AnyElement {
@@ -230,6 +249,14 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("Receive files on the network"),
             t!("Other computers and phones on the same Wi-Fi can send you files. You choose to take each one."),
             Switch(|s| s.islet.lan_receive, |s, v| s.islet.lan_receive = v),
+        ),
+        e(
+            "islet-device-name",
+            Sharing,
+            L::Monitor,
+            t!("This PC's name"),
+            t!("What phones and other PCs see when they send you files or you send them some."),
+            Choice(name_choice),
         ),
         e(
             "islet-screenshot",

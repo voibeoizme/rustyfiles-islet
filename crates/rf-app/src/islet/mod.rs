@@ -30,6 +30,7 @@ pub(crate) mod folders;
 pub(crate) mod lyrics;
 pub(crate) mod notes;
 pub(crate) mod page;
+pub(crate) mod phone;
 pub(crate) mod shape;
 pub(crate) mod share;
 mod views;

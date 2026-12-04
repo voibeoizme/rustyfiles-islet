@@ -87,6 +87,8 @@ pub struct IsletSettings {
     pub quick_paste: bool,
     // ---- file sharing
     pub lan_receive: bool,
+    /// The name other devices see this PC by (empty: the computer's name).
+    pub device_name: String,
     // ---- capture
     pub screenshot: bool,
     pub recording: bool,
@@ -120,6 +122,7 @@ impl Default for IsletSettings {
             clipboard: true,
             quick_paste: true,
             lan_receive: true,
+            device_name: String::new(),
             screenshot: true,
             recording: true,
             record_area: RecordArea::Region,

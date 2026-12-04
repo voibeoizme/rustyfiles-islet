@@ -2,7 +2,8 @@
 //! texts they show. Pure and tested; the island (`island.rs`) drives them and `views.rs` draws them.
 //!
 //! SENDING: files dragged onto the island make it a drop target; let go, it lists the devices on the network (Islet open on a PC or a
-//! phone, on the same Wi-Fi) and a click on one sends them, with the progress on the island. Folders are not sent (Islet sends files).
+//! phone, on the same Wi-Fi) and a click on one sends them, with the progress on the island. A folder goes as a zip of it (made in a
+//! temporary folder when the send starts, gone after it). A phone without Islet takes them from a QR code (`phone.rs`).
 //! RECEIVING (Settings › Islet › Receive files on the network): an offer shows who sends what, and waits for Accept or Decline (2
 //! minutes; a text 10); accepted files go to Downloads, and the island tells when they are there (with a button that shows them). A
 //! text that is accepted is copied.
@@ -17,8 +18,11 @@ use rf_isletlan::{Offer, SendResult};
 pub struct Outgoing {
     /// Empty while files are dragged over the island (not dropped yet).
     pub files: Vec<PathBuf>,
+    /// Folders dropped: each goes as a zip.
+    pub folders: Vec<PathBuf>,
+    /// The size of the files (the folders' is known once they are zipped).
     pub total: u64,
-    /// Something dropped that cannot be sent (only folders).
+    /// Something dropped that cannot be sent (nothing that is a file or a folder).
     pub only_folders: bool,
     /// The device chosen (its name), once one is.
     pub to: Option<String>,
@@ -31,28 +35,36 @@ pub struct Outgoing {
 
 impl Outgoing {
     pub fn dragging() -> Outgoing {
-        Outgoing { files: Vec::new(), total: 0, only_folders: false, to: None, done: 0, result: None, ended_at: 0, cancel: Arc::new(AtomicBool::new(false)) }
+        Outgoing { files: Vec::new(), folders: Vec::new(), total: 0, only_folders: false, to: None, done: 0, result: None, ended_at: 0, cancel: Arc::new(AtomicBool::new(false)) }
     }
 
-    /// The files of a drop (folders left out) and their size.
+    /// The files and folders of a drop, and the files' size.
     pub fn dropped(paths: &[PathBuf]) -> Outgoing {
-        let mut files = Vec::new();
+        let (mut files, mut folders) = (Vec::new(), Vec::new());
         let mut total = 0;
         for p in paths {
-            if let Ok(m) = std::fs::metadata(p)
-                && m.is_file()
-            {
-                total += m.len();
-                files.push(p.clone());
+            match std::fs::metadata(p) {
+                Ok(m) if m.is_file() => {
+                    total += m.len();
+                    files.push(p.clone());
+                }
+                Ok(m) if m.is_dir() => folders.push(p.clone()),
+                _ => {}
             }
         }
-        files.truncate(rf_isletlan::proto::MAX_FILES);
-        Outgoing { only_folders: files.is_empty() && !paths.is_empty(), files, total, ..Outgoing::dragging() }
+        folders.truncate(rf_isletlan::proto::MAX_FILES);
+        files.truncate(rf_isletlan::proto::MAX_FILES - folders.len());
+        Outgoing { only_folders: files.is_empty() && folders.is_empty() && !paths.is_empty(), files, folders, total, ..Outgoing::dragging() }
+    }
+
+    /// Something was dropped that can be sent.
+    pub fn has_any(&self) -> bool {
+        !self.files.is_empty() || !self.folders.is_empty()
     }
 
     /// The device list shows (files dropped, none chosen yet).
     pub fn picking(&self) -> bool {
-        !self.files.is_empty() && self.to.is_none()
+        self.has_any() && self.to.is_none()
     }
 
     pub fn sending(&self) -> bool {
@@ -100,6 +112,53 @@ impl Incoming {
             _ => 0.0,
         }
     }
+}
+
+/// Zips each folder into `into` (`<name>.zip`, numbered when two have one name); the zips, in order. Stops at the first that fails.
+pub fn zip_folders(folders: &[PathBuf], into: &std::path::Path, cancel: &AtomicBool) -> std::io::Result<Vec<PathBuf>> {
+    std::fs::create_dir_all(into)?;
+    let mut out = Vec::new();
+    for f in folders {
+        let name = f.file_name().map(|n| n.to_string_lossy().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| "folder".into());
+        let zip = super::phone::unique_path(into, &format!("{name}.zip"));
+        zip_folder(f, &zip, cancel)?;
+        out.push(zip);
+    }
+    Ok(out)
+}
+
+/// One folder as a zip, its own name the zip's top folder (empty folders kept).
+pub fn zip_folder(dir: &std::path::Path, to: &std::path::Path, cancel: &AtomicBool) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let top = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "folder".into());
+    let file = std::fs::File::create(to)?;
+    let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).large_file(true);
+    let mut stack = vec![(dir.to_path_buf(), top)];
+    while let Some((at, inside)) = stack.pop() {
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"));
+        }
+        zip.add_directory(format!("{inside}/"), opts).map_err(std::io::Error::other)?;
+        for e in std::fs::read_dir(&at)?.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let path = e.path();
+            let Ok(kind) = e.file_type() else { continue };
+            if kind.is_dir() {
+                stack.push((path, format!("{inside}/{name}")));
+            } else if kind.is_file() {
+                zip.start_file(format!("{inside}/{name}"), opts).map_err(std::io::Error::other)?;
+                let mut src = std::fs::File::open(&path)?;
+                std::io::copy(&mut src, &mut zip)?;
+            }
+        }
+    }
+    zip.finish().map_err(std::io::Error::other)?.flush()
+}
+
+/// Whether a file is a picture the island can show small (a received file's preview).
+pub fn is_picture(p: &std::path::Path) -> bool {
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "jpeg", "gif", "webp", "bmp"].iter().any(|x| x.eq_ignore_ascii_case(e)))
 }
 
 /// "512 B", "1.5 KB", "12.3 MB", "4.0 GB".
@@ -153,15 +212,25 @@ mod tests {
     }
 
     #[test]
-    fn a_drop_keeps_files_only() {
+    fn a_drop_keeps_files_and_folders_and_a_folder_goes_as_a_zip() {
         let dir = std::env::temp_dir().join(format!("islet-share-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let inner = dir.join("Photos");
+        std::fs::create_dir_all(inner.join("sub")).unwrap();
         let f = dir.join("a.txt");
         std::fs::write(&f, b"abc").unwrap();
-        let o = Outgoing::dropped(&[f.clone(), dir.clone()]);
-        assert_eq!((o.files.len(), o.total, o.only_folders, o.picking()), (1, 3, false, true));
-        let o = Outgoing::dropped(std::slice::from_ref(&dir));
-        assert!(o.only_folders && !o.picking());
+        std::fs::write(inner.join("x.txt"), b"xx").unwrap();
+        std::fs::write(inner.join("sub").join("y.txt"), b"yyy").unwrap();
+        let o = Outgoing::dropped(&[f.clone(), inner.clone()]);
+        assert_eq!((o.files.len(), o.folders.len(), o.total, o.only_folders, o.picking()), (1, 1, 3, false, true));
+        let o = Outgoing::dropped(std::slice::from_ref(&inner));
+        assert!(!o.only_folders && o.picking());
+        assert!(Outgoing::dropped(&[dir.join("missing")]).only_folders);
+        let zips = zip_folders(std::slice::from_ref(&inner), &dir.join("out"), &AtomicBool::new(false)).unwrap();
+        assert_eq!(zips, vec![dir.join("out").join("Photos.zip")]);
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&zips[0]).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..z.len()).map(|i| z.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        names.sort();
+        assert_eq!(names, ["Photos/", "Photos/sub/", "Photos/sub/y.txt", "Photos/x.txt"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
