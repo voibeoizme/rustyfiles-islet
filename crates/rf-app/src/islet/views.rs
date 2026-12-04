@@ -1138,19 +1138,39 @@ fn chip(id: (&'static str, usize), text: String, look: Look, k: f32, cx: &mut Co
 
 fn music_pill(me: &Island, size: Size, look: Look, now: u64, window: &mut Window) -> Div {
     let k = me.k;
-    let (title, playing) = me.snap.session.as_ref().map_or((String::new(), false), |m| (m.title.clone(), m.playing));
-    let art = 24. * k;
-    let pad = 7. * k;
+    let (title, artist, playing) = me.snap.session.as_ref().map_or((String::new(), String::new(), false), |m| (m.title.clone(), m.artist.trim().to_string(), m.playing));
+    let art = 22. * k;
+    // (in from the round ends: the cover and the bars keep clear of the edge)
+    let pad = 12. * k;
+    let gap = 9. * k;
+    let fs = 12. * k;
     let bars_w = 4. * 3. * k + 3. * 2. * k;
-    let text_w = (size.w - 2. * pad - art - bars_w - 20. * k - 6. * k).max(10.);
+    let text_w = (size.w - 2. * pad - art - bars_w - 2. * gap - 4. * k).max(10.);
+    // the title, then the artist in the dim colour: the artist gets what the title leaves (at most two fifths), the title scrolls if it
+    // still doesn't fit
+    let since = now.saturating_sub(me.track_since);
+    let title_w = text_width(window, &title, fs, true);
+    let artist_w = if artist.is_empty() { 0. } else { text_width(window, &artist, fs, false) };
+    let between = 6. * k;
+    let room_artist = if artist.is_empty() { 0. } else { artist_w.min(text_w * 0.4).min((text_w - title_w - between).max(text_w * 0.25)) };
+    let room_title = (text_w - if room_artist > 0. { room_artist + between } else { 0. }).max(10.);
+    let text = h_flex()
+        .w(px(text_w))
+        .gap(px(between))
+        .items_center()
+        .overflow_hidden()
+        .child(marquee(window, &title, if room_artist > 0. { room_title.min(title_w + 1.) } else { room_title }, fs, true, look.text, since))
+        .when(room_artist > 0., |d| {
+            d.child(div().w(px(room_artist)).flex_shrink_0().text_size(px(fs)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(artist.clone()))
+        });
     h_flex()
         .size_full()
         .px(px(pad))
-        .gap(px(10. * k))
+        .gap(px(gap))
         .items_center()
-        .child(art_box(me, art, 7. * k, look, now, false))
-        .child(marquee(window, &title, text_w, 13. * k, true, look.text, now.saturating_sub(me.track_since)))
-        .child(bars(k, look.effect, playing, me.beat, now).ml(px(6. * k)))
+        .child(art_box(me, art, 6. * k, look, now, false))
+        .child(text)
+        .child(bars(k, look.effect, playing, me.beat, now).ml(px(4. * k)))
 }
 
 /// A bubble beside the pill (`acts.rs`), round: in the middle the cover for the music, the timer's or the stopwatch's symbol; around
