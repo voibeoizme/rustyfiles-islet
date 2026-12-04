@@ -377,6 +377,17 @@ fn notice(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island
     let k = me.k;
     let (icon, title, detail, color) = match &me.notice {
         Some(Notice::TimerDone) => (L::AlarmClock, t!("Time is up").to_string(), t!("Click to stop").to_string(), look.effect),
+        Some(Notice::Link { wifi, name, up }) => (
+            match (wifi, up) {
+                (true, true) => L::Wifi,
+                (true, false) => L::WifiOff,
+                (false, true) => L::Bluetooth,
+                (false, false) => L::BluetoothOff,
+            },
+            name.clone(),
+            if *up { t!("Connected") } else { t!("Disconnected") }.to_string(),
+            if *up { look.effect } else { look.dim },
+        ),
         Some(Notice::Alarm(time)) => (L::AlarmClock, format!("{} {time}", t!("Alarm")), t!("Click to stop").to_string(), look.effect),
         Some(Notice::LowBattery(name, p)) => (
             L::BatteryLow,

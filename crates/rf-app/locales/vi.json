@@ -2681,5 +2681,8 @@
  "a42c532b": "Báo thức",
  "4131d0f9": "Chưa có",
  "c221c77a": "Báo thức",
- "ca886e5f": "Báo lại"
+ "ca886e5f": "Báo lại",
+ "7bf69370": "Đã kết nối",
+ "2d1072ca": "Đã ngắt kết nối",
+ "1aece975": "Thông báo ngắn trên đảo khi clipboard thay đổi (không bao giờ hiện nội dung đã sao chép), và khi Wi-Fi hoặc thiết bị Bluetooth kết nối hay ngắt kết nối."
 }

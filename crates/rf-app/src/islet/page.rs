@@ -156,7 +156,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             Island,
             L::Bell,
             t!("Notices"),
-            t!("A short notice on the island when the clipboard changes. Never shows what was copied."),
+            t!("A short notice on the island when the clipboard changes (never what was copied), and when Wi-Fi or a Bluetooth device connects or disconnects."),
             Switch(|s| s.islet.notifications, |s, v| s.islet.notifications = v),
         ),
         e(

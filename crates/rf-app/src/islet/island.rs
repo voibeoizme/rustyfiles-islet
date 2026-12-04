@@ -91,6 +91,8 @@ pub(super) enum Notice {
     TimerDone,
     /// An alarm rang: its time ("07:30").
     Alarm(String),
+    /// Wi-Fi (`wifi`) or a Bluetooth device connected (`up`) or went: its name.
+    Link { wifi: bool, name: String, up: bool },
     /// A battery at 15 % or less: the device's name (`None`: this PC) and the percent.
     LowBattery(Option<String>, u8),
 }
@@ -113,6 +115,8 @@ pub(super) enum Event {
     Audio(AudioSnapshot),
     Power(BatterySnapshot),
     Bluetooth(BluetoothSnapshot),
+    /// The Wi-Fi network the PC is on (`None`: none).
+    Network(Option<String>),
     Lan(rf_isletlan::Event),
     /// The send from the island: bytes sent, of all.
     SendProgress(u64, u64),
@@ -197,6 +201,10 @@ pub struct Island {
     weather_gen: u64,
     weather_src: (String, bool),
     power_sub: Option<Subscription>,
+    net_sub: Option<Subscription>,
+    /// The Wi-Fi network and the Bluetooth devices connected, told when they change (`links.rs`).
+    wifi_edges: super::links::Edges,
+    bt_edges: super::links::Edges,
     bt_sub: Option<Subscription>,
     pub(super) battery: BatterySnapshot,
     /// Connected Bluetooth devices that report a battery: name, percent.
@@ -744,6 +752,19 @@ impl Island {
         }
     }
 
+    /// Wi-Fi or a Bluetooth device came or went: a short notice on the resting island (the newest change, when several came at once).
+    fn check_links(&mut self, now: u64, cx: &mut Context<Self>) {
+        let wifi = self.wifi_edges.settled(now, super::links::WIFI_SETTLE);
+        let bt = self.bt_edges.settled(now, super::links::BLUETOOTH_SETTLE);
+        if !self.s.notifications || self.hidden || self.view != View::Rest || self.press.is_some() {
+            return;
+        }
+        let last = wifi.into_iter().map(|(n, up)| (true, n, up)).chain(bt.into_iter().map(|(n, up)| (false, n, up))).last();
+        if let Some((wifi, name, up)) = last {
+            self.show_notice(Notice::Link { wifi, name, up }, cx);
+        }
+    }
+
     /// Snooze on a ringing notice: it stops, and a timer of five minutes runs.
     pub(super) fn snooze(&mut self, cx: &mut Context<Self>) {
         let now = backdrop::now_ms();
@@ -1248,14 +1269,32 @@ impl Island {
         self.power_sub = Some(power::subscribe(move |b| {
             let _ = tx.unbounded_send(Event::Power(b));
         }));
-        if self.s.device_batteries && self.bt_sub.is_none() {
+        // (Bluetooth is followed for the devices' batteries, and for the notices of devices coming and going)
+        let want_bt = self.s.device_batteries || self.s.notifications;
+        if want_bt && self.bt_sub.is_none() {
             let tx = self.events.clone();
             self.bt_sub = Some(bluetooth::subscribe(move |b| {
                 let _ = tx.unbounded_send(Event::Bluetooth(b.clone()));
             }));
-        } else if !self.s.device_batteries {
+        } else if !want_bt {
             self.bt_sub = None;
+            self.bt_edges = Default::default();
+        }
+        if !self.s.device_batteries {
             self.bt_batteries.clear();
+        }
+        if self.s.notifications && self.net_sub.is_none() {
+            let tx = self.events.clone();
+            self.net_sub = Some(rf_win::sysstatus::network::subscribe(move |n| {
+                let name = match &n.link {
+                    rf_win::sysstatus::network::Link::WiFi { name, .. } => Some(name.clone()),
+                    _ => None,
+                };
+                let _ = tx.unbounded_send(Event::Network(name));
+            }));
+        } else if !self.s.notifications {
+            self.net_sub = None;
+            self.wifi_edges = Default::default();
         }
     }
 
@@ -1361,10 +1400,14 @@ impl Island {
                     self.check_battery("", None, b.percent, b.charging || b.on_ac, cx);
                 }
             }
+            Event::Network(name) => self.wifi_edges.observe(name, backdrop::now_ms()),
             Event::Bluetooth(b) => {
-                self.bt_batteries = b.devices.iter().filter(|d| d.connected).filter_map(|d| d.battery.map(|p| (d.name.clone(), p))).collect();
-                for (name, p) in self.bt_batteries.clone() {
-                    self.check_battery(&format!("bt:{name}"), Some(name.clone()), Some(p), false, cx);
+                self.bt_edges.observe(b.connected.iter().cloned(), backdrop::now_ms());
+                if self.s.device_batteries {
+                    self.bt_batteries = b.devices.iter().filter(|d| d.connected).filter_map(|d| d.battery.map(|p| (d.name.clone(), p))).collect();
+                    for (name, p) in self.bt_batteries.clone() {
+                        self.check_battery(&format!("bt:{name}"), Some(name.clone()), Some(p), false, cx);
+                    }
                 }
             }
             Event::Media(snap) => {
@@ -1440,6 +1483,7 @@ impl Island {
             self.show_notice(Notice::TimerDone, cx);
         }
         self.check_alarms(cx);
+        self.check_links(now, cx);
         match &self.notice {
             // the timer's notice chimes every 2 s for a minute, until it is clicked
             Some(n) if n.rings() => {
@@ -1449,6 +1493,7 @@ impl Island {
                 }
             }
             Some(Notice::LowBattery(..)) if now.saturating_sub(self.notice_since) > 8000 && self.view == View::Notice => self.dismiss_notice(cx),
+            Some(Notice::Link { .. }) if now.saturating_sub(self.notice_since) > 3000 && self.view == View::Notice => self.dismiss_notice(cx),
             _ => {}
         }
         self.watch_clipboard(now, cx);
@@ -1940,6 +1985,9 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         weather_gen: 0,
         weather_src: (String::new(), false),
         power_sub: None,
+        net_sub: None,
+        wifi_edges: Default::default(),
+        bt_edges: Default::default(),
         bt_sub: None,
         battery: BatterySnapshot::default(),
         bt_batteries: Vec::new(),

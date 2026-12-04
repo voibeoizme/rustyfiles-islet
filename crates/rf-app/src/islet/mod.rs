@@ -25,6 +25,7 @@ pub(crate) mod clips;
 pub(crate) mod clock;
 pub(crate) mod control;
 pub(crate) mod island;
+pub(crate) mod links;
 pub(crate) mod lyrics;
 pub(crate) mod notes;
 pub(crate) mod page;
