@@ -20,7 +20,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 50
       - uses: dtolnay/rust-toolchain@stable
@@ -41,7 +41,7 @@ jobs:
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           "NAME=$name" | Out-File -Append $env:GITHUB_ENV
           "VER=$ver" | Out-File -Append $env:GITHUB_ENV
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ env.NAME }}
           path: ${{ env.NAME }}.zip
