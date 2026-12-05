@@ -171,6 +171,8 @@ pub(super) enum Event {
     /// The Wi-Fi network the PC is on (`None`: none).
     Network(Option<String>),
     Lan(rf_isletlan::Event),
+    /// Sending the rustyfiles way (hosted here while the island is on: `ferry::host_in_island`).
+    Send(crate::ferry::News),
     /// The send from the island: bytes sent, of all.
     SendProgress(u64, u64),
     SendDone(rf_isletlan::SendResult),
@@ -279,6 +281,9 @@ pub struct Island {
     // ---- files on the network
     lan: Option<rf_isletlan::Service>,
     pub(super) peers: Vec<rf_isletlan::Peer>,
+    /// The devices the rustyfiles way sees, and the send under way that way (its transfer).
+    rf_peers: Vec<rf_nearby::Peer>,
+    rf_out: Option<u64>,
     pub(super) outgoing: Option<Outgoing>,
     /// Offers that came in, the one shown first.
     pub(super) incoming: Vec<Incoming>,
@@ -1691,6 +1696,104 @@ impl Island {
         self.away_since = None;
     }
 
+    /// The one list of devices to send to: the rustyfiles way and Islet's, each device once (`rf_send`).
+    pub(super) fn devices(&self) -> Vec<rf_send::Device> {
+        let r: Vec<rf_send::RustyfilesPeer> = self.rf_peers.iter().map(|p| rf_send::RustyfilesPeer { id: &p.id, name: &p.name, os: &p.os, trusted: p.trusted }).collect();
+        let i: Vec<rf_send::IsletPeer> = self.peers.iter().map(|p| rf_send::IsletPeer { id: &p.id, name: &p.name, phone: p.phone }).collect();
+        rf_send::merge(&r, &i)
+    }
+
+    /// Sends the dropped files to a device of the one list, whichever way it takes them.
+    pub(super) fn send_to_device(&mut self, d: rf_send::Device, cx: &mut Context<Self>) {
+        match d.via {
+            rf_send::Via::Islet(id) => {
+                if let Some(peer) = self.peers.iter().find(|p| p.id == id).cloned() {
+                    self.send_to(peer, cx);
+                }
+            }
+            rf_send::Via::Rustyfiles(id) => {
+                let Some(o) = self.outgoing.as_mut() else { return };
+                if !o.picking() {
+                    return;
+                }
+                // (folders go as they are: the rustyfiles way takes them)
+                let paths: Vec<std::path::PathBuf> = o.files.iter().chain(o.folders.iter()).cloned().collect();
+                o.to = Some(d.name.clone());
+                match crate::ferry::send_paths(&id, &paths, cx) {
+                    Ok(t) => self.rf_out = Some(t),
+                    Err(e) => {
+                        log::warn!("islet: cannot send to {}: {e}", d.name);
+                        if let Some(o) = self.outgoing.as_mut() {
+                            o.result = Some(rf_isletlan::SendResult::Failed);
+                            o.ended_at = backdrop::now_ms();
+                        }
+                    }
+                }
+                self.retarget(cx);
+            }
+        }
+    }
+
+    /// Pairs with a device the rustyfiles way (both show the code to confirm; then it is trusted).
+    pub(super) fn pair_device(&mut self, id: String, cx: &mut Context<Self>) {
+        crate::ferry::pair_with(&id, cx);
+    }
+
+    /// What the rustyfiles way says: its devices, an offer, files coming in, a transfer's progress and end.
+    fn on_send(&mut self, news: crate::ferry::News, cx: &mut Context<Self>) {
+        use crate::ferry::News as N;
+        use rf_isletlan::Event as E;
+        match news {
+            N::Peers => self.rf_peers = crate::ferry::peers(cx),
+            N::Offer(o) => {
+                let id = o.transfer;
+                self.on_lan(E::Offer(super::share::offer_of(&o)), cx);
+                if let Some(i) = self.incoming.iter_mut().find(|i| i.offer.id == id) {
+                    i.rf = Some(o);
+                }
+            }
+            N::Receiving(o) => {
+                let id = o.transfer;
+                if !self.incoming.iter().any(|i| i.offer.id == id) {
+                    // (a trusted device's: taken without a question, shown with its progress)
+                    self.on_lan(E::Offer(super::share::offer_of(&o)), cx);
+                }
+                if let Some(i) = self.incoming.iter_mut().find(|i| i.offer.id == id) {
+                    i.state = InState::Receiving { done: 0, total: o.total_bytes };
+                    i.since = backdrop::now_ms();
+                    i.rf = Some(o);
+                }
+            }
+            N::Progress { transfer, done, total } if self.rf_out == Some(transfer) => {
+                if let Some(o) = self.outgoing.as_mut() {
+                    o.done = done;
+                    o.total = total;
+                }
+            }
+            N::Progress { transfer, done, total } => self.on_lan(E::Progress { id: transfer, done, total }, cx),
+            N::Finished { transfer, result } if self.rf_out == Some(transfer) => {
+                self.rf_out = None;
+                if let Some(o) = self.outgoing.as_mut() {
+                    o.result = Some(if result.ok {
+                        rf_isletlan::SendResult::Delivered
+                    } else if result.error.as_deref().is_some_and(|e| e.contains("declined")) {
+                        rf_isletlan::SendResult::Declined
+                    } else {
+                        if !result.cancelled {
+                            log::warn!("islet: a send ended: {}", crate::ferry::why(&result));
+                        }
+                        rf_isletlan::SendResult::Failed
+                    });
+                    o.ended_at = backdrop::now_ms();
+                }
+            }
+            N::Finished { transfer, result } if result.ok => self.on_lan(E::Received { id: transfer, paths: result.paths.iter().map(std::path::PathBuf::from).collect() }, cx),
+            N::Finished { transfer, .. } => self.on_lan(E::Failed(transfer), cx),
+        }
+        self.retarget(cx);
+        cx.notify();
+    }
+
     /// Sends the dropped files to a device, from a thread (the progress comes back as events).
     pub(super) fn send_to(&mut self, peer: rf_isletlan::Peer, cx: &mut Context<Self>) {
         let (Some(lan), Some(o)) = (self.lan.clone(), self.outgoing.as_mut()) else { return };
@@ -1844,6 +1947,9 @@ impl Island {
         if let Some(o) = self.outgoing.take() {
             o.cancel.store(true, Ordering::SeqCst);
         }
+        if let Some(t) = self.rf_out.take() {
+            crate::ferry::cancel_transfer(t, cx);
+        }
         let v = self.rest_view();
         self.go(v, cx);
     }
@@ -1854,8 +1960,13 @@ impl Island {
         if first.state != InState::Asking {
             return;
         }
-        if let Some(lan) = &self.lan {
-            lan.answer(first.offer.id, accept);
+        match &first.rf {
+            Some(o) => crate::ferry::answer_offer(o, accept, cx),
+            None => {
+                if let Some(lan) = &self.lan {
+                    lan.answer(first.offer.id, accept);
+                }
+            }
         }
         if !accept {
             self.incoming.remove(0);
@@ -1919,7 +2030,7 @@ impl Island {
         match e {
             E::Peers(p) => self.peers = p,
             E::Offer(o) => {
-                self.incoming.push(Incoming { offer: o, state: InState::Asking, since: now });
+                self.incoming.push(Incoming { offer: o, rf: None, state: InState::Asking, since: now });
                 chime();
                 if self.incoming.len() == 1 && !self.hidden && !matches!(self.view, View::Notice) && !self.outgoing.as_ref().is_some_and(|o| o.sending()) {
                     self.outgoing = None;
@@ -2066,6 +2177,7 @@ impl Island {
     fn on_event(&mut self, e: Event, cx: &mut Context<Self>) {
         match e {
             Event::Lan(e) => self.on_lan(e, cx),
+            Event::Send(n) => self.on_send(n, cx),
             Event::QuickPaste(e) => self.on_quick_paste(e, cx),
             Event::SendProgress(done, total) => {
                 if let Some(o) = self.outgoing.as_mut() {
@@ -2847,6 +2959,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         low_told: Default::default(),
         lan: None,
         peers: Vec::new(),
+        rf_peers: Vec::new(),
+        rf_out: None,
         outgoing: None,
         incoming: Vec::new(),
         drag_at: 0,
@@ -2940,6 +3054,13 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         me.apply_capture(cx);
     });
     start_tray(cx);
+    // sending the rustyfiles way is hosted here while the island is on (one list of devices, one progress, one way to answer)
+    {
+        let tx = view.read(cx).events.clone();
+        crate::ferry::host_in_island(move |news, _| {
+            let _ = tx.unbounded_send(Event::Send(news));
+        }, cx);
+    }
     view.update(cx, |me, cx| me.follow_weather(city, location, cx));
     let g = shape::in_window(pill, k);
     let first_shape = [g[0] * dev, g[1] * dev, g[2] * dev, g[3] * dev];
@@ -3055,6 +3176,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                             let (city, location) = (fresh.dock_weather_city.clone(), fresh.dock_weather_location);
                             crate::dock::look::set_plain(fresh.dock_opaque || fresh.dock_performance);
                             cx.set_global(fresh);
+                            crate::ferry::apply(cx);
                             if !islet.enabled {
                                 return true;
                             }
@@ -3074,6 +3196,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                             break;
                         }
                     }
+                    Command::Share(paths) => cx.update(|cx| view.update(cx, |me, cx| me.dropped(paths, cx))),
                     Command::Nothing => {}
                 }
             }

@@ -90,6 +90,8 @@ pub enum InState {
 
 pub struct Incoming {
     pub offer: Offer,
+    /// Coming the rustyfiles way (`rf_nearby`): its offer there (the card's offer is made from it, by its transfer).
+    pub rf: Option<rf_nearby::Offer>,
     pub state: InState,
     /// When the state last changed (`backdrop::now_ms`).
     pub since: u64,
@@ -192,6 +194,18 @@ pub fn text_preview(text: &str, max: usize) -> String {
 }
 
 /// This PC's name as the other devices show it (Islet sends the computer's name).
+/// A rustyfiles offer as the island's card shows one (by its transfer, the id its progress and its end come with).
+pub fn offer_of(o: &rf_nearby::Offer) -> Offer {
+    Offer {
+        id: o.transfer,
+        from: o.from_name.clone(),
+        avatar: None,
+        files: o.names.iter().map(|n| rf_isletlan::proto::FileEntry { name: n.clone(), size: 0 }).collect(),
+        text: None,
+        total: o.total_bytes,
+    }
+}
+
 pub fn computer_name() -> String {
     std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).ok().map(|n| rf_isletlan::proto::display_name(&n)).filter(|n| !n.is_empty()).unwrap_or_else(|| "PC".into())
 }
@@ -237,7 +251,7 @@ mod tests {
     #[test]
     fn what_has_ended_goes_after_a_while() {
         let offer = Offer { id: 1, from: "x".into(), avatar: None, files: Vec::new(), text: None, total: 10 };
-        let mut i = Incoming { offer, state: InState::Asking, since: 0 };
+        let mut i = Incoming { offer, rf: None, state: InState::Asking, since: 0 };
         assert_eq!(i.linger_ms(), None);
         i.state = InState::Receiving { done: 5, total: 10 };
         assert_eq!(i.fraction(), 0.5);

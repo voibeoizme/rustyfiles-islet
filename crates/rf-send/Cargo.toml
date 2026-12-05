@@ -1,0 +1,9 @@
+[package]
+name = "rf-send"
+description = "Send files: one list of the devices on the network, whichever way each one takes files (rustyfiles' own protocol, rf-nearby, or Islet's, rf-isletlan). Platform-free and pure: the apps drive the protocols and ask this crate what to show and which way to send."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

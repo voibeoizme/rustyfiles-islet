@@ -10,6 +10,13 @@ Bước 1 của "Gửi file" hợp nhất:
 - Một tên máy chung cho mọi cách gửi, đặt ở Settings › Gửi file. Mục tên máy và công tắc nhận file đã bỏ khỏi trang Islet.
 - Máy đã ghép đôi (tin cậy) gửi tới là tự nhận, không hỏi (mặc định bật).
 
+Bước 2:
+- Khi đảo bật, đảo lo toàn bộ việc gửi file. Kéo file vào đảo thấy một danh sách chung: máy có Rustyfiles (Windows, Mac), máy có Islet, điện thoại Islet, và điện thoại qua mã QR. Một máy có cả hai chỉ hiện một lần. Máy đã ghép đôi có biểu tượng khiên và đứng đầu.
+- Máy Rustyfiles chưa ghép đôi có nút "Ghép đôi" ngay trong danh sách trên đảo.
+- File từ máy Rustyfiles gửi tới cũng hiện trên đảo như file từ Islet: hỏi Nhận hoặc Từ chối, máy tin cậy thì nhận luôn, có tiến độ và nút Mở, Hiện.
+- Menu chuột phải "Gửi file…" trong Rustyfiles đưa file sang đảo để chọn máy.
+- Gói mới rf-send giữ phần danh sách chung, để sau này dùng lại cho Islet độc lập.
+
 ## Islet 0.9.2 (05/12/2026), trên rustyfiles 1.1.0
 
 - Đảo khi rảnh hiện thời tiết, ngày và giờ theo thứ tự như Islet: "☁ 23°  05/12/2026  07:40".

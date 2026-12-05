@@ -136,6 +136,79 @@ pub struct Ferry {
     /// away (issue 398: pairing again within three minutes, the panel went at the first try's end).
     asked: HashMap<String, u64>,
     next_ask: u64,
+    /// The island hosts sending (`IN_ISLAND`): it shows the devices, the transfers and the offers itself.
+    watch: Option<std::rc::Rc<dyn Fn(News, &mut App)>>,
+}
+
+/// What the island hears from rustyfiles' protocol when it hosts sending.
+#[derive(Clone, Debug)]
+pub(crate) enum News {
+    Peers,
+    /// An offer from a device that is not trusted: the island asks (then [`answer_offer`]).
+    Offer(Offer),
+    /// Files coming in (a trusted device's, or an offer said yes to): by its transfer.
+    Receiving(Offer),
+    Progress { transfer: u64, done: u64, total: u64 },
+    Finished { transfer: u64, result: TransferResult },
+}
+
+/// Sending is hosted by the island's process while the island is on (one list, one progress, one way to answer, there); the main
+/// rustyfiles hosts it only while the island is off.
+static IN_ISLAND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// In the island's process, before [`init`]: it hosts sending, and hears what happens through `watch`.
+pub(crate) fn host_in_island(watch: impl Fn(News, &mut App) + 'static, cx: &mut App) {
+    IN_ISLAND.store(true, Ordering::Relaxed);
+    init(cx);
+    cx.global_mut::<Ferry>().watch = Some(std::rc::Rc::new(watch));
+}
+
+fn tell(news: News, cx: &mut App) -> bool {
+    match cx.try_global::<Ferry>().and_then(|f| f.watch.clone()) {
+        Some(w) => {
+            w(news, cx);
+            true
+        }
+        None => false,
+    }
+}
+
+/// The devices rustyfiles' protocol sees now.
+pub(crate) fn peers(cx: &App) -> Vec<Peer> {
+    cx.try_global::<Ferry>().map(|f| f.peers.clone()).unwrap_or_default()
+}
+
+/// Sends `paths` to a device (the island follows it by the transfer returned).
+pub(crate) fn send_paths(peer_id: &str, paths: &[PathBuf], cx: &mut App) -> Result<u64, String> {
+    let Some(n) = cx.try_global::<Ferry>().and_then(|f| f.nearby.clone()) else { return Err(t!("Aktarım yarıda kaldı.").to_string()) };
+    n.send(peer_id.to_string(), paths.iter().map(|p| p.to_string_lossy().into_owned()).collect()).map_err(|e| failure_text(Some(&e.to_string())))
+}
+
+/// The island's answer to an offer: yes takes it into the folder for incoming files.
+pub(crate) fn answer_offer(offer: &Offer, yes: bool, cx: &mut App) {
+    let Some(n) = cx.try_global::<Ferry>().and_then(|f| f.nearby.clone()) else { return };
+    if yes {
+        let dest = inbox_of(cx.global::<Settings>());
+        n.accept(offer.id, dest.to_string_lossy().into_owned());
+    } else {
+        n.reject(offer.id);
+    }
+}
+
+pub(crate) fn cancel_transfer(transfer: u64, cx: &App) {
+    if let Some(n) = cx.try_global::<Ferry>().and_then(|f| f.nearby.clone()) {
+        n.cancel(transfer);
+    }
+}
+
+/// Pairs with a device (the code is asked about on both).
+pub(crate) fn pair_with(peer_id: &str, cx: &mut App) {
+    pair(peer_id.to_string(), cx);
+}
+
+/// Why a transfer ended badly, in the interface's words.
+pub(crate) fn why(result: &TransferResult) -> String {
+    failure_text(result.error.as_deref())
 }
 
 /// Settings > Ferry on screen, in `window`, last drawn at `seen`; `restore` is the visibility to go back to when it goes.
@@ -176,7 +249,9 @@ pub fn apply(cx: &mut App) {
         return;
     }
     let s = cx.global::<Settings>();
-    let want = s.ferry_enabled.then(|| Started { name: name_of(s), inbox: inbox_of(s).to_string_lossy().into_owned(), auto_accept_trusted: s.ferry_auto_accept_trusted });
+    // (while the island is on, its process hosts sending: `IN_ISLAND`)
+    let here = IN_ISLAND.load(Ordering::Relaxed) || !s.islet.enabled;
+    let want = (s.ferry_enabled && here).then(|| Started { name: name_of(s), inbox: inbox_of(s).to_string_lossy().into_owned(), auto_accept_trusted: s.ferry_auto_accept_trusted });
     let vis = match s.ferry_visibility {
         FerryVisibility::Off => Visibility::Off,
         FerryVisibility::Trusted => Visibility::Trusted,
@@ -264,6 +339,12 @@ fn inbox_of(s: &Settings) -> PathBuf {
     dirs::download_dir().or_else(|| dirs::home_dir().map(|h| h.join("Downloads"))).unwrap_or_default()
 }
 
+/// The island hosts sending (it is on): rustyfiles' "Send file…" hands the files to it.
+pub(crate) fn island_hosts(cx: &App) -> bool {
+    let s = cx.global::<Settings>();
+    !IN_ISLAND.load(Ordering::Relaxed) && s.islet.enabled && (s.ferry_enabled || s.islet.lan_receive)
+}
+
 /// Whether Ferry runs (the menu offers it only then).
 pub(crate) fn running(cx: &App) -> bool {
     cx.try_global::<Ferry>().is_some_and(|f| f.nearby.is_some())
@@ -273,9 +354,15 @@ fn on_event(ev: Ev, cx: &mut App) {
     match ev {
         Ev::Peers(peers) => {
             cx.global_mut::<Ferry>().peers = peers;
+            tell(News::Peers, cx);
             cx.refresh_windows();
         }
-        Ev::Offer(offer) => ask(Question::Offer(offer), cx),
+        Ev::Offer(offer) => {
+            if !tell(News::Offer(offer.clone()), cx) {
+                ask(Question::Offer(offer), cx);
+            }
+        }
+        Ev::Receiving(offer) if tell(News::Receiving(offer.clone()), cx) => {}
         Ev::Receiving(offer) => {
             let dest = inbox_of(cx.global::<Settings>());
             cx.global_mut::<Ferry>().incoming.insert(offer.transfer, offer.from_name.clone());
@@ -283,11 +370,13 @@ fn on_event(ev: Ev, cx: &mut App) {
             track(cx, offer.transfer, format!("{}: {}", t!("Ferry ile alınıyor"), offer.from_name), Some(dest));
         }
         Ev::Progress(transfer, done, total) => {
+            tell(News::Progress { transfer, done, total }, cx);
             if let Some(tx) = cx.global::<Ferry>().transfers.get(&transfer) {
                 let _ = tx.send(Step::Progress(done, total));
             }
         }
         Ev::Finished(transfer, result) => {
+            tell(News::Finished { transfer, result: result.clone() }, cx);
             let from = cx.global_mut::<Ferry>().incoming.remove(&transfer);
             if let Some(from) = from
                 && result.ok
@@ -944,6 +1033,18 @@ pub(crate) fn page(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         switch("ferry-auto", p, auto, move |_, cx| settings::update(cx, |s| s.ferry_auto_accept_trusted = !auto)),
     ));
 
+    if island_hosts(cx) {
+        // (the island's process hosts sending: the devices, pairing and the transfers are on the island)
+        v.push(section(p, t!("Yakındaki cihazlar")));
+        v.push(card(
+            p,
+            L::Send,
+            t!("Devices are on the island"),
+            Some(t!("While the island is on, it does the sending: drag files onto it (or use Send file… in the menu) to see every device, rustyfiles and Islet alike, and pair a computer there.")),
+            div().into_any_element(),
+        ));
+        return v;
+    }
     v.push(section(p, t!("Yakındaki cihazlar")));
     let everyone = s.ferry_visibility == FerryVisibility::Everyone;
     v.push(card(

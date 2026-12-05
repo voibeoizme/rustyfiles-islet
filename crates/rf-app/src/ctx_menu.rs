@@ -667,7 +667,14 @@ impl FolderView {
             let shelf_items = items.to_vec();
             v.push(Item::action(t!("Rafa ekle"), icon(L::Inbox), act(me, move |_, _, cx| cx.emit(FolderEvent::AddToShelf(shelf_items.clone())))).hint(crate::keymap_editor::menu_keys("Ctrl+Shift+S", cx)));
         }
-        if !in_archive && crate::ferry::running(cx) {
+        if !in_archive && crate::ferry::island_hosts(cx) {
+            let paths = items.to_vec();
+            v.push(Item::action(t!("Ferry ile gönder"), icon(L::Send), move |_, _| {
+                if !crate::islet::control::share(&paths) {
+                    log::warn!("islet: the island did not take the files to send");
+                }
+            }));
+        } else if !in_archive && crate::ferry::running(cx) {
             v.push(Item::sub(t!("Ferry ile gönder"), icon(L::Send), crate::ferry::menu_items(items, cx)));
         }
         if items.len() > 1 && !self.is_search() && !in_archive {

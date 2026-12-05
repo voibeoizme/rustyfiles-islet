@@ -931,7 +931,8 @@ fn share_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> 
                 }),
             ),
     );
-    if me.peers.is_empty() {
+    let devices = me.devices();
+    if devices.is_empty() {
         list = list.child(
             h_flex()
                 .h(px(84. * k))
@@ -945,7 +946,7 @@ fn share_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> 
         );
     } else {
         list = list.child(div().text_size(px(11. * k)).text_color(look.dim).child(t!("Send to")));
-        for (i, p) in me.peers.iter().take(3).enumerate() {
+        for (i, p) in devices.iter().take(3).enumerate() {
             let peer = p.clone();
             list = list.child(
                 h_flex()
@@ -960,14 +961,35 @@ fn share_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> 
                     .cursor_pointer()
                     .hover(|s| s.bg(look.track))
                     .text_size(px(13. * k))
-                    .child(Icon::new(if p.phone { L::Smartphone } else { L::Monitor }).size(px(16. * k)))
+                    .child(Icon::new(if p.phone { L::Smartphone } else if p.trusted { L::ShieldCheck } else { L::Monitor }).size(px(16. * k)))
                     .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().child(p.name.clone()))
+                    // (a computer not paired yet: pairing makes what it sends come without a question)
+                    .when_some(match (&p.via, p.trusted) { (rf_send::Via::Rustyfiles(id), false) => Some(id.clone()), _ => None }, |d, id| {
+                        d.child(
+                            div()
+                                .id(("islet-pair", i))
+                                .px(px(8. * k))
+                                .py(px(2. * k))
+                                .rounded(px(8. * k))
+                                .text_size(px(11. * k))
+                                .text_color(look.dim)
+                                .hover(|s| s.bg(look.track))
+                                .child(t!("Pair").to_string())
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |me, _, _, cx| {
+                                        cx.stop_propagation();
+                                        me.pair_device(id.clone(), cx);
+                                    }),
+                                ),
+                        )
+                    })
                     .child(Icon::new(L::Send).size(px(14. * k)).text_color(look.dim))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |me, _, _, cx| {
                             cx.stop_propagation();
-                            me.send_to(peer.clone(), cx);
+                            me.send_to_device(peer.clone(), cx);
                             cx.notify();
                         }),
                     ),

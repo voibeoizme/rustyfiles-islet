@@ -24,19 +24,36 @@ pub fn is_arg(arg: Option<&str>) -> bool {
 }
 
 /// What a message on the island's pipe asks for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     Stop,
     Reload,
+    /// Send these files (rustyfiles' "Send file…" menu): the island lists the devices for them.
+    Share(Vec<std::path::PathBuf>),
     Nothing,
 }
 
+/// The line that asks the island to send `paths` (tab-separated: no path has a tab).
+pub fn share_line(paths: &[std::path::PathBuf]) -> String {
+    std::iter::once("share".to_string()).chain(paths.iter().map(|p| p.to_string_lossy().into_owned())).collect::<Vec<_>>().join("\t")
+}
+
 pub fn parse_command(line: &str) -> Command {
+    let line = line.trim_end_matches(['\r', '\n']);
+    if let Some(rest) = line.strip_prefix("share\t") {
+        let paths: Vec<std::path::PathBuf> = rest.split('\t').filter(|p| !p.is_empty()).map(std::path::PathBuf::from).collect();
+        return if paths.is_empty() { Command::Nothing } else { Command::Share(paths) };
+    }
     match line.trim() {
         "stop" => Command::Stop,
         "reload" => Command::Reload,
         _ => Command::Nothing,
     }
+}
+
+/// Asks the island to send `paths` (it shows the devices). False when no island answered.
+pub fn share(paths: &[std::path::PathBuf]) -> bool {
+    rf_win::single_instance::send_to(APP, &share_line(paths))
 }
 
 /// What the main rustyfiles does about the island.
@@ -297,6 +314,9 @@ mod tests {
         assert_eq!(parse_command(" reload"), Command::Reload);
         assert_eq!(parse_command("ping"), Command::Nothing);
         assert_eq!(parse_command("hello"), Command::Nothing);
+        let paths = vec![std::path::PathBuf::from(r"C:\a b\x.txt"), std::path::PathBuf::from(r"D:\y")];
+        assert_eq!(parse_command(&(share_line(&paths) + "\r\n")), Command::Share(paths));
+        assert_eq!(parse_command("share\t"), Command::Nothing);
     }
 
     #[test]
