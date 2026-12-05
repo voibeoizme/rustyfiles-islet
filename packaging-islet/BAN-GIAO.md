@@ -1,7 +1,7 @@
 # Bàn giao: Rustyfiles + Islet
 
 Tài liệu này để bất kỳ ai (người hay công cụ AI khác như Cursor, Codex, Copilot...) mở repo là làm tiếp được.
-Cập nhật: 05/12/2026, Islet 0.10.5, nền rustyfiles 1.1.1.
+Cập nhật: 05/12/2026, Islet 0.10.6, nền rustyfiles 1.1.2.
 
 ## 1. Đây là gì
 
@@ -94,10 +94,10 @@ Script in ra các chuỗi còn thiếu bản dịch (bỏ qua các chuỗi chỉ
 
 ## 8. Đang dở và việc tiếp theo
 
-- **Gộp giờ, điều khiển, thông báo của Dock lên đảo:** mới là kế hoạch, chưa duyệt. Tài liệu: https://claude.ai/artifact/Nbj2xxCkuZXb234YhhLYuL (4 bước, 4 câu hỏi chờ chủ repo).
+- **Gộp giờ, điều khiển, thông báo của Dock lên đảo:** mới là kế hoạch, chưa duyệt. Chủ repo hoãn lại (05/12/2026) để kiểm tra và dọn dẹp trước. Tài liệu: https://claude.ai/artifact/Nbj2xxCkuZXb234YhhLYuL (4 bước, 4 câu hỏi chờ chủ repo).
 - Gửi file: chưa có "quên thiết bị tin cậy" và đo tốc độ khi đảo đang giữ phần nhận.
 - Quay màn hình chưa được xác nhận trên màn hình thật.
 - Sau này: tách Islet thành app độc lập (không cần Rustyfiles). Phần đã tách sẵn: `rf-tools`, `rf-isletlan`, `rf-send`.
 - App Android đồng hành (gửi file LAN) là dự án riêng, cùng giao thức `rf-isletlan`.
-- rustyfiles gốc đã có **1.1.2**; repo đang ở 1.1.1 (gộp ở 0.10.5). Gộp tiếp theo cách ở mục 1 khi chủ repo muốn.
+- Repo đang ở rustyfiles gốc **1.1.2** (gộp ở 0.10.6, thêm crate `rf-convert` của bản gốc). Bản gốc mới hơn thì gộp theo cách ở mục 1 khi chủ repo muốn.
 - 0.10.5 đưa lại tab **Pin thiết bị** trên đảo to (từ bản Codex của chủ repo); hàng tab giờ có 5 tab, `shape::HUB_W` = 574.

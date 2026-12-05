@@ -2,6 +2,22 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.10.6 (05/12/2026), trên rustyfiles 1.1.2
+
+Đảo không đổi. Phần Rustyfiles lên bản 1.1.2 của bản gốc:
+- **Chuyển đổi ảnh** ngay trong menu chuột phải: đổi ảnh sang định dạng khác, file mới nằm cạnh file gốc. Giữ Shift khi bấm định dạng để chọn chất lượng và cạnh dài nhất.
+- **Tháo ổ cứng gắn ngoài** được, kể cả ổ cứng di động; khi không tháo được thì báo chương trình nào đang giữ ổ.
+- Menu chuột phải: dòng Sao chép đường dẫn có nút sao chép kèm dấu ngoặc kép (Ctrl+Alt+C); có thể đưa In vào menu đầu tiên.
+- Ctrl+PageDown và Ctrl+PageUp chuyển tab như trình duyệt.
+- Nhóm theo ngày có thêm Trong tương lai, Tuần trước, Tháng trước, Năm trước.
+- Ảnh thu nhỏ cho file SVG; ảnh JPEG và RAW của máy ảnh lấy ảnh xem trước có sẵn trong file nên hiện nhanh hơn.
+- Kéo thả gần mép trên hoặc dưới thì danh sách tự cuộn.
+- Cửa sổ Mở/Lưu mở ở thư mục dùng lần trước cho từng ứng dụng.
+- DirectLook không còn tự đóng khi xem trang web (hiện dạng chữ kèm liên kết), phát được âm thanh trên loa 24 hoặc 32 bit.
+- Thêm cỡ chữ Rất lớn; dấu phần trăm viết theo đúng ngôn ngữ.
+- Dock mảnh chỉ phồng ra khi chuột dừng trên nó, không phồng khi chuột chỉ lướt qua.
+- Cùng nhiều sửa nhỏ khác.
+
 ## Islet 0.10.5 (05/12/2026), trên rustyfiles 1.1.1
 
 - **Lên rustyfiles 1.1.1** (bản cập nhật mới của rustyfiles gốc): sắp xếp tên file theo đúng thứ tự chữ cái của ngôn ngữ, menu chuột phải kiểu cũ của Windows có thêm mục gửi file, Status Center và bảng Bố cục dùng đúng phông chữ đã chọn, kéo thả file ổn định hơn, tháo ổ USB không còn bị từ chối, bấm vào thư mục trên thanh địa chỉ giữ nguyên chỗ đang xem, cửa sổ Mở/Lưu tự đóng khi cửa sổ gọi nó đã tắt, cùng nhiều sửa nhỏ khác.
