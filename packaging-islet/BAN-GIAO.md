@@ -99,3 +99,5 @@ Script in ra các chuỗi còn thiếu bản dịch (bỏ qua các chuỗi chỉ
 - Quay màn hình chưa được xác nhận trên màn hình thật.
 - Sau này: tách Islet thành app độc lập (không cần Rustyfiles). Phần đã tách sẵn: `rf-tools`, `rf-isletlan`, `rf-send`.
 - App Android đồng hành (gửi file LAN) là dự án riêng, cùng giao thức `rf-isletlan`.
+- rustyfiles gốc đã có **1.1.2**; repo đang ở 1.1.1 (gộp ở 0.10.5). Gộp tiếp theo cách ở mục 1 khi chủ repo muốn.
+- 0.10.5 đưa lại tab **Pin thiết bị** trên đảo to (từ bản Codex của chủ repo); hàng tab giờ có 5 tab, `shape::HUB_W` = 574.
