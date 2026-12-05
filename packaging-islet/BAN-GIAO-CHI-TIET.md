@@ -105,10 +105,14 @@ cargo run -p rf-app --bin rustyfiles
 - Bấm vào đảo luôn mở đúng việc đang ở đảo chính, không nhớ tab cũ.
 - Đảo phồng nhẹ (~3%) khi rê chuột, lún nhẹ khi nhấn. Tôn trọng "tắt hoạt ảnh" của Windows.
 - Hoạt ảnh vẽ theo tần số màn hình (`request_animation_frame`), không dùng hẹn giờ 33 ms.
+- Viên đảo khi nghỉ: thời tiết · ngày · giờ (giờ 24h, ngày dd/MM/yyyy).
+- Đang nghe nhạc: bấm lần 1 ra thẻ điều khiển nhạc đầy đủ, bấm lần 2 ra đảo to. Thanh tiến độ kéo được. Không có thẻ chỉ có nút phát/dừng.
+- Ưu tiên gộp mọi thứ vào chính đảo, hạn chế mở cửa sổ hay popup riêng.
+- Nguồn ngoài (lời bài hát LRCLIB + NetEase, thời tiết) phải miễn phí.
 
 ## 7. Đã quyết định bỏ
 
-Theme/skin đảo (kể cả nền ảnh), các hiệu ứng thẻ nhạc (chỉ giữ cột sóng nhún theo nhịp), tab Pin, Phiên AI / AI Hub, tài khoản/đám mây, LibreOffice (Word → PDF dùng Office có sẵn), chữ "Ferry" trên giao diện (gộp thành "Gửi file"; máy tin cậy tự nhận file).
+Theme/skin đảo (kể cả nền ảnh), các hiệu ứng thẻ nhạc (chỉ giữ cột sóng nhún theo nhịp), tab Pin cũ (tab "Pin thiết bị" hiện nay là bản người dùng tự thêm lại trong 0.10.5, giữ nguyên), Phiên AI / AI Hub, tài khoản/đám mây, LibreOffice (Word → PDF dùng Office có sẵn), chữ "Ferry" trên giao diện (gộp thành "Gửi file"; máy tin cậy tự nhận file).
 
 ## 8. Đã có (tóm tắt, chi tiết trong CHANGELOG)
 
