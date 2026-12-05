@@ -118,10 +118,81 @@ pub fn window_size(k: f32) -> (f32, f32) {
 
 /// The spring of a growth: a quick ease out with a little overshoot (Islet's island bounces as it grows).
 pub fn ease_out_back(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    let c1 = 1.25;
+    spring(t, 1.25)
+}
+
+/// An ease out that passes its end by `4·c1³ / (27·(c1+1)²)` of the way and comes back (c1 1.25: about 6 %).
+fn spring(t: f32, c1: f32) -> f32 {
+    // (exactly 0 at the start: the terms do not quite cancel in f32, and the first frame would move)
+    if t <= 0.0 {
+        return 0.0;
+    }
+    let t = t.min(1.0);
     let c3 = c1 + 1.0;
     1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
+}
+
+/// CSS's `cubic-bezier(x1, y1, x2, y2)` at `t` (the curve from (0, 0) to (1, 1); y may pass 1 on the way).
+pub fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
+    if t <= 0.0 {
+        return 0.0;
+    }
+    if t >= 1.0 {
+        return 1.0;
+    }
+    let at = |p1: f32, p2: f32, s: f32| {
+        let u = 1.0 - s;
+        3.0 * u * u * s * p1 + 3.0 * u * s * s * p2 + s * s * s
+    };
+    let slope = |p1: f32, p2: f32, s: f32| {
+        let u = 1.0 - s;
+        3.0 * u * u * p1 + 6.0 * u * s * (p2 - p1) + 3.0 * s * s * (1.0 - p2)
+    };
+    // the s whose x is t: Newton's steps, then halving if they stray
+    let mut s = t;
+    for _ in 0..8 {
+        let d = slope(x1, x2, s);
+        if d.abs() < 1e-6 {
+            break;
+        }
+        let next = s - (at(x1, x2, s) - t) / d;
+        if !(0.0..=1.0).contains(&next) {
+            break;
+        }
+        s = next;
+    }
+    if (at(x1, x2, s) - t).abs() > 1e-4 {
+        let (mut lo, mut hi) = (0.0f32, 1.0f32);
+        s = t;
+        for _ in 0..30 {
+            if at(x1, x2, s) < t { lo = s } else { hi = s }
+            s = (lo + hi) / 2.0;
+        }
+    }
+    at(y1, y2, s)
+}
+
+/// The shrink: Islet 1.0.8's island spring, `cubic-bezier(0.22, 1.05, 0.32, 1)` (its `Motion.SpringIsland`, the one its island
+/// morphs with): quick, smooth, and only a breath past the end. It replaced a spring with a dip and a hold before the shrink, which
+/// still looked stiff beside Islet's.
+pub fn ease_shrink(t: f32) -> f32 {
+    cubic_bezier(0.22, 1.05, 0.32, 1.0, t)
+}
+
+/// How visible the leaving and the coming content are at progress `t` (out, in).
+///
+/// A growth: the small content goes in the first third, the big one comes once the island is nearly grown.
+///
+/// A shrink, as Islet 1.0.8 swaps its views: the leaving content is gone at once (only the glass changes shape, so nothing is cut by
+/// the edge closing in), and the new one fades in from the start, 25 ms in, over 250 ms of its 280 ms move, eased out
+/// (`cubic-bezier(0.2, 0.7, 0.2, 1)`, its `Motion.EaseOut`); here as shares of the move, so the speed setting scales both alike.
+pub fn fades(shrink: bool, t: f32) -> (f32, f32) {
+    if shrink {
+        let s = ((t - 25.0 / 280.0) / (250.0 / 280.0)).clamp(0.0, 1.0);
+        (0.0, cubic_bezier(0.2, 0.7, 0.2, 1.0, s))
+    } else {
+        ((1.0 - t * 3.0).clamp(0.0, 1.0), ((t - 0.3) * 2.0).clamp(0.0, 1.0))
+    }
 }
 
 /// A shrink: an ease out without overshoot.
@@ -140,14 +211,16 @@ pub fn progress(elapsed_ms: u64, duration_ms: u64) -> f32 {
     if duration_ms == 0 { 1.0 } else { (elapsed_ms as f32 / duration_ms as f32).clamp(0.0, 1.0) }
 }
 
-/// The eased share of a move at progress `t`.
+/// The eased share of a move at progress `t`: the growth's bouncing spring, Islet's island spring for a shrink.
 pub fn eased(a: Size, b: Size, t: f32) -> f32 {
-    if grows(a, b) { ease_out_back(t) } else { ease_out_cubic(t) }
+    if grows(a, b) { ease_out_back(t) } else { ease_shrink(t) }
 }
 
 /// The shape at the eased share `e` of the way from `a` to `b` (past 1 in the overshoot). The radius never exceeds half the height.
 pub fn between(a: Size, b: Size, e: f32) -> Size {
-    let lerp = |x: f32, y: f32| x + (y - x) * e;
+    // past the end of a shrink (the spring's dip) the side dips by a share of at most 1.5 times its own size, not of the whole way:
+    // the big island's height is many pills, and a dip measured on it would pinch the pill
+    let lerp = |x: f32, y: f32| if e > 1.0 && y < x { y - (e - 1.0) * (x - y).min(1.5 * y) } else { x + (y - x) * e };
     let h = lerp(a.h, b.h).max(a.h.min(b.h) * 0.8);
     let w = lerp(a.w, b.w).max(a.w.min(b.w) * 0.8);
     Size { w, h, r: lerp(a.r, b.r).min(h / 2.0).max(0.0) }
@@ -275,10 +348,52 @@ mod tests {
     }
 
     #[test]
-    fn growths_overshoot_a_little_and_shrinks_never_go_below() {
-        let peak = (0..=40).map(|i| eased(PILL, CLOCK_CARD, i as f32 / 40.0)).fold(0.0f32, f32::max);
-        assert!(peak > 1.0 && peak < 1.0 + OVERSHOOT);
-        assert!((0..=40).all(|i| eased(CLOCK_CARD, PILL, i as f32 / 40.0) <= 1.0 + 1e-5));
+    fn growths_bounce_and_shrinks_are_islets_spring() {
+        let peak = |a: Size, b: Size| (0..=200).map(|i| eased(a, b, i as f32 / 200.0)).fold(0.0f32, f32::max);
+        let grow = peak(PILL, CLOCK_CARD);
+        assert!(grow > 1.0 && grow < 1.0 + OVERSHOOT);
+        // a shrink only passes its end by a breath, so the pill is never pinched
+        let shrink = peak(CLOCK_CARD, PILL);
+        assert!(shrink >= 1.0 && shrink < 1.01, "{shrink}");
+        for big in [BIG, CLOCK_CARD, PLAYER, LARGEST] {
+            let frames = (0..=200).map(|i| between(big, PILL, eased(big, PILL, i as f32 / 200.0)));
+            let (w, h) = frames.fold((f32::MAX, f32::MAX), |(w, h), s| (w.min(s.w), h.min(s.h)));
+            assert!(w >= PILL.w * 0.98 && h >= PILL.h * 0.98, "{big:?}: {w} x {h}");
+        }
+        // and it never goes backwards on the way
+        let e: Vec<f32> = (0..=200).map(|i| ease_shrink(i as f32 / 200.0)).collect();
+        assert!(e.windows(2).take_while(|w| w[0] < 1.0).all(|w| w[1] >= w[0] - 1e-6));
+    }
+
+    #[test]
+    fn the_bezier_is_csss() {
+        // a straight line is itself; the ends are exact; the middle of a symmetric ease is its middle
+        for t in [0.1, 0.25, 0.5, 0.9] {
+            assert!((cubic_bezier(0.0, 0.0, 1.0, 1.0, t) - t).abs() < 1e-3);
+        }
+        assert_eq!(cubic_bezier(0.22, 1.05, 0.32, 1.0, 0.0), 0.0);
+        assert_eq!(cubic_bezier(0.22, 1.05, 0.32, 1.0, 1.0), 1.0);
+        assert!((cubic_bezier(0.42, 0.0, 0.58, 1.0, 0.5) - 0.5).abs() < 1e-3);
+        // Islet's island spring is most of the way there by a third of the time
+        assert!(ease_shrink(1.0 / 3.0) > 0.75);
+    }
+
+    #[test]
+    fn a_shrink_swaps_content_as_islet_does() {
+        // the leaving content is gone at once; the new one starts 25 ms in and is all there by the end
+        for t in [0.0, 0.05, 0.5, 1.0] {
+            assert_eq!(fades(true, t).0, 0.0);
+        }
+        assert_eq!(fades(true, 0.05).1, 0.0);
+        assert!(fades(true, 0.3).1 > 0.5, "eased out: most of it early");
+        assert_eq!(fades(true, 1.0).1, 1.0);
+        // a growth keeps its cross-fade: the two never both show much at once
+        assert_eq!(fades(false, 0.0), (1.0, 0.0));
+        assert_eq!(fades(false, 1.0), (0.0, 1.0));
+        assert!((0..=100).all(|i| {
+            let (o, n) = fades(false, i as f32 / 100.0);
+            o.min(n) < 0.05
+        }));
     }
 
     #[test]

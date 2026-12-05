@@ -94,9 +94,10 @@ pub(super) fn island(me: &mut Island, pal: Palette, fallback: bool, f: Size, g: 
     let changing = t < 1.0 && me.prev_view != me.view;
     // another tab of the same card: the row of tabs stays, the bodies cross-fade as a view's do
     let tab_changing = !changing && t < 1.0 && hub_view(me.view) && me.prev_tab != me.tab;
-    // the leaving view fades out in the first third of the move, the new one in from a third on
-    let out_a = (1.0 - t * 3.0).clamp(0.0, 1.0);
-    let in_a = if changing || tab_changing { ((t - 0.3) * 2.0).clamp(0.0, 1.0) } else { 1.0 };
+    // growing, the leaving view fades out in the first third of the move and the new one in once the island is nearly grown;
+    // shrinking, the mirror: the leaving view goes while the shape still waits, the new one comes once it has nearly shrunk
+    let (out_a, in_a) = shape::fades(!shape::grows(me.from, me.to), t);
+    let in_a = if changing || tab_changing { in_a } else { 1.0 };
     if (changing || tab_changing) && out_a > 0.0 {
         let (prev, tab) = (me.prev_view, me.prev_tab);
         body = body.child(content(me, prev, tab, f, g, out_a, false, look, now, window, cx));
@@ -609,7 +610,7 @@ fn card_fill(look: Look) -> Hsla {
     alpha(look.text, 0.06)
 }
 
-/// The music card: the cover, the song, its bar, and −10 s, previous, a big play button, next, +10 s. With nothing playing it still
+/// The music card: the cover, the song, its bar, and −10 s, previous, play, next, +10 s. With nothing playing it still
 /// shows, and play goes on with the last song.
 #[allow(clippy::too_many_arguments)]
 fn music_card(me: &Island, w: f32, h: f32, look: Look, now: u64, window: &mut Window, cx: &mut Context<Island>) -> Div {
@@ -639,41 +640,20 @@ fn music_card(me: &Island, w: f32, h: f32, look: Look, now: u64, window: &mut Wi
     let playing = m.as_ref().is_some_and(|m| m.playing);
     let can = |f: fn(&media::MediaSession) -> bool| m.as_ref().is_some_and(f);
     let seek = me.position().is_some();
-    let small = 34. * k;
-    let jump = |id: &'static str, text: &'static str, by: i64, cx: &mut Context<Island>| {
-        div()
-            .id(id)
-            .flex_shrink_0()
-            .size(px(small))
-            .rounded_full()
-            .bg(alpha(look.text, 0.08))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(px(11. * k))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(if seek { look.text } else { look.dim })
-            .when(seek, |d| d.cursor_pointer().hover(|s| s.bg(look.hover)))
-            .child(text)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |me, _, _, cx| {
-                    cx.stop_propagation();
-                    me.jump(by);
-                    cx.notify();
-                }),
-            )
-    };
-    let play_d = 56. * k;
+    // The same buttons as the music card the first click opens (`player`): one look for the music controls everywhere.
+    // Play stays live with nothing playing, since it goes on with the last song.
+    let b = 34. * k;
     let controls = h_flex()
         .w(px(iw))
-        .justify_between()
+        .h(px(40. * k))
+        .justify_center()
         .items_center()
-        .child(jump("islet-home-back10", "-10s", -10_000, cx))
-        .child(button("islet-home-prev", L::SkipBack, 30. * k, can(|m| m.can_previous), look, cx, |me, _| me.transport(Transport::Previous)))
-        .child(round("islet-home-play", if playing { L::Pause } else { L::Play }, look.text, alpha(look.panel, 1.0), play_d, cx, |me, _| me.home_play()))
-        .child(button("islet-home-next", L::SkipForward, 30. * k, can(|m| m.can_next), look, cx, |me, _| me.transport(Transport::Next)))
-        .child(jump("islet-home-fwd10", "+10s", 10_000, cx));
+        .gap(px(8. * k))
+        .child(button("islet-home-back10", L::RotateCcw, b, seek, look, cx, |me, _| me.jump(-10_000)))
+        .child(button("islet-home-prev", L::SkipBack, b, can(|m| m.can_previous), look, cx, |me, _| me.transport(Transport::Previous)))
+        .child(button("islet-home-play", if playing { L::Pause } else { L::Play }, 40. * k, true, look, cx, |me, _| me.home_play()))
+        .child(button("islet-home-next", L::SkipForward, b, can(|m| m.can_next), look, cx, |me, _| me.transport(Transport::Next)))
+        .child(button("islet-home-fwd10", L::RotateCw, b, seek, look, cx, |me, _| me.jump(10_000)));
     let mut col = v_flex().w(px(w)).h(px(h)).p(px(pad)).rounded(px(24. * k)).bg(card_fill(look)).child(head).child(div().flex_1());
     if me.position().is_some_and(|(_, len)| len > 0) {
         col = col.child(progress(me, iw, look, cx)).child(div().h(px(6. * k)));
@@ -1608,7 +1588,7 @@ fn music_pill(me: &Island, size: Size, look: Look, now: u64, window: &mut Window
         .overflow_hidden()
         .child(marquee(window, &title, if room_artist > 0. { room_title.min(title_w + 1.) } else { room_title }, fs, true, look.text, since))
         .when(room_artist > 0., |d| {
-            d.child(div().w(px(room_artist)).flex_shrink_0().text_size(px(fs)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(artist.clone()))
+            d.child(div().w(px(room_artist)).flex_shrink_0().text_size(px(fs)).line_height(px(fs * MARQUEE_LINE)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(artist.clone()))
         });
     h_flex()
         .size_full()
@@ -2312,9 +2292,16 @@ fn measure(window: &Window, text: &str, size: f32, bold: bool) -> f32 {
 
 /// A text in a box `w` wide: as it is when it fits, else running round continuously (Islet's rule for titles that do not fit). `ms`:
 /// how long the text has been shown (it starts still for a moment).
+/// A running text's line height, a share of its size: room above and below for accents (Vietnamese ones stack high) and emoji.
+const MARQUEE_LINE: f32 = 1.5;
+
 fn marquee(window: &Window, text: &str, w: f32, size: f32, bold: bool, color: Hsla, ms: u64) -> AnyElement {
+    // One line height for the still and the running text, and the running text's clip exactly that tall. It used to be GPUI's own
+    // (about 1.62 × the size) inside a clip 1.4 × the size, pinned to the clip's top: the running title sat lower than the still
+    // one and its feet were cut (an emoji's most of all).
+    let line = size * MARQUEE_LINE;
     let style = |d: Div| {
-        let d = d.text_size(px(size)).text_color(color).whitespace_nowrap();
+        let d = d.text_size(px(size)).line_height(px(line)).text_color(color).whitespace_nowrap();
         if bold { d.font_weight(gpui::FontWeight::SEMIBOLD) } else { d }
     };
     let tw = text_width(window, text, size, bold);
@@ -2325,7 +2312,7 @@ fn marquee(window: &Window, text: &str, w: f32, size: f32, bold: bool, color: Hs
     let off = shape::marquee_offset(tw, gap, 32.0 * size / 14.0, ms);
     // a running text is drawn at the screen's own rate (60, 120, 144 Hz...), frame after frame, while it is on the island
     window.request_animation_frame();
-    style(div().w(px(w)).h(px(size * 1.4)).overflow_hidden().relative())
+    style(div().w(px(w)).h(px(line)).overflow_hidden().relative())
         .child(
             h_flex()
                 .absolute()

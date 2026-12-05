@@ -10,7 +10,7 @@ use gpui_kit::assets::IconName as L;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -66,13 +66,17 @@ pub(super) fn open(island: WeakEntity<Island>, id: u64, note: Option<Note>, fold
         None => Bounds::new(point(px(120.), px(120.)), size(w, h)),
     };
     let name = note.as_ref().and_then(|n| n.title(40)).unwrap_or_else(|| t!("New note").to_string());
+    // dressed as the app's own windows (Properties, the file manager): its title bar in the theme's colours, the window's material
+    // (Mica, or the plain colour the user chose) behind, the note on a card over it; the theme's colours come from the palette
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions { title: Some(name.into()), ..Default::default() }),
         window_min_size: Some(size(px(380.), px(420.))),
+        window_background: crate::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
         focus: true,
         show: true,
-        ..Default::default()
+        // (the name the taskbar and Alt+Tab show)
+        titlebar: Some(TitlebarOptions { title: Some(name.into()), ..TitleBar::title_bar_options() }),
+        ..TitleBar::window_options()
     };
     match gpui_kit::open_window(opts, cx, move |window, cx| cx.new(|cx| NoteWindow::new(island, id, note, folders, window, cx))) {
         Ok((handle, _)) => {
@@ -613,12 +617,39 @@ impl Render for NoteWindow {
             .border_color(p.divider)
             .child(button("note-cancel", t!("Cancel"), false).on_click(cx.listener(|me, _, window, cx| me.close(false, window, cx))))
             .child(button("note-save", t!("Save"), true).on_click(cx.listener(|me, _, window, cx| me.close(true, window, cx))));
+        // the title bar: the app's, with the note's title as it is typed
+        let typed = self.title.read(cx).value().trim().to_string();
+        let name = if typed.is_empty() { t!("New note").to_string() } else { typed };
+        // (room for the window's buttons on the right, as the Properties window leaves)
+        let bar_w = (f32::from(window.viewport_size().width) - 130.).max(80.);
+        let bar = TitleBar::new().h(theme::TITLEBAR_H).bg(p.titlebar_bg).border_color(gpui_kit::transparent_black()).child(
+            h_flex()
+                .w(px(bar_w))
+                .min_w_0()
+                .overflow_hidden()
+                .gap_2()
+                .items_center()
+                .text_xs()
+                .child(Icon::new(L::StickyNote).size(px(14.)).flex_shrink_0())
+                .child(div().flex_1().min_w_0().truncate().child(name)),
+        );
+        // the note on a card over the window's material, as the file manager's content sits beside its sidebar
+        let card = v_flex()
+            .flex_1()
+            .min_h_0()
+            .rounded(theme::RADIUS)
+            .bg(p.content_bg)
+            .border_1()
+            .border_color(p.border)
+            .overflow_hidden()
+            .child(content)
+            .child(foot);
         v_flex()
             .size_full()
-            .bg(p.content_bg)
+            .bg(p.window_bg)
             .text_color(p.text)
             .on_drop(cx.listener(|me, paths: &ExternalPaths, _, cx| me.add_pictures(paths.paths().to_vec(), cx)))
-            .child(content)
-            .child(foot)
+            .child(bar)
+            .child(div().flex_1().min_h_0().flex().flex_col().px(px(8.)).pb(px(8.)).child(card))
     }
 }

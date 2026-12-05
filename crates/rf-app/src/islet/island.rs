@@ -110,6 +110,14 @@ pub(super) struct PhoneCard {
     pub took: usize,
     /// The zips of the folders sent, removed when the card closes.
     temp: Option<std::path::PathBuf>,
+    /// Where its X goes back to: the page of the island it was opened from, else the island's Home.
+    back: (View, Tab),
+}
+
+/// Where the phone card's X goes back to, opened from `view` on `tab`: that page when it was the island's card with tabs (the
+/// QR button sits on its top row), else the island's Home (the card opened from a drop or a send).
+pub(super) fn phone_back(view: View, tab: Tab) -> (View, Tab) {
+    if matches!(view, View::Clock | View::Big) { (view, tab) } else { (View::Clock, Tab::Home) }
 }
 
 impl Drop for PhoneCard {
@@ -230,8 +238,8 @@ pub struct Island {
     /// in; the row of tabs stays).
     pub(super) prev_tab: Tab,
     /// The move from one shape to another: from, to (both with `k`), start (`backdrop::now_ms`).
-    from: Size,
-    to: Size,
+    pub(super) from: Size,
+    pub(super) to: Size,
     since: u64,
     press: Option<Press>,
     /// The pointer left the open card at this time (closes it after a moment).
@@ -1951,7 +1959,12 @@ impl Island {
         };
         let url = server.url.clone();
         let Some(qr) = super::phone::qr(&url) else { return };
-        self.phone = Some(PhoneCard { _server: server, send, url, qr, got: Vec::new(), texts: 0, took: 0, temp });
+        // (a card already open keeps where it came from: a second QR does not make the X go back to the first)
+        let back = match &self.phone {
+            Some(p) if self.view == View::Phone => p.back,
+            _ => phone_back(self.view, self.tab),
+        };
+        self.phone = Some(PhoneCard { _server: server, send, url, qr, got: Vec::new(), texts: 0, took: 0, temp, back });
         self.take_keyboard();
         self.go(View::Phone, cx);
     }
@@ -2006,10 +2019,19 @@ impl Island {
         self.open_phone_card(server, true, temp, cx);
     }
 
+    /// The card's X: back to the page it was opened from (or the island's Home), not down to the pill. An offer waiting comes first.
     pub(super) fn close_phone(&mut self, cx: &mut Context<Self>) {
-        self.phone = None;
-        let v = self.rest_view();
-        self.go(v, cx);
+        let back = self.phone.take().map(|p| p.back);
+        match back {
+            Some((view, tab)) if self.rest_view() == View::Rest => {
+                self.tab = tab;
+                self.go(view, cx);
+            }
+            _ => {
+                let v = self.rest_view();
+                self.go(v, cx);
+            }
+        }
     }
 
     /// Shows the files that came from the phone in rustyfiles.
@@ -3398,4 +3420,21 @@ fn clock_lines(h24: bool) -> rf_win::dock::clock::ClockLines {
     }
     let f = clock::ClockFormats { time: "HH:mm".into(), date: "dd/MM/yyyy".into(), ..clock::system_formats() };
     clock::lines(&clock::local_time(), &f)
+}
+
+#[cfg(test)]
+mod tests {
+    // (not `super::*`: it brings GPUI's `test` attribute, which `#[test]` would then mean)
+    use super::{Tab, View, phone_back};
+
+    #[test]
+    fn the_phone_cards_x_goes_back_to_where_it_was_opened() {
+        // from the island's card with tabs: the same card and tab
+        assert_eq!(phone_back(View::Clock, Tab::Notes), (View::Clock, Tab::Notes));
+        assert_eq!(phone_back(View::Big, Tab::Clipboard), (View::Big, Tab::Clipboard));
+        // from anywhere else (a drop, a send, the pill): the island's Home, not the pill
+        for v in [View::Rest, View::Share, View::Offer, View::Player, View::Notice] {
+            assert_eq!(phone_back(v, Tab::Batteries), (View::Clock, Tab::Home), "{v:?}");
+        }
+    }
 }

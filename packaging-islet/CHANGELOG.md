@@ -2,6 +2,41 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.11.2 (05/12/2026), trên rustyfiles 1.1.2
+
+- **Cửa sổ ghi chú theo theme của app.** Giờ nó giống các cửa sổ của Rustyfiles: thanh tiêu đề riêng theo màu theme (biểu tượng ghi chú, tên ghi chú đổi ngay khi gõ tiêu đề), nền Mica hoặc nền trơn theo cài đặt chất liệu cửa sổ, nội dung nằm trên một thẻ bo góc như khung chính của trình quản lý file. Đổi theme (Sáng, Tối, Đen, theo Windows, hay theme tự tạo) thì cửa sổ ghi chú đổi theo.
+
+## Islet 0.11.1 (05/12/2026), trên rustyfiles 1.1.2
+
+- **Đảo thu vào mượt như Islet 1.0.8**, làm đúng theo cách của Islet:
+  - Nội dung đang hiện biến mất ngay khi bắt đầu thu, chỉ còn lớp kính đổi hình, nên không còn cảnh chữ và ảnh bị viền đảo cắt dần.
+  - Nội dung mới (viên đảo, thẻ nhỏ hơn) hiện dần ngay từ đầu, không chờ.
+  - Đảo co lại theo đúng đường cong "lò xo" của Islet: nhanh, êm, gần như không nảy, và không đứng yên một nhịp như bản 0.10.8.
+  - Hiệu ứng mở ra giữ nguyên.
+
+## Islet 0.11.0 (05/12/2026), trên rustyfiles 1.1.2
+
+- Chữ chạy (tên bài trên viên nhạc, thẻ nhạc, đảo to) nằm đúng giữa theo chiều cao, thẳng hàng với tên ca sĩ bên cạnh. Trước đây khi tên bài dài phải chạy chữ, chữ bị tụt thấp hơn và bị cắt mất phần chân (rõ nhất ở emoji như chấm tròn đỏ, và ở dấu tiếng Việt).
+
+## Islet 0.10.10 (05/12/2026), trên rustyfiles 1.1.2
+
+- Thẻ mã QR nhận/gửi file với điện thoại: bấm X giờ quay về đúng trang của đảo trước khi mở thẻ (ví dụ tab Ghi chú vẫn là tab Ghi chú), hoặc về Trang chủ của đảo nếu thẻ mở ra từ lúc thả file. Đảo không còn thu về viên nhỏ ngay. Nếu có file đang chờ bạn nhận thì đảo hiện lời mời đó trước.
+
+## Islet 0.10.9 (05/12/2026), trên rustyfiles 1.1.2
+
+- **Quay màn hình mượt và nhẹ máy hơn hẳn**, làm theo cách của Islet 1.0.8:
+  - Chỉ chụp màn hình khi bộ mã hoá sẵn sàng nhận khung mới, dùng lại vài bộ đệm có sẵn thay vì mỗi khung cấp phát mới hàng chục MB. Máy không còn tốn công chụp những khung rồi cũng bị bỏ.
+  - Tự chuyển màu sang định dạng mà bộ mã hoá H.264 dùng (NV12) bằng tất cả các nhân CPU. Trước đây Windows làm việc này trên một nhân và không kịp khi quay vùng lớn ở 60 khung/giây, nên video bị giật và máy chậm hẳn đi.
+  - Các khung trong video cách đều nhau đúng 1/30 hoặc 1/60 giây. Trong lúc quay, đồng hồ hệ thống chạy ở 1 ms để chụp đúng nhịp, quay xong thì trả lại như cũ.
+
+## Islet 0.10.8 (05/12/2026), trên rustyfiles 1.1.2
+
+- **Đảo thu vào đẹp như lúc mở ra.** Trước đây đảo co lại rất gắt ngay từ đầu và nội dung bị viền đảo cắt dần trước mắt. Giờ thu vào là mở ra chơi ngược lại: nội dung mờ đi trước trong khi đảo đứng yên một nhịp ngắn, rồi đảo co lại bằng cùng kiểu "lò xo" như lúc mở (nảy rất nhẹ rồi dừng), và nội dung của viên đảo chỉ hiện khi đảo đã gần về cỡ. Áp dụng cho mọi lần thu: bấm ra ngoài, Esc, hết thông báo, đảo to về thẻ nhạc...
+
+## Islet 0.10.7 (05/12/2026), trên rustyfiles 1.1.2
+
+- Thẻ nhạc trên đảo to (tab Trang chủ) dùng đúng bộ nút của thẻ nhạc mở lần đầu: lùi 10 giây và tới 10 giây là icon mũi tên vòng thay cho chữ "-10s"/"+10s", nút phát/dừng cùng cỡ với các nút khác thay cho vòng tròn trắng to.
+
 ## Islet 0.10.6 (05/12/2026), trên rustyfiles 1.1.2
 
 Đảo không đổi. Phần Rustyfiles lên bản 1.1.2 của bản gốc:
