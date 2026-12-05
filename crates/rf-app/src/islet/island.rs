@@ -784,9 +784,14 @@ impl Island {
         cx.notify();
     }
 
-    fn place(&mut self) {
+    /// Moves the island's window to where it stands now. Not at once: from the message loop, after the update that asks for it. A
+    /// window moved onto another monitor is sent its new monitor's messages there and then (DPI, display change), and the toolkit,
+    /// still inside the island's update, took the application twice and the island ended ("RefCell already borrowed", a drag onto
+    /// the second monitor). The moves keep their order.
+    fn place(&mut self, cx: &mut Context<Self>) {
         self.region = None;
-        island::place(self.hwnd, self.window_rect());
+        let (hwnd, rect) = (self.hwnd, self.window_rect());
+        cx.foreground_executor().spawn(async move { island::place(hwnd, rect) }).detach();
     }
 
     pub(super) fn on_press(&mut self, cx: &mut Context<Self>) {
@@ -820,6 +825,8 @@ impl Island {
             // dragged onto another monitor: the island goes over to it, held where it was held
             if press.dragging
                 && let Some((x, y, _)) = rf_win::dock::zoomwatch::pointer()
+                // (the monitors are read only once the pointer has left this one: not at every look of a drag)
+                && !self.mon.rect.contains(x, y)
                 && let Some(d) = rf_win::dock::monitors::displays().into_iter().find(|d| d.info != self.mon && d.info.rect.contains(x, y))
             {
                 let held = press.x - (self.mon.rect.left + self.mon.rect.right) / 2 - press.offset;
@@ -833,7 +840,7 @@ impl Island {
                 self.slide_now = self.slide_for(self.to);
                 self.slide_from = self.slide_now;
                 self.slide_to = self.slide_now;
-                self.place();
+                self.place(cx);
                 self.press = Some(press);
                 cx.notify();
                 return true;
@@ -846,7 +853,7 @@ impl Island {
                     self.slide_now = self.slide_for(self.to);
                     self.slide_from = self.slide_now;
                     self.slide_to = self.slide_now;
-                    self.place();
+                    self.place(cx);
                     cx.notify();
                 }
             }
@@ -861,7 +868,7 @@ impl Island {
                 self.slide_now = self.slide_for(self.to);
                 self.slide_from = self.slide_now;
                 self.slide_to = self.slide_now;
-                self.place();
+                self.place(cx);
             }
             self.save_place();
         } else if self.devices_open {
@@ -3008,7 +3015,7 @@ impl Island {
         let apps = self.s.home_apps.clone();
         self.app_icons.retain(|p, _| apps.contains(p));
         self.want_app_icons(cx);
-        self.place();
+        self.place(cx);
         // the shapes are in the new size: start from there
         self.from = self.size_of(self.view);
         self.to = self.from;

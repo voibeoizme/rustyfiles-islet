@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hướng dẫn Islet</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* Layout: a contents rail at the left, one reading column; each feature shown on a drawing of the island itself */
+:root {
+  --bg: #eef0f4;
+  --surface: #ffffff;
+  --ink: #15171c;
+  --muted: #5b6270;
+  --line: #dde1e8;
+  --accent: #2f62e8;
+  --accent-soft: #e3eafc;
+  --island: #0c0d10;
+  --island-ink: #f4f5f7;
+  --island-dim: #9aa0ab;
+  --island-chip: #23252b;
+  --effect: #4c86ff;
+  --rec: #ff3b30;
+  --ok: #1f9d55;
+  --font: "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1115; --surface: #171a20; --ink: #eceef2; --muted: #9aa1ad; --line: #2a2e36;
+    --accent: #7a9fff; --accent-soft: #1d2640; --island: #000000; --island-chip: #1d1f24; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1115; --surface: #171a20; --ink: #eceef2; --muted: #9aa1ad; --line: #2a2e36;
+  --accent: #7a9fff; --accent-soft: #1d2640; --island: #000000; --island-chip: #1d1f24; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 16px; line-height: 1.65;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 1140px; margin: 0 auto; padding-block: 40px 80px; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 48px; }
+@media (max-width: 880px) { .wrap { grid-template-columns: minmax(0, 1fr); gap: 24px; } .toc { position: static !important; } }
+.toc { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 24px); align-self: start; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.toc b { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.toc a { color: var(--muted); text-decoration: none; padding: 5px 10px; border-radius: 8px; }
+.toc a:hover, .toc a:focus-visible { color: var(--ink); background: var(--surface); outline: none; }
+main { min-width: 0; display: flex; flex-direction: column; gap: 56px; }
+header.top { display: flex; flex-direction: column; gap: 20px; }
+.kicker { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); font-weight: 600; }
+h1 { font-size: clamp(34px, 5vw, 52px); line-height: 1.08; margin: 0; font-weight: 800; letter-spacing: -.02em; text-wrap: balance; }
+h2 { font-size: 26px; line-height: 1.25; margin: 0; font-weight: 700; letter-spacing: -.01em; text-wrap: balance; }
+h3 { font-size: 17px; margin: 0; font-weight: 700; }
+p { margin: 0; max-width: 66ch; }
+.lead { font-size: 18px; color: var(--muted); }
+section { display: flex; flex-direction: column; gap: 18px; scroll-margin-top: 24px; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 28px; display: flex; flex-direction: column; gap: 18px; }
+.stage { background: linear-gradient(160deg, #6a7fa8 0%, #3c4a66 45%, #26304a 100%); border-radius: 14px; padding: 28px 20px; display: flex; flex-direction: column; align-items: center; gap: 22px; overflow-x: auto; }
+.stage.row { flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: flex-start; }
+.cap { font-size: 13px; color: var(--muted); }
+.stage .cap { color: #dfe5f2; text-align: center; }
+ul.steps, ul.plain { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; max-width: 70ch; }
+ul.steps li::marker { color: var(--accent); }
+kbd, .k { font-family: var(--mono); font-size: 13px; background: var(--accent-soft); color: var(--ink); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; padding: 1px 7px; white-space: nowrap; }
+.path { font-weight: 600; color: var(--ink); }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.tile { border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.tile p { font-size: 15px; color: var(--muted); }
+.note { border-left: 3px solid var(--accent); padding: 4px 0 4px 16px; color: var(--muted); font-size: 15px; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; }
+.tablewrap { overflow-x: auto; }
+td, th { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+
+/* ---- the island, drawn */
+.isl { background: var(--island); color: var(--island-ink); box-shadow: 0 10px 30px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.08); font-family: var(--font); line-height: 1.3; flex-shrink: 0; }
+.pill { border-radius: 999px; height: 38px; display: inline-flex; align-items: center; gap: 12px; padding: 0 18px; font-size: 14px; white-space: nowrap; }
+.pill .dim { color: var(--island-dim); }
+.pill b { font-weight: 600; }
+.cover { width: 24px; height: 24px; border-radius: 7px; background: linear-gradient(135deg, #f08a5d, #b83b5e 60%, #6a2c70); flex-shrink: 0; }
+.bars { display: inline-flex; gap: 3px; align-items: flex-end; height: 14px; }
+.bars i { width: 4px; border-radius: 2px; background: var(--effect); height: 6px; animation: beat 1s ease-in-out infinite; }
+.bars i:nth-child(2) { animation-delay: .2s; } .bars i:nth-child(3) { animation-delay: .4s; }
+@keyframes beat { 0%,100% { height: 5px; } 50% { height: 14px; } }
+@media (prefers-reduced-motion: reduce) { .bars i { animation: none; height: 10px; } }
+.card { border-radius: 30px; padding: 20px; display: flex; flex-direction: column; gap: 14px; width: min(400px, 100%); }
+.card .head { display: flex; gap: 14px; align-items: center; }
+.card .big-cover { width: 64px; height: 64px; border-radius: 14px; background: linear-gradient(135deg, #f08a5d, #b83b5e 60%, #6a2c70); flex-shrink: 0; }
+.t1 { font-weight: 600; font-size: 16px; }
+.t2 { font-size: 13px; color: var(--island-dim); }
+.track { height: 4px; border-radius: 2px; background: #3a3d44; position: relative; }
+.track i { position: absolute; left: 0; top: 0; bottom: 0; width: 38%; border-radius: 2px; background: var(--island-ink); }
+.ctrl { display: flex; justify-content: center; gap: 8px; align-items: center; }
+.btn { width: 34px; height: 34px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--island-ink); }
+.btn.lg { width: 40px; height: 40px; }
+.btn svg, .tabs svg, .rb svg, .row svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.hub { border-radius: 38px; padding: 14px 20px 20px; width: min(580px, 100%); display: flex; flex-direction: column; gap: 16px; }
+.hubrow { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.tabs { display: inline-flex; gap: 2px; background: var(--island-chip); border-radius: 999px; padding: 3px; }
+.tabs span { height: 30px; min-width: 30px; padding: 0 9px; border-radius: 999px; display: inline-flex; align-items: center; gap: 6px; color: var(--island-dim); font-size: 13px; }
+.tabs span.on { background: #3a3d45; color: var(--island-ink); font-weight: 600; }
+.rbs { display: inline-flex; gap: 6px; }
+.rb { width: 32px; height: 32px; border-radius: 50%; background: var(--island-chip); display: inline-flex; align-items: center; justify-content: center; color: var(--island-ink); }
+.home { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; }
+@media (max-width: 560px) { .home { grid-template-columns: 1fr; } }
+.sub { background: #17191e; border-radius: 22px; padding: 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.seg { display: inline-flex; gap: 2px; background: var(--island-chip); border-radius: 999px; padding: 3px; align-self: flex-start; }
+.seg span { padding: 5px 14px; border-radius: 999px; font-size: 13px; color: var(--island-dim); }
+.seg span.on { background: #3a3d45; color: var(--island-ink); font-weight: 600; }
+.halves { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: center; }
+@media (max-width: 520px) { .halves { grid-template-columns: 1fr; } }
+.wheel { position: relative; display: flex; justify-content: center; gap: 4px; align-items: center; height: 130px; }
+.wheel .band { position: absolute; left: 0; right: 0; top: 52px; height: 26px; border-radius: 10px; background: rgba(255,255,255,.07); }
+.wheel .col { position: relative; width: 54px; display: flex; flex-direction: column; align-items: center; font-variant-numeric: tabular-nums; }
+.wheel .col span { height: 26px; display: flex; align-items: center; }
+.wheel .col .f2 { font-size: 13px; opacity: .25; } .wheel .col .f1 { font-size: 17px; opacity: .55; } .wheel .col .f0 { font-size: 22px; font-weight: 700; }
+.wheel .colon { position: relative; color: var(--island-dim); font-weight: 700; font-size: 20px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { background: var(--island-chip); border-radius: 999px; padding: 6px 14px; font-weight: 600; font-size: 14px; font-variant-numeric: tabular-nums; }
+.go { align-self: center; background: var(--effect); color: #fff; border-radius: 999px; padding: 6px 16px; font-size: 13px; font-weight: 600; }
+.share { border-radius: 34px; padding: 20px; width: min(420px, 100%); display: flex; flex-direction: column; gap: 10px; }
+.share .row { height: 36px; border-radius: 12px; background: var(--island-chip); display: flex; align-items: center; gap: 10px; padding: 0 12px; font-size: 13px; }
+.share .row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini { border-radius: 30px; height: 70px; width: min(400px, 100%); display: flex; align-items: center; gap: 12px; padding: 0 18px; }
+.mini .time { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.dot { width: 34px; height: 34px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
+.bubble { width: 38px; height: 38px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--island-ink); position: relative; }
+.bubble::after { content: ""; position: absolute; inset: 2px; border-radius: 50%; border: 2px solid var(--effect); border-right-color: transparent; border-bottom-color: transparent; }
+.bubble svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.flow { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: center; }
+.arrow { color: #dfe5f2; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+
+/* ---- the Rustyfiles sidebar foot, drawn */
+.side { width: 240px; max-width: 100%; background: var(--surface); color: var(--ink); border-radius: 12px; padding: 10px 8px; display: flex; flex-direction: column; gap: 2px; font-size: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+.side .it { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; color: var(--muted); }
+.side .it.on { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+.side .it svg { width: 16px; height: 16px; fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.side hr { border: 0; border-top: 1px solid var(--line); margin: 6px 4px; width: auto; }
+.side .muted { color: var(--muted); font-size: 12px; padding: 2px 10px; }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M18 6l-9 6 9 6zM6 5v14"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 6l9 6-9 6zM18 5v14"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></symbol>
+    <symbol id="i-fwd" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></symbol>
+    <symbol id="i-house" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4h6v3H9z"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M5 3L2 6M19 3l3 3"/></symbol>
+    <symbol id="i-batt" viewBox="0 0 24 24"><rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/></symbol>
+    <symbol id="i-brief" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5h6v2M3 12h18"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 2h8l4 4v16H6z"/><path d="M14 2v4h4"/></symbol>
+    <symbol id="i-qr" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM18 18h3v3"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/></symbol>
+    <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="14" r="8"/><path d="M12 10v4M10 2h4"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
+  </defs>
+</svg>
+
+<div class="wrap">
+  <nav class="toc" aria-label="Mục lục">
+    <b>Mục lục</b>
+    <a href="#bat-dau">Bật Islet</a>
+    <a href="#vien-dao">Viên đảo</a>
+    <a href="#mo-dao">Mở và thu đảo</a>
+    <a href="#nhac">Nghe nhạc</a>
+    <a href="#dao-to">Đảo to và các tab</a>
+    <a href="#dong-ho">Đồng hồ</a>
+    <a href="#bong-bong">Bong bóng</a>
+    <a href="#gui-file">Gửi và nhận file</a>
+    <a href="#chup-quay">Chụp và quay màn hình</a>
+    <a href="#cong-cu">Công cụ văn phòng</a>
+    <a href="#clipboard">Clipboard và ghi chú</a>
+    <a href="#tai-xuong">HyperDownload</a>
+    <a href="#cai-dat">Cài đặt</a>
+    <a href="#su-co">Khi có trục trặc</a>
+  </nav>
+
+  <main>
+    <header class="top">
+      <span class="kicker">Rustyfiles + Islet 0.12.0</span>
+      <h1>Hướng dẫn dùng Islet</h1>
+      <p class="lead">Islet là một “đảo” nằm ở mép trên màn hình: nó cho xem nhạc đang phát, hẹn giờ, báo thức, pin, clipboard, gửi file, chụp và quay màn hình, rồi thu lại thành một viên nhỏ khi bạn không cần. Trang này đi qua từng phần, kèm hình vẽ của đảo đúng như trên màn hình.</p>
+      <div class="stage">
+        <div class="isl pill">
+          <span class="dim"><svg width="16" height="16" style="vertical-align:-3px;fill:none;stroke:currentColor;stroke-width:2"><use href="#i-sun"/></svg> 24°</span>
+          <span class="dim">06/12/2026</span>
+          <b>00:41</b>
+        </div>
+        <span class="cap">Viên đảo lúc nghỉ: thời tiết · ngày · giờ</span>
+      </div>
+    </header>
+
+    <section id="bat-dau">
+      <h2>Bật Islet</h2>
+      <div class="panel">
+        <ul class="steps">
+          <li>Mở Rustyfiles, vào <span class="path">Cài đặt › Islet</span> (ngay dưới mục Dock) và bật <span class="path">Hiện đảo</span>.</li>
+          <li>Đảo chạy thành một tiến trình riêng (<span class="k">rustyfiles.exe --islet</span>). Tắt cửa sổ Rustyfiles thì đảo vẫn ở đó.</li>
+          <li>Bản cài (<span class="k">Rustyfiles-Islet-…-Setup.exe</span>) cài vào <span class="k">%LocalAppData%\rustyfiles</span>, không cần quyền admin. Bản portable giữ cài đặt trong thư mục <span class="k">data\</span> của chính nó.</li>
+        </ul>
+        <p class="note">Thoát Rustyfiles bản gốc trước khi chạy bản này: hai bản trùng tên tiến trình và kênh liên lạc, chạy cùng lúc sẽ giành nhau.</p>
+      </div>
+    </section>
+
+    <section id="vien-dao">
+      <h2>Viên đảo</h2>
+      <p>Khi không làm gì, đảo là một viên nhỏ ở giữa mép trên màn hình. Nó đổi nội dung theo việc đang diễn ra.</p>
+      <div class="stage">
+        <div class="isl pill"><span class="dim">☀ 24°</span><span class="dim">06/12/2026</span><b>00:41</b></div>
+        <span class="cap">Không có gì chạy: thời tiết, ngày (dd/MM/yyyy), giờ 24h</span>
+        <div class="isl pill"><span class="cover"></span><b>Ánh Sao Và Bầu Trời</b><span class="dim">T.R.I</span><span class="bars"><i></i><i></i><i></i></span></div>
+        <span class="cap">Đang phát nhạc: bìa đĩa, tên bài (dài thì chữ tự chạy), cột sóng nhún theo nhạc</span>
+        <div class="isl pill"><span style="width:10px;height:10px;border-radius:50%;background:var(--rec)"></span><b>Đang quay</b><span class="dim">0:42</span></div>
+        <span class="cap">Đang quay màn hình</span>
+      </div>
+      <div class="grid2">
+        <div class="tile"><h3>Rê chuột</h3><p>Viên đảo phồng nhẹ khi chuột ở trên, lún nhẹ khi nhấn.</p></div>
+        <div class="tile"><h3>Kéo đi chỗ khác</h3><p>Nhấn giữ rồi kéo ngang. Thả gần giữa thì đảo tự về giữa. Đảo nhớ chỗ bạn để cho lần sau.</p></div>
+        <div class="tile"><h3>Sang màn hình khác</h3><p>Kéo viên đảo qua ranh giới màn hình là đảo chuyển sang màn đó và ở lại đó.</p></div>
+        <div class="tile"><h3>Tự nhường chỗ</h3><p>Có game hay video toàn màn hình thì đảo ẩn đi. Bật “Nhường chỗ cho cửa sổ khác” để đảo tránh cả cửa sổ nằm đè lên chỗ nó.</p></div>
+      </div>
+    </section>
+
+    <section id="mo-dao">
+      <h2>Mở và thu đảo</h2>
+      <div class="panel">
+        <div class="tablewrap"><table>
+          <thead><tr><th>Bạn làm</th><th>Đảo làm</th></tr></thead>
+          <tbody>
+            <tr><td>Bấm viên đảo</td><td>Mở việc đang ở đảo: thẻ nhạc nếu đang phát nhạc, thẻ hẹn giờ nhỏ nếu đang hẹn giờ, còn không thì đảo to ở tab Trang chủ.</td></tr>
+            <tr><td>Bấm thẻ nhạc lần nữa</td><td>Mở đảo to.</td></tr>
+            <tr><td>Bấm chuột phải lên đảo</td><td>Mở thẳng tab Đồng hồ.</td></tr>
+            <tr><td>Bấm ra ngoài đảo</td><td>Đảo thu về viên ngay.</td></tr>
+            <tr><td>Nhấn <kbd>Esc</kbd></td><td>Đảo thu về viên.</td></tr>
+            <tr><td>Rời chuột khỏi đảo vài giây</td><td>Đảo tự thu lại.</td></tr>
+          </tbody>
+        </table></div>
+        <p class="note">Mấy thẻ đang chờ bạn thì bấm ra ngoài không làm chúng mất: lời mời nhận file, mã QR điện thoại (đóng bằng nút X), ghi chú đang viết trên đảo.</p>
+      </div>
+    </section>
+
+    <section id="nhac">
+      <h2>Nghe nhạc</h2>
+      <p>Đảo đọc bài đang phát từ Spotify, trình duyệt, Media Player và mọi app báo nhạc cho Windows.</p>
+      <div class="stage">
+        <div class="isl card">
+          <div class="head"><div class="big-cover"></div><div><div class="t1">Ánh Sao Và Bầu Trời</div><div class="t2">T.R.I</div><div class="t2">Spotify</div></div></div>
+          <div class="track"><i></i></div>
+          <div class="ctrl">
+            <span class="btn"><svg><use href="#i-back"/></svg></span>
+            <span class="btn"><svg><use href="#i-prev"/></svg></span>
+            <span class="btn lg"><svg><use href="#i-pause"/></svg></span>
+            <span class="btn"><svg><use href="#i-next"/></svg></span>
+            <span class="btn"><svg><use href="#i-fwd"/></svg></span>
+          </div>
+        </div>
+        <span class="cap">Thẻ nhạc: lùi 10 giây, bài trước, phát/dừng, bài sau, tới 10 giây</span>
+      </div>
+      <ul class="plain">
+        <li>Kéo thanh tiến độ để tua.</li>
+        <li>Nút loa ở góc phải thẻ nhạc mở danh sách loa và tai nghe để chuyển nhanh.</li>
+        <li>Lời bài hát (từ LRCLIB và NetEase, miễn phí) hiện ở tab Trang chủ khi bật trong cài đặt.</li>
+        <li>Thẻ nhạc trên đảo to dùng đúng bộ nút này.</li>
+      </ul>
+    </section>
+
+    <section id="dao-to">
+      <h2>Đảo to và các tab</h2>
+      <div class="stage">
+        <div class="isl hub">
+          <div class="hubrow">
+            <span class="tabs">
+              <span class="on"><svg><use href="#i-house"/></svg>Trang chủ</span>
+              <span><svg><use href="#i-clip"/></svg></span>
+              <span><svg><use href="#i-note"/></svg></span>
+              <span><svg><use href="#i-clock"/></svg></span>
+              <span><svg><use href="#i-batt"/></svg></span>
+            </span>
+            <span class="rbs">
+              <span class="rb" title="Điện thoại"><svg><use href="#i-phone"/></svg></span>
+              <span class="rb" title="Chụp"><svg><use href="#i-camera"/></svg></span>
+              <span class="rb" title="Quay"><svg><use href="#i-video"/></svg></span>
+              <span class="rb" title="Công cụ"><svg><use href="#i-brief"/></svg></span>
+              <span class="rb" title="Cài đặt"><svg><use href="#i-gear"/></svg></span>
+            </span>
+          </div>
+          <div class="home">
+            <div class="sub"><div class="head" style="display:flex;gap:12px;align-items:center"><div class="cover" style="width:48px;height:48px;border-radius:12px"></div><div><div class="t1">Ánh Sao Và Bầu Trời</div><div class="t2">T.R.I</div></div></div><div class="track"><i></i></div></div>
+            <div class="sub"><div class="t2">Hà Nội</div><div style="font-size:30px;font-weight:700">24°</div><div class="t2">Biên độ 19° – 26° · Độ ẩm 70% · Gió 9 km/h</div></div>
+          </div>
+        </div>
+        <span class="cap">Hàng tab bên trái, hàng nút tròn bên phải. Hàng này giữ nguyên cỡ ở mọi tab.</span>
+      </div>
+      <div class="grid2">
+        <div class="tile"><h3>Trang chủ</h3><p>Thẻ nhạc, thời tiết với dự báo 7 ngày (hoặc lời bài hát), và lối tắt mở app bạn chọn.</p></div>
+        <div class="tile"><h3>Clipboard</h3><p>Những gì bạn đã sao chép. Ghim cái hay dùng, xếp vào thư mục.</p></div>
+        <div class="tile"><h3>Ghi chú</h3><p>Ghi chú có định dạng, việc cần làm, nhắc nhở, ảnh. Mở một ghi chú là ra cửa sổ riêng theo theme của app.</p></div>
+        <div class="tile"><h3>Đồng hồ</h3><p>Hẹn giờ, bấm giờ, báo thức. Xem phần Đồng hồ bên dưới.</p></div>
+        <div class="tile"><h3>Pin thiết bị</h3><p>Pin của máy và các thiết bị Bluetooth (tai nghe, chuột…), mỗi thiết bị một dòng.</p></div>
+        <div class="tile"><h3>Nút tròn bên phải</h3><p>Nhận file từ điện thoại bằng mã QR, chụp màn hình, quay màn hình, mở Công cụ văn phòng, mở Cài đặt › Islet.</p></div>
+      </div>
+    </section>
+
+    <section id="dong-ho">
+      <h2>Đồng hồ</h2>
+      <p>Trên cùng là cụm chuyển <b>Hẹn giờ · Bấm giờ · Báo thức</b>. Mở tab khi đang hẹn giờ thì vào thẳng Hẹn giờ, đang bấm giờ thì vào Bấm giờ.</p>
+      <div class="stage">
+        <div class="isl hub">
+          <span class="seg"><span class="on">Hẹn giờ</span><span>Bấm giờ</span><span>Báo thức</span></span>
+          <div class="halves">
+            <div style="display:flex;flex-direction:column;gap:10px">
+              <div class="wheel">
+                <span class="band"></span>
+                <span class="col"><span class="f2">22</span><span class="f1">23</span><span class="f0">00</span><span class="f1">01</span><span class="f2">02</span></span>
+                <span class="colon">:</span>
+                <span class="col"><span class="f2">03</span><span class="f1">04</span><span class="f0">05</span><span class="f1">06</span><span class="f2">07</span></span>
+                <span class="colon">:</span>
+                <span class="col"><span class="f2">58</span><span class="f1">59</span><span class="f0">00</span><span class="f1">01</span><span class="f2">02</span></span>
+              </div>
+              <span class="go">Bắt đầu</span>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:10px">
+              <span class="t2">Hay dùng</span>
+              <div class="chips"><span class="chip">5:00</span><span class="chip">25:00</span><span class="chip">1:30</span><span class="chip">10:00</span><span class="chip">1:00</span></div>
+            </div>
+          </div>
+        </div>
+        <span class="cap">Hẹn giờ: cuộn lăn giờ : phút : giây bên trái, các mốc hay dùng bên phải</span>
+      </div>
+      <div class="grid2">
+        <div class="tile"><h3>Cuộn lăn</h3><p>Lăn chuột lên xuống một nấc là một số. Hoặc nhấn giữ rồi kéo, cột chạy theo tay rồi tự khớp vào số gần nhất.</p></div>
+        <div class="tile"><h3>Hẹn giờ</h3><p>Chọn thời gian, bấm Bắt đầu. Bên phải là các mốc bạn dùng nhiều nhất, bấm là chạy ngay. Đang chạy thì có Tạm dừng / Tiếp tục và Huỷ. Hết giờ, đảo kêu đến khi bạn bấm, hoặc bấm Báo lại 5 phút.</p></div>
+        <div class="tile"><h3>Báo thức</h3><p>Chọn giờ : phút, bấm Thêm. Danh sách bên phải có công tắc bật tắt, nút sửa (đưa giờ lên cuộn lăn rồi bấm Lưu) và nút xoá. Tối đa 12 báo thức, báo mỗi ngày.</p></div>
+        <div class="tile"><h3>Bấm giờ</h3><p>Đồng hồ <span class="k">00:00:00.00</span> đến phần trăm giây. Bên phải là Đặt cờ, Bắt đầu / Tạm dừng, Đặt lại. Ba vòng gần nhất hiện dưới đồng hồ.</p></div>
+      </div>
+      <div class="stage">
+        <div class="isl mini">
+          <span style="color:var(--effect)"><svg width="22" height="22" style="fill:none;stroke:currentColor;stroke-width:2"><use href="#i-timer"/></svg></span>
+          <div style="display:flex;flex-direction:column"><span class="time">0:29.6</span><span class="t2">Bấm giờ · Vòng 2</span></div>
+          <span style="flex:1"></span>
+          <span class="dot" style="background:var(--island-chip)"><svg width="16" height="16" style="fill:none;stroke:currentColor;stroke-width:2"><use href="#i-flag"/></svg></span>
+          <span class="dot" style="background:var(--effect)"><svg width="16" height="16" style="fill:none;stroke:#fff;stroke-width:2"><use href="#i-pause"/></svg></span>
+          <span class="dot" style="background:var(--island-chip)"><svg width="16" height="16" style="fill:none;stroke:currentColor;stroke-width:2"><use href="#i-x"/></svg></span>
+        </div>
+        <span class="cap">Thẻ nhỏ khi bấm giờ chạy và đảo đã thu: đặt cờ, tạm dừng, đóng</span>
+      </div>
+    </section>
+
+    <section id="bong-bong">
+      <h2>Bong bóng</h2>
+      <p>Khi có nhiều việc cùng chạy, việc chính ở trên viên đảo, tối đa hai việc khác thành bong bóng tròn bên cạnh, với vòng sáng chạy theo thời gian hay tiến độ. Bấm bong bóng để mở việc đó.</p>
+      <div class="stage">
+        <div class="flow">
+          <span class="isl bubble"><svg><use href="#i-timer"/></svg></span>
+          <div class="isl pill"><span class="cover"></span><b>Ánh Sao Và Bầu Trời</b><span class="bars"><i></i><i></i><i></i></span></div>
+          <span class="isl bubble"><svg><use href="#i-down"/></svg></span>
+        </div>
+        <span class="cap">Nhạc ở đảo chính, hẹn giờ và một file đang tải thành bong bóng</span>
+      </div>
+    </section>
+
+    <section id="gui-file">
+      <h2>Gửi và nhận file</h2>
+      <p>Mọi thứ đi trong mạng Wi-Fi nhà bạn, không qua internet.</p>
+      <div class="stage">
+        <div class="isl share">
+          <div style="display:flex;gap:10px;align-items:center;height:36px"><svg width="18" height="18" style="fill:none;stroke:var(--island-dim);stroke-width:2"><use href="#i-file"/></svg><div style="flex:1;min-width:0"><div class="t1" style="font-size:13px">bao-cao-thang-12.pdf</div><div class="t2" style="font-size:11px">1 · 2.4 MB</div></div><svg width="16" height="16" style="fill:none;stroke:currentColor;stroke-width:2"><use href="#i-x"/></svg></div>
+          <div class="chips"><span class="chip" style="font-size:12px;font-weight:500">Gộp PDF</span><span class="chip" style="font-size:12px;font-weight:500">PDF sang ảnh</span><span class="chip" style="font-size:12px;font-weight:500">Nén PDF</span></div>
+          <div class="row"><svg><use href="#i-brief"/></svg><span class="grow">Mở bộ công cụ văn phòng</span><svg><use href="#i-chev"/></svg></div>
+          <div class="row"><svg><use href="#i-qr"/></svg><span class="grow">Điện thoại, qua mã QR</span><svg><use href="#i-chev"/></svg></div>
+          <div class="t2" style="font-size:11px">Gửi tới</div>
+          <div class="row"><svg><use href="#i-monitor"/></svg><span class="grow">VOIBEO</span><svg><use href="#i-send"/></svg></div>
+        </div>
+        <span class="cap">Thả file lên đảo: gửi cho máy khác, cho điện thoại, hoặc mở công cụ</span>
+      </div>
+      <div class="grid2">
+        <div class="tile"><h3>Gửi cho máy tính</h3><p>Kéo file hoặc thư mục thả lên đảo, chọn máy trong danh sách. Thư mục được nén zip trước khi gửi. Máy đã ghép đôi thì nhận luôn không hỏi.</p></div>
+        <div class="tile"><h3>Gửi cho điện thoại</h3><p>Chọn “Điện thoại, qua mã QR”, quét mã bằng camera điện thoại rồi chạm vào file để tải. Bấm X thì quay lại thẻ gửi file.</p></div>
+        <div class="tile"><h3>Nhận từ điện thoại</h3><p>Nút điện thoại trên đảo to hiện mã QR. Điện thoại quét mã để gửi ảnh, video, file hoặc một đoạn chữ. File vào thư mục Downloads, chữ vào clipboard.</p></div>
+        <div class="tile"><h3>Nhận từ máy khác</h3><p>Đảo hiện lời mời với tên máy và các file. Chọn Nhận hoặc Từ chối.</p></div>
+      </div>
+    </section>
+
+    <section id="chup-quay">
+      <h2>Chụp và quay màn hình</h2>
+      <div class="grid2">
+        <div class="tile"><h3>Chụp</h3><p>Nút máy ảnh trên đảo to. Đảo thu lại, kéo chọn vùng trên bất kỳ màn hình nào. Xong, đảo hiện ảnh với nút vẽ lên ảnh, gửi đi và lấy chữ trong ảnh (OCR).</p></div>
+        <div class="tile"><h3>Quay</h3><p>Nút máy quay. Chọn <b>Một phần</b> (kéo chọn vùng trên màn nào cũng được, bấm một cái là lấy nguyên màn đó) hoặc <b>Toàn màn hình</b> (màn đang có đảo), 30 hoặc 60 khung/giây, tiếng máy và micro, hiện con trỏ. Bấm Bắt đầu, đếm ngược 3 giây.</p></div>
+        <div class="tile"><h3>Trong lúc quay</h3><p>Viên đảo đỏ với thời gian. Bấm vào để tạm dừng, tắt micro hoặc dừng. Video MP4 lưu vào <span class="k">Videos\Islet</span>. Đảo không lọt vào video.</p></div>
+      </div>
+    </section>
+
+    <section id="cong-cu">
+      <h2>Công cụ văn phòng</h2>
+      <p>Công cụ là một trang của Rustyfiles, mục <b>Công cụ</b> ở chân thanh bên, ngay trên Cài đặt. Bấm nút công cụ trên đảo hay trên thẻ gửi file cũng mở đúng trang này, kèm các file vừa thả.</p>
+      <div class="stage">
+        <div class="side">
+          <span class="muted">… Mạng</span>
+          <hr>
+          <div class="it"><svg><use href="#i-down"/></svg>HyperDownload</div>
+          <div class="it on"><svg><use href="#i-brief"/></svg>Công cụ</div>
+          <div class="it"><svg><use href="#i-gear"/></svg>Cài đặt</div>
+        </div>
+        <span class="cap">Chân thanh bên của Rustyfiles: luôn thấy, không phải cuộn</span>
+      </div>
+      <ul class="plain">
+        <li>PDF: xem, sắp xếp và xoay trang, vẽ và ký, gộp, tách, nén, PDF sang ảnh.</li>
+        <li>Chuyển đổi: Word, Excel, PowerPoint sang PDF (dùng Office có sẵn trên máy).</li>
+        <li>Office: gộp file Word, gộp bảng tính.</li>
+        <li>Ảnh: ảnh sang PDF, đổi định dạng ảnh, thu nhỏ ảnh.</li>
+        <li>Để việc chạy rồi chuyển sang tab hay app khác cũng được: xong việc đảo sẽ báo, có nút Mở, Hiện và Gửi.</li>
+        <li>Trong Rustyfiles, chuột phải vào file hợp với công cụ, chọn <b>Islet tools…</b> để mở thẳng trang này.</li>
+      </ul>
+    </section>
+
+    <section id="clipboard">
+      <h2>Clipboard và ghi chú</h2>
+      <div class="grid2">
+        <div class="tile"><h3>Lịch sử clipboard</h3><p>Tab Clipboard giữ những gì bạn sao chép gần đây. Ghim cái hay dùng để nó không trôi đi.</p></div>
+        <div class="tile"><h3>Dán nhanh</h3><p>Trong một app khác, giữ chuột giữa (hoặc <kbd>Ctrl</kbd> + chuột trái) nửa giây: đảo hiện các đoạn đã ghim và mới chép, bấm một đoạn là dán vào đúng chỗ đó. Bật ở Cài đặt › Islet.</p></div>
+        <div class="tile"><h3>Ghi chú</h3><p>Tab Ghi chú: tạo ghi chú, có tiêu đề, định dạng chữ, việc cần làm, thư mục, nhắc nhở một lần hoặc mỗi ngày, và ảnh.</p></div>
+      </div>
+    </section>
+
+    <section id="tai-xuong">
+      <h2>HyperDownload</h2>
+      <p>Khi đã cài add-on HyperDownload, đảo tự theo dõi các file đang tải: tiến độ trên viên đảo hoặc bong bóng, thẻ danh sách file đang tải, và thông báo khi tải xong hay lỗi (có Mở và Hiện). Trong Rustyfiles, HyperDownload là mục cố định ở chân thanh bên, ngay trên Công cụ.</p>
+    </section>
+
+    <section id="cai-dat">
+      <h2>Cài đặt</h2>
+      <p>Mọi thứ ở <span class="path">Cài đặt › Islet</span> trong Rustyfiles, hoặc bấm nút bánh răng trên đảo to.</p>
+      <div class="panel">
+        <div class="tablewrap"><table>
+          <thead><tr><th>Cài đặt</th><th>Để làm gì</th></tr></thead>
+          <tbody>
+            <tr><td>Kích thước đảo</td><td>Đảo to hay nhỏ.</td></tr>
+            <tr><td>Màn hình</td><td>Màn hình chính (hoặc màn bạn đã kéo đảo sang), hay màn đang có con trỏ.</td></tr>
+            <tr><td>Tốc độ hoạt ảnh</td><td>Đảo mở ra, thu lại nhanh hay chậm. Đảo cũng theo cài đặt tắt hoạt ảnh của Windows.</td></tr>
+            <tr><td>Đảo sáng</td><td>Đảo màu sáng thay cho màu tối.</td></tr>
+            <tr><td>Nhường chỗ cho cửa sổ khác</td><td>Đảo tránh đi khi có cửa sổ nằm chỗ nó.</td></tr>
+            <tr><td>Hiện đảo khi chụp và quay</td><td>Tắt thì đảo không lọt vào ảnh chụp, video, cả khi chia sẻ màn hình trong Teams, Zoom, Meet.</td></tr>
+            <tr><td>Nhạc, lời bài hát, hiệu ứng</td><td>Bật tắt phần nhạc, lời bài hát, kiểu cột sóng và màu theo bìa đĩa.</td></tr>
+            <tr><td>Đồng hồ và thời tiết</td><td>Thời tiết, ngày trên viên đảo. Thành phố hoặc vị trí cho thời tiết.</td></tr>
+            <tr><td>Pin và Bluetooth</td><td>Pin thiết bị Bluetooth, báo pin yếu ở 15%.</td></tr>
+            <tr><td>Clipboard, dán nhanh</td><td>Lịch sử clipboard và cử chỉ dán nhanh.</td></tr>
+            <tr><td>Chia sẻ file</td><td>Nhận file từ máy khác, tên máy này trong mạng.</td></tr>
+            <tr><td>Chụp và quay</td><td>Bật tắt nút chụp, nút quay, và kiểu quay mặc định.</td></tr>
+          </tbody>
+        </table></div>
+        <p class="note">Liên quan: <span class="path">Cài đặt › Dock › Đảo ở giữa › Luôn giữ Dock mỏng</span> giữ Dock luôn mảnh, icon sát nhau. <span class="path">Cài đặt › Nâng cao › Thử nghiệm › Đặt làm trình quản lý tệp mặc định</span> cho thư mục và <kbd>Win</kbd>+<kbd>E</kbd> mở bằng Rustyfiles.</p>
+      </div>
+    </section>
+
+    <section id="su-co">
+      <h2>Khi có trục trặc</h2>
+      <div class="grid2">
+        <div class="tile"><h3>Đảo không hiện</h3><p>Kiểm tra công tắc Hiện đảo. Có app toàn màn hình đang mở thì đảo tự ẩn. Thoát Rustyfiles bản gốc nếu đang chạy.</p></div>
+        <div class="tile"><h3>Đảo văng</h3><p>Rustyfiles tự mở lại đảo. Lỗi được ghi ở <span class="k">crash.log</span> trong thư mục dữ liệu.</p></div>
+        <div class="tile"><h3>Thư mục dữ liệu</h3><p>Bản cài: <span class="k">%APPDATA%\rustyfiles</span>. Bản portable: thư mục <span class="k">data\</span> cạnh <span class="k">current\</span>. Ở đó có cài đặt, ghi chú, clipboard, báo thức, log.</p></div>
+        <div class="tile"><h3>Windows chặn bộ cài</h3><p>Bộ cài chưa ký số nên SmartScreen có thể cảnh báo. Bấm More info rồi Run anyway.</p></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+</body>
+</html>

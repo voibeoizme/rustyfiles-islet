@@ -30,7 +30,7 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory "$stage/current" -Force | Out-Null
 Copy-Item target/release/rustyfiles.exe, target/release/directlook.exe, target/release/rustyfiles-shellguard.exe, target/release/rustyfiles_dialog.dll, LICENSE "$stage/current"
 New-Item -ItemType File "$stage/.portable" | Out-Null
-Copy-Item packaging-islet/CHANGELOG.md, packaging-islet/GHI-CHU.md, 'packaging-islet/Mo Rustyfiles.bat' $stage
+Copy-Item packaging-islet/CHANGELOG.md, packaging-islet/GHI-CHU.md, packaging-islet/HUONG-DAN-ISLET.html, 'packaging-islet/Mo Rustyfiles.bat' $stage
 $zip = Join-Path $OutDir "$name.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path $stage -DestinationPath $zip

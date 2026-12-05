@@ -2,6 +2,11 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.12.1 (06/12/2026), trên rustyfiles 1.1.2
+
+- **Sửa lỗi kéo đảo sang màn hình thứ hai làm đảo giật rồi văng** (đảo mở lại ở giữa màn chính). Đảo giờ dời cửa sổ sau mỗi lần cập nhật chứ không dời ngay giữa chừng, và chỉ đọc danh sách màn hình khi chuột đã ra khỏi màn đang đứng.
+- Có **hướng dẫn dùng Islet** (`HUONG-DAN-ISLET.html`) đi kèm bản portable, có hình minh hoạ.
+
 ## Islet 0.12.0 (06/12/2026), trên rustyfiles 1.1.2
 
 - **Đảo vẫn báo khi Công cụ làm xong**, dù Công cụ giờ chạy trong cửa sổ Rustyfiles: để file chạy rồi chuyển sang tab hay app khác làm việc, xong là đảo hiện thông báo (có Mở, Hiện, Gửi), lỗi thì đảo báo lỗi.
