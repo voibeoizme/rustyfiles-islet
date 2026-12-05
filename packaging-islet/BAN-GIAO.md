@@ -1,7 +1,7 @@
 # Bàn giao: Rustyfiles + Islet
 
 Tài liệu này để bất kỳ ai (người hay công cụ AI khác như Cursor, Codex, Copilot...) mở repo là làm tiếp được.
-Cập nhật: 05/12/2026, Islet 0.11.2, nền rustyfiles 1.1.2.
+Cập nhật: 05/12/2026, Islet 0.11.6, nền rustyfiles 1.1.2.
 
 ## 1. Đây là gì
 
@@ -51,7 +51,7 @@ Cập nhật: 05/12/2026, Islet 0.11.2, nền rustyfiles 1.1.2.
 
 ## 5. Build và kiểm tra
 
-**Trên PC của chủ repo (Windows):** bấm đúp `Build Islet.bat` (có chạy test) hoặc `Build Islet (nhanh, bo test).bat` ở gốc repo. Chúng gọi `packaging-islet\build.ps1`: `git pull` nhánh đang mở, chạy test, build release, đóng gói vào `dist\Rustyfiles-Islet-<phiên bản>.zip` (thư mục `dist` ở gốc repo, không đưa lên git) kèm thư mục đã giải nén (mở `Mo Rustyfiles.bat`). Bản chi tiết của tài liệu này: `packaging-islet/BAN-GIAO-CHI-TIET.md`.
+**Trên PC của chủ repo (Windows):** bấm đúp `Build Islet.bat` (có chạy test) hoặc `Build Islet (nhanh, bo test).bat` ở gốc repo. Chúng gọi `packaging-islet\build.ps1`: `git pull` nhánh đang mở, chạy test, build release, đóng gói vào `dist\Rustyfiles-Islet-<phiên bản>.zip` (thư mục `dist` ở gốc repo, không đưa lên git) kèm thư mục đã giải nén (mở `Mo Rustyfiles.bat`). Có công cụ `vpk` thì script làm thêm **bộ cài** `dist\Rustyfiles-Islet-<phiên bản>-Setup.exe` (Velopack, như bản gốc làm: cài cho người dùng hiện tại vào `%LocalAppData%\rustyfiles`, có shortcut, có gỡ cài đặt, không cần quyền admin; tên gói `rustyfiles` như bản gốc, nên trên máy có Rustyfiles gốc thì nó cài đè lên; cập nhật tự động vẫn tắt). Cài `vpk` một lần: `dotnet tool install -g vpk --version 1.2.161` (cùng bản với crate `velopack`). Bản chi tiết của tài liệu này: `packaging-islet/BAN-GIAO-CHI-TIET.md`.
 
 Làm tay, từ gốc repo:
 
