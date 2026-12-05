@@ -50,13 +50,23 @@ pub const fn downloads_card(rows: usize) -> Size {
 }
 pub const DOWNLOAD_ROWS: usize = 4;
 /// The first click with nothing playing (or a right click): the clock card, with its Clipboard and Notes tabs.
-pub const CLOCK_CARD: Size = Size::new(440.0, 290.0, 36.0);
+pub const CLOCK_CARD: Size = Size::new(HUB_W, HEAD_H + 246.0, 38.0);
 /// Quick paste: the texts to paste.
 pub const PASTE: Size = Size::new(380.0, 270.0, 32.0);
 /// The first click while music plays: the player.
 pub const PLAYER: Size = Size::new(420.0, 184.0, 34.0);
 /// The second click while music plays: the big island (lyrics).
-pub const BIG: Size = Size::new(460.0, 300.0, 38.0);
+pub const BIG: Size = Size::new(HUB_W, HEAD_H + 256.0, 38.0);
+/// The width of the clock card and the big island off the Home tab: the row of tabs and buttons fits it at the same size as on Home.
+pub const HUB_W: f32 = 540.0;
+/// The row of tabs and buttons at the top of the clock card, the big island and Home: the same on every tab (its padding above and
+/// below, and the row).
+pub const HEAD_H: f32 = HEAD_TOP + HEAD_ROW + 14.0;
+pub const HEAD_TOP: f32 = 16.0;
+pub const HEAD_ROW: f32 = 40.0;
+/// The island's padding at its sides and bottom on Home, and the gap between its cards.
+pub const HOME_PAD: f32 = 20.0;
+pub const HOME_GAP: f32 = 16.0;
 /// Files dropped on the island: the devices to send them to.
 pub const SHARE: Size = Size::new(420.0, 244.0, 34.0);
 /// An offer that came in: who sends what, Accept / Decline.
@@ -68,12 +78,12 @@ pub const PHONE: Size = Size::new(440.0, 236.0, 36.0);
 pub const fn home(apps: bool) -> Size {
     Size::new(HOME_W, if apps { HOME_H + HOME_APPS_H } else { HOME_H }, 38.0)
 }
-pub const HOME_W: f32 = 680.0;
+pub const HOME_W: f32 = 740.0;
 /// Padding, the row of tabs and buttons, the two cards.
-pub const HOME_H: f32 = 14.0 + 40.0 + 12.0 + HOME_CARD_H + 16.0;
-pub const HOME_CARD_H: f32 = 246.0;
+pub const HOME_H: f32 = HEAD_H + HOME_CARD_H + HOME_PAD;
+pub const HOME_CARD_H: f32 = 276.0;
 /// The shortcuts' row under the music card, and the gap above it.
-pub const HOME_APPS_H: f32 = 12.0 + 60.0;
+pub const HOME_APPS_H: f32 = HOME_GAP + 64.0;
 /// The biggest of them: the window is made for it.
 pub const LARGEST: Size = home(true);
 

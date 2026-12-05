@@ -90,27 +90,40 @@ pub(super) fn island(me: &mut Island, pal: Palette, fallback: bool, f: Size, g: 
     if fallback {
         body = body.bg(look.panel);
     }
+    let hub_view = |v: View| matches!(v, View::Clock | View::Big);
     let changing = t < 1.0 && me.prev_view != me.view;
+    // another tab of the same card: the row of tabs stays, the bodies cross-fade as a view's do
+    let tab_changing = !changing && t < 1.0 && hub_view(me.view) && me.prev_tab != me.tab;
     // the leaving view fades out in the first third of the move, the new one in from a third on
-    if changing {
-        let a = (1.0 - t * 3.0).clamp(0.0, 1.0);
-        if a > 0.0 {
-            let prev = me.prev_view;
-            body = body.child(content(me, prev, f, g, a, false, look, now, window, cx));
-        }
+    let out_a = (1.0 - t * 3.0).clamp(0.0, 1.0);
+    let in_a = if changing || tab_changing { ((t - 0.3) * 2.0).clamp(0.0, 1.0) } else { 1.0 };
+    if (changing || tab_changing) && out_a > 0.0 {
+        let (prev, tab) = (me.prev_view, me.prev_tab);
+        body = body.child(content(me, prev, tab, f, g, out_a, false, look, now, window, cx));
     }
-    let a = if changing { ((t - 0.3) * 2.0).clamp(0.0, 1.0) } else { 1.0 };
-    if a > 0.0 {
-        let view = me.view;
-        body = body.child(content(me, view, f, g, a, true, look, now, window, cx));
+    if in_a > 0.0 {
+        let (view, tab) = (me.view, me.tab);
+        body = body.child(content(me, view, tab, f, g, in_a, true, look, now, window, cx));
+    }
+    // the row of tabs and buttons: one, as wide as the island is now (the tabs keep to the left edge, the buttons to the right one,
+    // so they spread and gather with the island), the same size on every tab; it fades only when the island becomes something else
+    let head_a = match (hub_view(me.prev_view), hub_view(me.view)) {
+        _ if !changing => hub_view(me.view).then_some(1.0),
+        (true, true) => Some(1.0),
+        (false, true) => Some(in_a),
+        (true, false) => Some(out_a),
+        (false, false) => None,
+    };
+    if let Some(a) = head_a.filter(|a| *a > 0.0) {
+        body = body.child(div().absolute().left(px(0.)).top(px(0.)).w(px(f.w)).h(px(shape::HEAD_H * me.k)).opacity(a).child(header(me, f.w, look, cx)));
     }
     div().size_full().relative().child(body)
 }
 
 /// One view's content, at its own size, centred in the island as it is now.
 #[allow(clippy::too_many_arguments)]
-fn content(me: &mut Island, view: View, f: Size, g: [f32; 4], a: f32, current: bool, look: Look, now: u64, window: &mut Window, cx: &mut Context<Island>) -> Div {
-    let size = me.size_of(view);
+fn content(me: &mut Island, view: View, tab: Tab, f: Size, g: [f32; 4], a: f32, current: bool, look: Look, now: u64, window: &mut Window, cx: &mut Context<Island>) -> Div {
+    let size = me.size_with(view, tab);
     let left = (f.w - size.w) / 2.0;
     let k = me.k;
     let inner = match view {
@@ -128,11 +141,11 @@ fn content(me: &mut Island, view: View, f: Size, g: [f32; 4], a: f32, current: b
             time_pill(me, size, look, now)
         }
         View::Clock | View::Big => {
-            if current && me.tab == Tab::Home {
+            if current && tab == Tab::Home {
                 // (the music card's bar: the island's padding, then the card's)
-                me.bar = Some((g[0] + left + (HOME_PAD + CARD_PAD) * k, (MUSIC_W - 2. * CARD_PAD) * k));
+                me.bar = Some((g[0] + left + (shape::HOME_PAD + CARD_PAD) * k, (MUSIC_W - 2. * CARD_PAD) * k));
             }
-            hub(me, view, size, look, now, window, cx)
+            hub(me, tab, size, look, now, window, cx)
         }
         View::Paste => paste_card(me, size, look, cx),
         View::Notice => notice(me, size, look, now, cx),
@@ -493,34 +506,31 @@ fn copied_pill(me: &Island, look: Look) -> Div {
 
 /// The clock card with its tabs: the clock, the clipboard's history, the notes.
 #[allow(clippy::too_many_arguments)]
-/// The Home tab's measures (logical px at 100 %): the island's padding, the music card's width, a card's padding.
-const HOME_PAD: f32 = 16.;
-const MUSIC_W: f32 = 248.;
-const CARD_PAD: f32 = 18.;
+/// The Home tab's measures (logical px at 100 %): the music card's width, a card's padding (the island's padding and the gap between
+/// cards: `shape::HOME_PAD`, `shape::HOME_GAP`).
+const MUSIC_W: f32 = 264.;
+const CARD_PAD: f32 = 20.;
 
-/// The clock card and the big island: the row of tabs and buttons, then the open tab.
+/// The clock card and the big island under the row of tabs and buttons (drawn once over all of them by [`island`]): the open tab.
 #[allow(clippy::too_many_arguments)]
-fn hub(me: &Island, view: View, size: Size, look: Look, now: u64, window: &mut Window, cx: &mut Context<Island>) -> Div {
+fn hub(me: &Island, tab: Tab, size: Size, look: Look, now: u64, window: &mut Window, cx: &mut Context<Island>) -> Div {
     let k = me.k;
-    let home = me.tab == Tab::Home;
-    let head = header(me, size, look, home, cx);
-    let head_h = if home { 14. + 40. + 12. } else { 44. } * k;
+    let head_h = shape::HEAD_H * k;
     let body = Size { h: size.h - head_h, ..size };
-    let inner = match me.tab {
+    let inner = match tab {
         Tab::Home => home_tab(me, body, look, now, window, cx),
         Tab::Clock => clock_card(me, body, look, now, cx),
         Tab::Clipboard => clipboard_tab(me, body, look, cx),
         Tab::Notes => notes_tab(me, body, look, cx),
     };
-    let _ = view;
-    v_flex().w(px(size.w)).h(px(size.h)).child(head).child(inner)
+    v_flex().w(px(size.w)).h(px(size.h)).child(div().h(px(head_h)).flex_shrink_0()).child(inner)
 }
 
 /// The row at the top, as Islet's: the tabs in a capsule at the left (the open one with its name), round buttons at the right (a
 /// phone's QR code, a screenshot, a recording, Settings › Islet).
-fn header(me: &Island, size: Size, look: Look, home: bool, cx: &mut Context<Island>) -> Div {
+fn header(me: &Island, width: f32, look: Look, cx: &mut Context<Island>) -> Div {
     let k = me.k;
-    let (top, row, chip, button) = if home { (14., 40., 32., 36.) } else { (10., 30., 26., 28.) };
+    let (top, row, chip, button) = (shape::HEAD_TOP, shape::HEAD_ROW, 32., 36.);
     let glass = alpha(look.text, 0.07);
     let mut tabs = h_flex().h(px(row * k)).p(px(3. * k)).gap(px(2. * k)).items_center().rounded_full().bg(glass);
     let list = [
@@ -541,10 +551,10 @@ fn header(me: &Island, size: Size, look: Look, home: bool, cx: &mut Context<Isla
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .text_size(px(if home { 14. } else { 12. } * k))
+                .text_size(px(14. * k))
                 .when(on, |d| d.bg(alpha(look.text, 0.12)).text_color(look.text).font_weight(gpui::FontWeight::SEMIBOLD))
                 .when(!on, |d| d.text_color(look.dim).cursor_pointer().hover(|s| s.bg(look.hover)))
-                .child(Icon::new(icon).size(px(if home { 17. } else { 14. } * k)))
+                .child(Icon::new(icon).size(px(17. * k)))
                 .when(on, |d| d.child(label))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -556,7 +566,7 @@ fn header(me: &Island, size: Size, look: Look, home: bool, cx: &mut Context<Isla
         );
     }
     let d = button * k;
-    let mut right = h_flex().gap(px(if home { 10. } else { 6. } * k)).items_center();
+    let mut right = h_flex().flex_shrink_0().gap(px(10. * k)).items_center();
     // (a phone without Islet sends files here through its browser: the QR code)
     right = right.child(round("islet-phone-receive", L::Smartphone, glass, look.text, d, cx, |me, cx| me.phone_receive(cx)));
     if me.s.screenshot {
@@ -568,11 +578,11 @@ fn header(me: &Island, size: Size, look: Look, home: bool, cx: &mut Context<Isla
     right = right.child(round("islet-tools", L::Briefcase, glass, look.text, d, cx, |me, cx| me.open_tools(None, Vec::new(), cx)));
     right = right.child(round("islet-settings", L::Settings, glass, look.text, d, cx, |me, _| me.open_settings()));
     h_flex()
-        .w(px(size.w))
+        .w(px(width))
         .pt(px(top * k))
-        .px(px(if home { HOME_PAD } else { 16. } * k))
+        .px(px(shape::HOME_PAD * k))
         .items_center()
-        .child(tabs)
+        .child(tabs.flex_shrink_0())
         .child(div().flex_1())
         .child(right)
 }
@@ -582,15 +592,15 @@ fn home_tab(me: &Island, size: Size, look: Look, now: u64, window: &mut Window, 
     let k = me.k;
     let card_h = shape::HOME_CARD_H * k;
     let music_w = MUSIC_W * k;
-    let side_w = size.w - 2. * HOME_PAD * k - music_w - 14. * k;
-    let mut left = v_flex().w(px(music_w)).gap(px(12. * k)).child(music_card(me, music_w, card_h, look, now, window, cx));
+    let side_w = size.w - 2. * shape::HOME_PAD * k - music_w - shape::HOME_GAP * k;
+    let mut left = v_flex().w(px(music_w)).gap(px(shape::HOME_GAP * k)).child(music_card(me, music_w, card_h, look, now, window, cx));
     if !me.s.home_apps.is_empty() {
         left = left.child(app_row(me, look, cx));
     }
     h_flex()
         .w(px(size.w))
-        .px(px(HOME_PAD * k))
-        .gap(px(14. * k))
+        .px(px(shape::HOME_PAD * k))
+        .gap(px(shape::HOME_GAP * k))
         .items_start()
         .child(left)
         .child(side_card(me, side_w, card_h, look, window, cx))
@@ -677,7 +687,7 @@ fn music_card(me: &Island, w: f32, h: f32, look: Look, now: u64, window: &mut Wi
 fn app_row(me: &Island, look: Look, cx: &mut Context<Island>) -> Div {
     let k = me.k;
     let d = 44. * k;
-    let mut row = h_flex().h(px(60. * k)).px(px(8. * k)).gap(px(10. * k)).items_center().rounded(px(22. * k)).bg(card_fill(look));
+    let mut row = h_flex().w(px(MUSIC_W * k)).h(px(64. * k)).px(px(10. * k)).gap(px(10. * k)).items_center().rounded(px(22. * k)).bg(card_fill(look));
     for (i, path) in me.s.home_apps.iter().enumerate() {
         let name = std::path::Path::new(path).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let face = match me.app_icons.get(path).cloned().flatten() {
@@ -756,7 +766,7 @@ fn side_card(me: &Island, w: f32, h: f32, look: Look, window: &mut Window, cx: &
         .child(div().text_size(px(15. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(look.text).child(title))
         .child(div().flex_1())
         .child(seg);
-    let rest_h = h - 2. * pad - 30. * k - 10. * k;
+    let rest_h = h - 2. * pad - 30. * k - 12. * k;
     let body = if weather {
         weather_body(me, iw, rest_h, look, cx)
     } else if me.has_music() {
@@ -765,7 +775,7 @@ fn side_card(me: &Island, w: f32, h: f32, look: Look, window: &mut Window, cx: &
         quiet(k, iw, rest_h, look, t!("The lyrics show here while a song plays."))
     };
     let _ = window;
-    v_flex().w(px(w)).h(px(h)).p(px(pad)).gap(px(10. * k)).rounded(px(24. * k)).bg(card_fill(look)).child(head).child(body)
+    v_flex().w(px(w)).h(px(h)).p(px(pad)).gap(px(12. * k)).rounded(px(24. * k)).bg(card_fill(look)).child(head).child(body)
 }
 
 /// A line in the middle of an empty part.
@@ -837,7 +847,7 @@ fn weather_body(me: &Island, w: f32, h: f32, look: Look, cx: &mut Context<Island
         .gap(px(8. * k))
         .items_center()
         .child(Icon::new(L::MapPin).size(px(15. * k)).text_color(gpui_kit::rgb(0x4aa3ff)))
-        .child(div().max_w(px(110. * k)).whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(15. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(look.text).child(place))
+        .child(div().min_w_0().max_w(px(96. * k)).whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(15. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(look.text).child(place))
         .child(chip(("islet-weather-city", 1), t!("Change").to_string(), look, k, cx, |me, _| me.open_weather_settings()))
         .child(refresh);
     let condition = crate::dock::weather_text::code_label(o.code).unwrap_or_default();
@@ -884,7 +894,7 @@ fn weather_body(me: &Island, w: f32, h: f32, look: Look, cx: &mut Context<Island
     let tile = |label: &'static str, value: String| {
         v_flex()
             .w(px(tile_w))
-            .h(px(44. * k))
+            .h(px(48. * k))
             .px(px(12. * k))
             .justify_center()
             .rounded(px(12. * k))
@@ -897,7 +907,7 @@ fn weather_body(me: &Island, w: f32, h: f32, look: Look, cx: &mut Context<Island
     let humidity = more.humidity.map(|h| format!("{h}%")).unwrap_or_else(dash);
     let wind = more.wind_kmh.map(|v| format!("{} km/h", v.round() as i32)).unwrap_or_else(dash);
     let tiles = h_flex().w(px(w)).gap(px(8. * k)).child(tile(t!("Range"), range)).child(tile(t!("Humidity"), humidity)).child(tile(t!("Wind"), wind));
-    v_flex().w(px(w)).h(px(h)).gap(px(8. * k)).child(top).when(!more.days.is_empty(), |d| d.child(days)).child(div().flex_1()).child(tiles)
+    v_flex().w(px(w)).h(px(h)).gap(px(10. * k)).child(top).when(!more.days.is_empty(), |d| d.child(days)).child(div().flex_1()).child(tiles)
 }
 
 /// A small icon button in a row.

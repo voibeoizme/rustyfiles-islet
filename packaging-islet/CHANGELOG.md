@@ -2,6 +2,14 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.10.3 (05/12/2026), trên rustyfiles 1.1.0
+
+Đảo to liền mạch hơn:
+- Hàng tab và nút tròn trên cùng giờ là một hàng chung, cùng cỡ ở mọi tab (Trang chủ, Clipboard, Ghi chú, Đồng hồ). Đổi tab không còn chuyện nút to ra rồi bé lại.
+- Khi đảo đổi rộng, cụm tab bám mép trái, cụm nút tròn trượt theo mép phải, nên hàng trên cùng giãn ra hai bên và thu lại theo đảo. Phần nội dung bên dưới mờ dần sang tab mới.
+- Trang chủ rộng và cao hơn (740 thay cho 680), lề viền 20 px và khoảng cách giữa các thẻ 16 px đều nhau. Thẻ thời tiết đủ chỗ, 3 ô Biên độ, Độ ẩm, Gió không còn bị cắt.
+- Thẻ Clipboard, Ghi chú, Đồng hồ rộng hơn (540) để hàng trên cùng vừa đúng cỡ.
+
 ## Islet 0.10.2 (05/12/2026), trên rustyfiles 1.1.0
 
 Công cụ văn phòng, đợt 7c (Word và Excel, dùng Office có sẵn trên máy):

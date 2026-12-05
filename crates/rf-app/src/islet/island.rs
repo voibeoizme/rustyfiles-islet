@@ -225,6 +225,9 @@ pub struct Island {
     pub(super) view: View,
     /// What it showed before the last change (its content fades out while the new one fades in).
     pub(super) prev_view: View,
+    /// The tab open before the last change (the clock card's and the big island's: its body fades out while the new tab's fades
+    /// in; the row of tabs stays).
+    pub(super) prev_tab: Tab,
     /// The move from one shape to another: from, to (both with `k`), start (`backdrop::now_ms`).
     from: Size,
     to: Size,
@@ -375,6 +378,11 @@ impl Island {
 
     /// The shape a view has (with `k`).
     pub(super) fn size_of(&self, view: View) -> Size {
+        self.size_with(view, self.tab)
+    }
+
+    /// The shape a view has with this tab open (the clock card's and the big island's size follows the tab).
+    pub(super) fn size_with(&self, view: View, tab: Tab) -> Size {
         match view {
             View::Rest if self.main_act() == Some(Act::Music) => shape::MUSIC_PILL,
             View::Rest if self.main_act() == Some(Act::Download) => shape::DOWNLOAD_PILL,
@@ -382,7 +390,7 @@ impl Island {
             // (as wide as what it shows: measured as it is drawn, `views::time_pill_width`)
             View::Rest if self.rest_extras() => Size::new(if self.rest_w > 0. { self.rest_w } else { shape::WIDE_PILL.w }, shape::WIDE_PILL.h, shape::WIDE_PILL.r),
             View::Rest => shape::PILL,
-            View::Clock | View::Big if self.tab == Tab::Home => shape::home(!self.s.home_apps.is_empty()),
+            View::Clock | View::Big if tab == Tab::Home => shape::home(!self.s.home_apps.is_empty()),
             // (with music the card is the big island's size)
             View::Clock if self.has_music() => shape::BIG,
             View::Clock => shape::CLOCK_CARD,
@@ -522,6 +530,7 @@ impl Island {
 
     /// Turns to `view` from wherever the island is now (a click in the middle of a move turns it around without a jump).
     fn go(&mut self, view: View, cx: &mut Context<Self>) {
+        self.prev_tab = self.tab;
         if !matches!(view, View::Clock | View::Big) && self.editing.is_some() {
             self.close_note(cx);
         }
@@ -1343,6 +1352,7 @@ impl Island {
         if self.editing.is_some() {
             self.close_note(cx);
         }
+        self.prev_tab = self.tab;
         self.tab = tab;
         self.away_since = None;
         if tab == Tab::Home {
@@ -3078,6 +3088,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         merge_at: 0,
         view: View::Rest,
         prev_view: View::Rest,
+        prev_tab: Tab::Home,
         from: pill,
         to: pill,
         since: 0,
