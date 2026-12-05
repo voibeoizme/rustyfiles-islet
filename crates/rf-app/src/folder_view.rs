@@ -1394,6 +1394,21 @@ impl FolderView {
         }
     }
 
+    /// Goes to `to`; when it is a folder above the one shown (a click on a folder of the address bar), as Up does it, any number of
+    /// levels at once: the list comes back where it stood in that folder and the folder one came down through is selected, under the
+    /// same setting (issue 1003: back to the top of the list instead). Anything else is an ordinary visit.
+    pub fn go_up_to(&mut self, to: Location, cx: &mut Context<Self>) {
+        let Some(name) = rf_core::history::child_toward(self.location(), &to) else {
+            self.navigate(to, cx);
+            return;
+        };
+        if self.view_mode == ViewMode::Columns || cx.global::<crate::settings::Settings>().select_previous_on_up {
+            self.reselect = Some(name);
+        }
+        self.return_to_place(&to);
+        self.navigate(to, cx);
+    }
+
     fn ensure_column(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         if self.column_cache.contains_key(&dir) || !self.column_pending.insert(dir.clone()) {
             return;
@@ -4805,6 +4820,10 @@ impl FolderView {
     fn on_drag_motion(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(press) = &self.drag_origin else { return };
         if ev.pressed_button != Some(MouseButton::Left) {
+            // (issue 1067, a drag that does not start: a press given up here while the button is really down is one way to lose it)
+            if rf_win::keys::left_button_down() {
+                log::warn!("drag: a press on an item was given up: a mouse move came without the left button ({:?}) while the button is down", ev.pressed_button);
+            }
             self.drag_origin = None;
             return;
         }

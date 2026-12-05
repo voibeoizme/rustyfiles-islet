@@ -1032,7 +1032,12 @@ impl Workspace {
             // a file dialog keeps its own preview state (`picker_preview_open`)
             if this.picker.is_none() {
                 this.preview_open = s.preview_open;
-                this.sidebar_rail = s.sidebar_rail;
+                if this.sidebar_rail != s.sidebar_rail {
+                    this.sidebar_rail = s.sidebar_rail;
+                    this.rail_peek = [false; 2];
+                    this.rail_peek_open = false;
+                    this.rail_peek_closing = false;
+                }
             }
             this.sidebar_open = s.sidebar_open;
             cx.notify();
@@ -1935,6 +1940,18 @@ impl Workspace {
         // the saved sessions: each opens in a new window; a second list removes one
         let saved: Vec<String> = cx.global::<crate::settings::Settings>().saved_sessions.iter().map(|s| s.name.clone()).collect();
         let mut items = items;
+        // the tab's folder in a terminal, as the tab's own small button does (a Discord request, 2026-12-04: with that button
+        // switched off in Settings there was no way to it from the tab)
+        if let Some(dir) = self.tabs.get(ix).and_then(|t| tab_terminal_dir(t.view().read(cx).location())) {
+            let open = move |_: &mut Window, cx: &mut App| {
+                let dir = dir.clone();
+                cx.background_spawn(async move {
+                    let _ = rf_win::shell::open_terminal(&dir);
+                })
+                .detach();
+            };
+            items.insert(3, Item::action(t!("Terminalde aç"), MenuIcon::Lucide(L::SquareTerminal), open));
+        }
         if !saved.is_empty() {
             let open: Vec<Item> = saved
                 .iter()
@@ -2252,6 +2269,18 @@ impl Workspace {
             return;
         }
         self.active_tab().clone().update(cx, |v, cx| v.navigate(loc, cx));
+        self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        self.focus_active(window, cx);
+    }
+
+    /// A click on a folder of the address bar: a folder above the one shown is gone up to as Up goes, keeping one's place in it
+    /// (`FolderView::go_up_to`, issue 1003); any other is an ordinary visit.
+    fn go_by_crumb(&mut self, loc: Location, window: &mut Window, cx: &mut Context<Self>) {
+        if rf_core::history::child_toward(self.active_tab().read(cx).location(), &loc).is_none() {
+            self.navigate(loc, window, cx);
+            return;
+        }
+        self.active_tab().clone().update(cx, |v, cx| v.go_up_to(loc, cx));
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         self.focus_active(window, cx);
     }
@@ -4578,7 +4607,7 @@ impl Workspace {
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.navigate(target.clone(), window, cx);
+                        this.go_by_crumb(target.clone(), window, cx);
                     })),
             );
         }

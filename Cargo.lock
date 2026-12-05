@@ -3363,7 +3363,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-windows"
 version = "0.3.11"
-source = "git+https://github.com/gelenmedya/gpui-pre-windows?rev=1f11b7abb83158a67cc9b9a99053fd8896c979ea#1f11b7abb83158a67cc9b9a99053fd8896c979ea"
+source = "git+https://github.com/gelenmedya/gpui-pre-windows?rev=3386e2b5a2c5a85763387885d1ac9756989dc672#3386e2b5a2c5a85763387885d1ac9756989dc672"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3407,7 +3407,7 @@ checksum = "99b18b06f5026b3d312488eacfdddbe78f82b4bf32bb2d2bc3186e31e552b797"
 
 [[package]]
 name = "gpustress"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "windows 0.62.2",
 ]
@@ -6771,7 +6771,7 @@ dependencies = [
 
 [[package]]
 name = "rf-app"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6821,7 +6821,7 @@ dependencies = [
 
 [[package]]
 name = "rf-archive"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "bzip2",
@@ -6845,7 +6845,7 @@ dependencies = [
 
 [[package]]
 name = "rf-core"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "chardetng",
@@ -6864,7 +6864,7 @@ dependencies = [
 
 [[package]]
 name = "rf-dialog"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "embed-resource",
  "serde",
@@ -6891,7 +6891,7 @@ dependencies = [
 
 [[package]]
 name = "rf-jxl"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "image",
  "jxl-image-rs-integration",
@@ -6901,7 +6901,7 @@ dependencies = [
 
 [[package]]
 name = "rf-nearby"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -6921,7 +6921,7 @@ dependencies = [
 
 [[package]]
 name = "rf-player"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "filmcraft-codecs",
@@ -6940,7 +6940,7 @@ version = "1.1.0"
 
 [[package]]
 name = "rf-shellguard"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "embed-resource",
  "windows 0.62.2",
@@ -6961,7 +6961,7 @@ dependencies = [
 
 [[package]]
 name = "rf-win"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "cfb 0.14.0",
@@ -7166,7 +7166,7 @@ dependencies = [
 
 [[package]]
 name = "rustdecoder"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "crc32fast",
  "flate2",
