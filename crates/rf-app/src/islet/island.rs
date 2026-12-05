@@ -1226,6 +1226,37 @@ impl Island {
         cx.notify();
     }
 
+    /// "Get text" on a screenshot's card: the text in it goes to the clipboard (Windows' recognizer, on a worker thread).
+    pub(super) fn shot_text(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let text = cx
+                .background_executor()
+                .spawn(async move {
+                    #[cfg(windows)]
+                    {
+                        rf_tools::picture_text(&path).map_err(|e| e.to_string())
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        let _ = path;
+                        Err::<String, String>("needs Windows".into())
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |me, cx| match text {
+                Ok(t) if !t.trim().is_empty() => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(t));
+                    me.dismiss_notice(cx);
+                    me.copied_at = backdrop::now_ms();
+                    cx.notify();
+                }
+                Ok(_) => me.show_notice(Notice::Tool { title: t!("Get text").to_string(), result: Err(t!("No text in the picture").to_string()) }, cx),
+                Err(e) => me.show_notice(Notice::Tool { title: t!("Get text").to_string(), result: Err(e) }, cx),
+            });
+        })
+        .detach();
+    }
+
     /// Opens the Tools window (on `tool` with `files` when given).
     pub(super) fn open_tools(&mut self, tool: Option<rf_tools::Tool>, files: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
         let me = cx.entity().downgrade();

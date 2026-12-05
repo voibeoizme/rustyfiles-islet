@@ -2,6 +2,15 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.10.1 (05/12/2026), trên rustyfiles 1.1.0
+
+Công cụ văn phòng, đợt 7b (ảnh, lấy chữ, vẽ và ký lên PDF):
+- Nhóm Ảnh mới trong cửa sổ Công cụ: Đổi định dạng ảnh (JPG, PNG, WebP, BMP, TIFF), Nén và đổi cỡ ảnh (giữ nguyên, 75%, 50%, tối đa 1920 hoặc 1280 px; 3 mức chất lượng), Lấy chữ trong ảnh.
+- Đọc được ảnh HEIC, HEIF, AVIF (ảnh iPhone) qua bộ giải mã của Windows, và tự xoay ảnh điện thoại cho đúng chiều.
+- Lấy chữ dùng bộ nhận chữ có sẵn của Windows, chạy trên máy. Chữ được lưu ra file .txt cạnh ảnh và chép luôn vào clipboard. Nếu Windows chưa có tiếng Việt, cửa sổ ghi rõ cách thêm.
+- Thẻ "Đã chụp màn hình" trên đảo có thêm nút "Lấy chữ": bấm là chữ trong ảnh vào clipboard.
+- Vẽ và ký lên PDF: bấm vào một trang để mở cửa sổ vẽ (bút, bút dạ, mũi tên, khung, chữ, 6 màu), bấm Xong rồi Chạy. Nét vẽ được đặt chồng lên trang, đúng cả với trang bị xoay. File mới tên "(đã ký)".
+
 ## Islet 0.10.0 (05/12/2026), trên rustyfiles 1.1.0
 
 Công cụ văn phòng, đợt 7a (PDF):

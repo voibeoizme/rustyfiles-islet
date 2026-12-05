@@ -6,6 +6,7 @@
 //!
 //! The work runs on a worker thread: [`run`] takes a [`Task`], reports how far it is, and stops early when asked.
 
+pub mod images;
 pub mod pdf;
 #[cfg(windows)]
 pub mod render;
@@ -23,6 +24,12 @@ pub enum Tool {
     CompressPdf,
     ImagesToPdf,
     PdfToImages,
+    /// Draw, write and sign on a PDF's pages.
+    DrawPdf,
+    ConvertImage,
+    ShrinkImage,
+    /// Text from pictures (Windows' recognizer).
+    ImageText,
 }
 
 /// The groups the tools are shown in.
@@ -30,16 +37,30 @@ pub enum Tool {
 pub enum Group {
     Pdf,
     Convert,
+    Image,
 }
 
 impl Tool {
     /// Every tool, in the order of the Tools window.
-    pub const ALL: [Tool; 7] = [Tool::ViewPdf, Tool::ArrangePdf, Tool::MergePdf, Tool::SplitPdf, Tool::CompressPdf, Tool::ImagesToPdf, Tool::PdfToImages];
+    pub const ALL: [Tool; 11] = [
+        Tool::ViewPdf,
+        Tool::ArrangePdf,
+        Tool::DrawPdf,
+        Tool::MergePdf,
+        Tool::SplitPdf,
+        Tool::CompressPdf,
+        Tool::ImagesToPdf,
+        Tool::PdfToImages,
+        Tool::ConvertImage,
+        Tool::ShrinkImage,
+        Tool::ImageText,
+    ];
 
     pub fn group(self) -> Group {
         match self {
-            Tool::ViewPdf | Tool::ArrangePdf | Tool::MergePdf | Tool::SplitPdf | Tool::CompressPdf => Group::Pdf,
+            Tool::ViewPdf | Tool::ArrangePdf | Tool::DrawPdf | Tool::MergePdf | Tool::SplitPdf | Tool::CompressPdf => Group::Pdf,
             Tool::ImagesToPdf | Tool::PdfToImages => Group::Convert,
+            Tool::ConvertImage | Tool::ShrinkImage | Tool::ImageText => Group::Image,
         }
     }
 
@@ -53,6 +74,10 @@ impl Tool {
             Tool::CompressPdf => "compress-pdf",
             Tool::ImagesToPdf => "images-to-pdf",
             Tool::PdfToImages => "pdf-to-images",
+            Tool::DrawPdf => "draw-pdf",
+            Tool::ConvertImage => "convert-image",
+            Tool::ShrinkImage => "shrink-image",
+            Tool::ImageText => "image-text",
         }
     }
 
@@ -64,10 +89,10 @@ impl Tool {
     pub fn fits(self, files: &[PathBuf]) -> bool {
         let all = |kind: Kind| !files.is_empty() && files.iter().all(|f| kind_of(f) == Some(kind));
         match self {
-            Tool::ViewPdf | Tool::ArrangePdf | Tool::SplitPdf | Tool::PdfToImages => files.len() == 1 && all(Kind::Pdf),
+            Tool::ViewPdf | Tool::ArrangePdf | Tool::SplitPdf | Tool::PdfToImages | Tool::DrawPdf => files.len() == 1 && all(Kind::Pdf),
             Tool::CompressPdf => all(Kind::Pdf),
             Tool::MergePdf => files.len() >= 2 && all(Kind::Pdf),
-            Tool::ImagesToPdf => all(Kind::Image),
+            Tool::ImagesToPdf | Tool::ConvertImage | Tool::ShrinkImage | Tool::ImageText => all(Kind::Image),
         }
     }
 
@@ -79,14 +104,14 @@ impl Tool {
     /// Which files the tool's "Choose files" dialog shows.
     pub fn accepts(self) -> Kind {
         match self {
-            Tool::ImagesToPdf => Kind::Image,
+            Tool::ImagesToPdf | Tool::ConvertImage | Tool::ShrinkImage | Tool::ImageText => Kind::Image,
             _ => Kind::Pdf,
         }
     }
 
     /// Whether the tool takes more than one file.
     pub fn many(self) -> bool {
-        matches!(self, Tool::MergePdf | Tool::CompressPdf | Tool::ImagesToPdf)
+        matches!(self, Tool::MergePdf | Tool::CompressPdf | Tool::ImagesToPdf | Tool::ConvertImage | Tool::ShrinkImage | Tool::ImageText)
     }
 }
 
@@ -98,7 +123,8 @@ pub enum Kind {
 }
 
 /// The pictures a tool reads (the `image` crate's formats this build has).
-pub const IMAGE_EXTS: [&str; 8] = ["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff", "gif"];
+/// (HEIC, HEIF and AVIF are read through Windows' own decoders.)
+pub const IMAGE_EXTS: [&str; 11] = ["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff", "gif", "heic", "heif", "avif"];
 
 pub fn kind_of(path: &Path) -> Option<Kind> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -189,6 +215,12 @@ pub enum Task {
     ImagesToPdf { files: Vec<PathBuf>, layout: pdf::Layout, note: String },
     /// Every page as a picture, `dpi` dots an inch.
     PdfToImages { file: PathBuf, format: ImageFormat, dpi: u32, note: String },
+    /// The drawings laid over their pages.
+    DrawPdf { file: PathBuf, overlays: Vec<pdf::Overlay>, note: String },
+    ConvertImage { files: Vec<PathBuf>, to: images::Out, quality: u8 },
+    ShrinkImage { files: Vec<PathBuf>, size: images::Size, quality: u8, note: String },
+    /// The text of each picture into `<name> (<note>).txt`.
+    ImageText { files: Vec<PathBuf>, note: String },
 }
 
 /// A picture format to write.
@@ -264,7 +296,41 @@ pub fn run(task: &Task, progress: &Progress) -> Result<Vec<PathBuf>, ToolError> 
         }
         #[cfg(not(windows))]
         Task::PdfToImages { .. } => Err(ToolError::Other("needs Windows".into())),
+        Task::DrawPdf { file, overlays, note } => {
+            let out = output_path(file, note, "pdf");
+            pdf::stamp(file, overlays, &out, progress)?;
+            Ok(vec![out])
+        }
+        Task::ConvertImage { files, to, quality } => images::convert(files, *to, *quality, progress),
+        Task::ShrinkImage { files, size, quality, note } => images::shrink(files, *size, *quality, note, progress),
+        #[cfg(windows)]
+        Task::ImageText { files, note } => {
+            let mut made = Vec::new();
+            for (i, f) in files.iter().enumerate() {
+                progress.step(i, files.len())?;
+                let text = picture_text(f)?;
+                let out = output_path(f, note, "txt");
+                std::fs::write(&out, text.as_bytes()).map_err(|e| ToolError::Write(out.clone(), e.to_string()))?;
+                made.push(out);
+            }
+            progress.step(1, 1)?;
+            Ok(made)
+        }
+        #[cfg(not(windows))]
+        Task::ImageText { .. } => Err(ToolError::Other("needs Windows".into())),
     }
+}
+
+/// The text in a picture (Windows' recognizer; Vietnamese when Windows has its language pack).
+#[cfg(windows)]
+pub fn picture_text(path: &Path) -> Result<String, ToolError> {
+    let img = images::load(path)?.to_rgba8();
+    let (width, height) = img.dimensions();
+    let mut data = img.into_raw();
+    for px in data.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+    rf_win::ocr::recognize(&rf_win::thumbs::Bgra { width, height, data }).map_err(|e| ToolError::Other(format!("{e:#}")))
 }
 
 /// Reads page ranges as people write them: "1-3, 5, 8-" (an open end is the last page). Pages count from 1; `None` for text that
@@ -301,9 +367,9 @@ mod tests {
 
     #[test]
     fn tools_take_the_files_they_are_for() {
-        assert_eq!(Tool::for_files(&pb(&["a.pdf"])), vec![Tool::ViewPdf, Tool::ArrangePdf, Tool::SplitPdf, Tool::CompressPdf, Tool::PdfToImages]);
+        assert_eq!(Tool::for_files(&pb(&["a.pdf"])), vec![Tool::ViewPdf, Tool::ArrangePdf, Tool::DrawPdf, Tool::SplitPdf, Tool::CompressPdf, Tool::PdfToImages]);
         assert_eq!(Tool::for_files(&pb(&["a.pdf", "b.PDF"])), vec![Tool::MergePdf, Tool::CompressPdf]);
-        assert_eq!(Tool::for_files(&pb(&["a.jpg", "b.png"])), vec![Tool::ImagesToPdf]);
+        assert_eq!(Tool::for_files(&pb(&["a.jpg", "b.png"])), vec![Tool::ImagesToPdf, Tool::ConvertImage, Tool::ShrinkImage, Tool::ImageText]);
         assert!(Tool::for_files(&pb(&["a.pdf", "b.png"])).is_empty());
         assert!(Tool::for_files(&pb(&["a.docx"])).is_empty());
         assert!(Tool::for_files(&[]).is_empty());

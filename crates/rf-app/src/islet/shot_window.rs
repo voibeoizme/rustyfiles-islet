@@ -45,6 +45,13 @@ pub(super) struct ShotWindow {
     drawing: Option<Mark>,
     /// What happened last ("Copied", "Saved").
     said: Option<String>,
+    /// Drawing on a PDF's page (the Tools window): Done hands the marks back instead of Copy, Save and Send.
+    done: Option<Box<dyn Fn(Vec<Mark>, &mut App)>>,
+}
+
+/// Opens a page of a PDF, drawn as the PNG at `path`, to draw on: `done` gets the marks (in the PNG's pixels) when the user is done.
+pub(super) fn open_page(path: PathBuf, title: String, marks: Vec<Mark>, done: impl Fn(Vec<Mark>, &mut App) + 'static, cx: &mut App) {
+    open_with(WeakEntity::new_invalid(), path, title, marks, Some(Box::new(done)), cx);
 }
 
 /// A PNG's width and height from its header.
@@ -56,6 +63,10 @@ fn png_size(path: &std::path::Path) -> Option<(u32, u32)> {
 }
 
 pub(super) fn open(island: WeakEntity<Island>, path: PathBuf, cx: &mut App) {
+    open_with(island, path, t!("Mark up the screenshot").to_string(), Vec::new(), None, cx);
+}
+
+fn open_with(island: WeakEntity<Island>, path: PathBuf, title: String, marks: Vec<Mark>, done: Option<Box<dyn Fn(Vec<Mark>, &mut App)>>, cx: &mut App) {
     let Some((pw, ph)) = png_size(&path) else {
         log::warn!("islet: not a PNG: {}", path.display());
         return;
@@ -70,14 +81,14 @@ pub(super) fn open(island: WeakEntity<Island>, path: PathBuf, cx: &mut App) {
     };
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions { title: Some(t!("Mark up the screenshot").into()), ..Default::default() }),
+        titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
         window_min_size: Some(size(px(BAR_MIN), px(300.))),
         focus: true,
         show: true,
         ..Default::default()
     };
     let r = gpui_kit::open_window(opts, cx, move |_, cx| {
-        cx.new(|_| ShotWindow { island, path, w: pw as f32, h: ph as f32, tool: Tool::Pen, color: 0, marks: Vec::new(), drawing: None, said: None })
+        cx.new(|_| ShotWindow { island, path, w: pw as f32, h: ph as f32, tool: Tool::Pen, color: 0, marks, drawing: None, said: None, done })
     });
     match r {
         Ok((handle, _)) => super::raise(handle, cx),
@@ -382,9 +393,38 @@ impl Render for ShotWindow {
             )
             .child(div().flex_1())
             .when_some(self.said.clone().filter(|_| words), |d, said| d.child(div().text_size(px(12.)).text_color(p.text_secondary).mr(px(6.)).child(said)))
-            .child(action("shot-copy", L::Copy, t!("Copy").to_string(), false, cx, |w, cx| w.copy(cx)))
-            .child(action("shot-save", L::Save, t!("Save").to_string(), false, cx, |w, cx| w.save(false, cx)))
-            .child(action("shot-send", L::Send, t!("Send").to_string(), true, cx, |w, cx| w.save(true, cx)));
+            .when(self.done.is_none(), |d| {
+                d.child(action("shot-copy", L::Copy, t!("Copy").to_string(), false, cx, |w, cx| w.copy(cx)))
+                    .child(action("shot-save", L::Save, t!("Save").to_string(), false, cx, |w, cx| w.save(false, cx)))
+                    .child(action("shot-send", L::Send, t!("Send").to_string(), true, cx, |w, cx| w.save(true, cx)))
+            })
+            .when(self.done.is_some(), |d| {
+                d.child(
+                    h_flex()
+                        .id("shot-done")
+                        .h(px(32.))
+                        .px(px(14.))
+                        .gap(px(6.))
+                        .items_center()
+                        .rounded(theme::RADIUS)
+                        .cursor_pointer()
+                        .text_size(px(13.))
+                        .bg(p.accent)
+                        .text_color(gpui::white())
+                        .hover(|s| s.opacity(0.85))
+                        .child(Icon::new(L::Check).size(px(15.)))
+                        .child(t!("Done"))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|w, _, window, cx| {
+                                if let Some(done) = &w.done {
+                                    done(w.marks.clone(), cx);
+                                }
+                                window.remove_window();
+                            }),
+                        ),
+                )
+            });
         // the texts: on the picture, as they will be
         let texts = self.marks.iter().filter_map(|m| match m {
             Mark::Text { at, text, color, size } => Some(

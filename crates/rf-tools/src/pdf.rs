@@ -388,7 +388,7 @@ pub fn jpeg_components(bytes: &[u8]) -> Option<u8> {
 fn picture_stream(path: &Path) -> Result<(Stream, u32, u32), ToolError> {
     let bytes = std::fs::read(path).map_err(|e| ToolError::Unreadable(path.to_path_buf(), e.to_string()))?;
     let bad = |e: image::ImageError| ToolError::Unreadable(path.to_path_buf(), e.to_string());
-    let fmt = image::guess_format(&bytes).map_err(bad)?;
+    let fmt = image::guess_format(&bytes).unwrap_or(Fmt::Bmp);
     if fmt == Fmt::Jpeg {
         if let Some(c @ (1 | 3)) = jpeg_components(&bytes) {
             let (w, h) = image::ImageReader::with_format(Cursor::new(&bytes), Fmt::Jpeg).into_dimensions().map_err(bad)?;
@@ -399,7 +399,8 @@ fn picture_stream(path: &Path) -> Result<(Stream, u32, u32), ToolError> {
             return Ok((Stream::new(dict, bytes).with_compression(false), w, h));
         }
     }
-    let img = image::load_from_memory_with_format(&bytes, fmt).map_err(bad)?;
+    let _ = fmt;
+    let img = crate::images::load(path)?;
     let (w, h) = img.dimensions();
     let rgba = img.to_rgba8();
     let mut rgb = Vec::with_capacity((w * h * 3) as usize);
@@ -464,6 +465,103 @@ pub fn images_to_pdf(files: &[PathBuf], layout: Layout, out: &Path, p: &Progress
     doc.trailer.set("Root", catalog);
     doc.compress();
     p.step(files.len(), files.len() + 1)?;
+    save(&mut doc, out)?;
+    p.step(1, 1)
+}
+
+/// One page's drawing (the "draw and sign" tool): the page (from 1) and a picture of the marks as the page is shown (turned as it
+/// shows, the size of the page as drawn), transparent around them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Overlay {
+    pub page: u32,
+    pub png: Vec<u8>,
+}
+
+/// A number in a PDF.
+fn num(o: &Object) -> Option<f32> {
+    o.as_float().ok().or_else(|| o.as_i64().ok().map(|i| i as f32))
+}
+
+/// The drawings laid over their pages, as pictures on top of what is there.
+pub fn stamp(file: &Path, overlays: &[Overlay], out: &Path, p: &Progress) -> Result<(), ToolError> {
+    let mut doc = open(file)?;
+    materialize(&mut doc);
+    let pages = doc.get_pages();
+    let other = |e: lopdf::Error| ToolError::Other(e.to_string());
+    for (n, ov) in overlays.iter().enumerate() {
+        p.step(n, overlays.len() + 1)?;
+        let Some(&page_id) = pages.get(&ov.page) else { continue };
+        let page = doc.get_dictionary(page_id).map_err(other)?.clone();
+        let rot = page.get(b"Rotate").and_then(Object::as_i64).unwrap_or(0).rem_euclid(360);
+        let bx: Vec<f32> = page.get(b"CropBox").or_else(|_| page.get(b"MediaBox")).and_then(Object::as_array).map(|a| a.iter().filter_map(num).collect()).unwrap_or_default();
+        let (x0, y0, x1, y1) = match bx.as_slice() {
+            [a, b, c, d] => (a.min(*c), b.min(*d), a.max(*c), b.max(*d)),
+            _ => (0.0, 0.0, A4.0, A4.1),
+        };
+        let shown = image::load_from_memory(&ov.png).map_err(|e| ToolError::Other(e.to_string()))?.to_rgba8();
+        // the page as shown is the page turned clockwise by /Rotate: turn the drawing back
+        let img = match rot {
+            90 => image::imageops::rotate270(&shown),
+            180 => image::imageops::rotate180(&shown),
+            270 => image::imageops::rotate90(&shown),
+            _ => shown,
+        };
+        let (w, h) = img.dimensions();
+        let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+        let mut alpha = Vec::with_capacity((w * h) as usize);
+        for px in img.pixels() {
+            rgb.extend_from_slice(&px.0[..3]);
+            alpha.push(px[3]);
+        }
+        let mut mask = Stream::new(dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => w as i64, "Height" => h as i64, "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8 }, alpha);
+        let _ = mask.compress();
+        let mask = doc.add_object(mask);
+        let mut pic = Stream::new(
+            dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => w as i64, "Height" => h as i64, "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8, "SMask" => mask },
+            rgb,
+        );
+        let _ = pic.compress();
+        let pic = doc.add_object(pic);
+        let name = format!("IsletMk{}", ov.page);
+        // the page's resources (its own dictionary, or the one it points to) get the picture
+        let res_ref = page.get(b"Resources").and_then(Object::as_reference).ok();
+        let mut res = match res_ref {
+            Some(r) => doc.get_dictionary(r).map_err(other)?.clone(),
+            None => page.get(b"Resources").and_then(Object::as_dict).cloned().unwrap_or_default(),
+        };
+        let xo_ref = res.get(b"XObject").and_then(Object::as_reference).ok();
+        let mut xo = match xo_ref {
+            Some(r) => doc.get_dictionary(r).map_err(other)?.clone(),
+            None => res.get(b"XObject").and_then(Object::as_dict).cloned().unwrap_or_default(),
+        };
+        xo.set(name.as_bytes(), pic);
+        match xo_ref {
+            Some(r) => {
+                doc.objects.insert(r, Object::Dictionary(xo));
+            }
+            None => res.set("XObject", xo),
+        }
+        let head = doc.add_object(Stream::new(Dictionary::new(), b"q\n".to_vec()));
+        let tail = doc.add_object(Stream::new(Dictionary::new(), format!("\nQ q {:.3} 0 0 {:.3} {x0:.3} {y0:.3} cm /{name} Do Q", x1 - x0, y1 - y0).into_bytes()));
+        let mut contents = vec![Object::Reference(head)];
+        match page.get(b"Contents") {
+            Ok(Object::Array(a)) => contents.extend(a.iter().cloned()),
+            Ok(o @ Object::Reference(_)) => contents.push(o.clone()),
+            _ => {}
+        }
+        contents.push(Object::Reference(tail));
+        let page = doc.get_dictionary_mut(page_id).map_err(other)?;
+        page.set("Contents", contents);
+        match res_ref {
+            Some(r) => {
+                doc.objects.insert(r, Object::Dictionary(res));
+            }
+            None => {
+                doc.get_dictionary_mut(page_id).map_err(other)?.set("Resources", res);
+            }
+        }
+    }
+    p.step(overlays.len(), overlays.len() + 1)?;
     save(&mut doc, out)?;
     p.step(1, 1)
 }
@@ -596,6 +694,33 @@ mod tests {
         let (page, (x, _, w, _)) = place(Layout { paper: Paper::Fit, orientation: Orientation::Auto, margin_mm: 0.0 }, 800, 600);
         assert_eq!(page, (600.0, 450.0));
         assert_eq!((x, w), (0.0, 600.0));
+    }
+
+    #[test]
+    fn a_drawing_lies_over_its_page_turned_back() {
+        let dir = std::env::temp_dir().join(format!("rf-tools-stamp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("s.pdf");
+        std::fs::write(&src, sample(2)).unwrap();
+        // the pages are turned 90: a drawing as shown is landscape (wide)
+        let mut png = Vec::new();
+        image::RgbaImage::from_fn(200, 100, |x, _| image::Rgba([255, 0, 0, if x < 20 { 255 } else { 0 }]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let cancel = AtomicBool::new(false);
+        let p = Progress { report: &|_| {}, cancel: &cancel };
+        let out = dir.join("o.pdf");
+        stamp(&src, &[Overlay { page: 2, png }], &out, &p).unwrap();
+        let doc = open(&out).unwrap();
+        let ids: Vec<ObjectId> = doc.get_pages().values().copied().collect();
+        let two = String::from_utf8_lossy(&doc.get_page_content(ids[1]).unwrap()).into_owned();
+        assert!(two.starts_with("q") && two.contains("page 2") && two.contains("/IsletMk2 Do"), "{two}");
+        assert!(!String::from_utf8_lossy(&doc.get_page_content(ids[0]).unwrap()).contains("IsletMk"));
+        let (res, _) = doc.get_page_resources(ids[1]).unwrap();
+        let xo = res.unwrap().get(b"XObject").unwrap().as_dict().unwrap();
+        let img = doc.get_object(xo.get(b"IsletMk2").unwrap().as_reference().unwrap()).unwrap().as_stream().unwrap();
+        assert_eq!((img.dict.get(b"Width").unwrap().as_i64().unwrap(), img.dict.get(b"Height").unwrap().as_i64().unwrap()), (100, 200), "turned back to the page's own way");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

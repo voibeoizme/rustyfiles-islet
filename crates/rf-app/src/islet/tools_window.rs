@@ -30,6 +30,10 @@ pub(super) fn name(tool: Tool) -> &'static str {
         Tool::CompressPdf => t!("Compress PDF"),
         Tool::ImagesToPdf => t!("Pictures to PDF"),
         Tool::PdfToImages => t!("PDF to pictures"),
+        Tool::DrawPdf => t!("Draw and sign"),
+        Tool::ConvertImage => t!("Change picture format"),
+        Tool::ShrinkImage => t!("Shrink pictures"),
+        Tool::ImageText => t!("Get text from pictures"),
     }
 }
 
@@ -42,6 +46,10 @@ fn about(tool: Tool) -> &'static str {
         Tool::CompressPdf => t!("Smaller pictures inside, a smaller file. A PDF of text hardly shrinks."),
         Tool::ImagesToPdf => t!("JPG, PNG, WebP... one picture a page, on A4 or as big as the picture."),
         Tool::PdfToImages => t!("Every page as a PNG or JPG picture."),
+        Tool::DrawPdf => t!("Draw, write, highlight or sign on the pages of a PDF."),
+        Tool::ConvertImage => t!("JPG, PNG, WebP, BMP, TIFF; reads HEIC from an iPhone too."),
+        Tool::ShrinkImage => t!("Smaller pictures: fewer pixels, a lower JPEG quality."),
+        Tool::ImageText => t!("The text in a picture or a screenshot, to copy. Windows reads it on this PC."),
     }
 }
 
@@ -54,6 +62,10 @@ pub(super) fn icon(tool: Tool) -> L {
         Tool::CompressPdf => L::Minimize2,
         Tool::ImagesToPdf => L::FileImage,
         Tool::PdfToImages => L::Image,
+        Tool::DrawPdf => L::Signature,
+        Tool::ConvertImage => L::RefreshCw,
+        Tool::ShrinkImage => L::Shrink,
+        Tool::ImageText => L::ScanText,
     }
 }
 
@@ -66,7 +78,10 @@ fn note(tool: Tool) -> String {
         Tool::CompressPdf => t!("compressed"),
         Tool::ImagesToPdf => t!("PDF"),
         Tool::PdfToImages => t!("pictures"),
-        Tool::ViewPdf => "",
+        Tool::DrawPdf => t!("signed"),
+        Tool::ShrinkImage => t!("smaller"),
+        Tool::ImageText => t!("text"),
+        Tool::ViewPdf | Tool::ConvertImage => "",
     }
     .to_string()
 }
@@ -75,6 +90,7 @@ fn group_name(g: Group) -> &'static str {
     match g {
         Group::Pdf => t!("PDF"),
         Group::Convert => t!("Convert"),
+        Group::Image => t!("Pictures"),
     }
 }
 
@@ -125,6 +141,13 @@ pub(super) struct ToolsWindow {
     /// The file and width the pages were drawn for (a new file or tool draws them again).
     pages_for: Option<(PathBuf, u32)>,
     pages_gen: u64,
+    img_out: rf_tools::images::Out,
+    img_quality: u8,
+    img_size: rf_tools::images::Size,
+    /// Draw and sign: the marks of each page (from 1), with the picture of the page they were drawn on and its size.
+    drawn: HashMap<u32, (Vec<rf_win::annotate::Mark>, (u32, u32))>,
+    /// Whether Windows reads Vietnamese (asked once, off the UI thread).
+    reads_vi: Option<bool>,
     jobs: Vec<Job>,
     next_job: u64,
     /// A line under the options: why Run cannot go, or what went wrong.
@@ -188,6 +211,11 @@ pub(super) fn open(island: WeakEntity<Island>, tool: Option<Tool>, files: Vec<Pa
                 turned: HashMap::new(),
                 pages_for: None,
                 pages_gen: 0,
+                img_out: rf_tools::images::Out::Jpg,
+                img_quality: 85,
+                img_size: rf_tools::images::Size::Percent(50),
+                drawn: HashMap::new(),
+                reads_vi: None,
                 jobs: Vec::new(),
                 next_job: 1,
                 said: None,
@@ -281,9 +309,20 @@ impl ToolsWindow {
 
     /// Draws the pages of the open PDF for viewing or arranging (on a worker thread, page by page).
     fn load_pages(&mut self, cx: &mut Context<Self>) {
+        if self.tool == Some(Tool::ImageText) && self.reads_vi.is_none() {
+            self.reads_vi = Some(true);
+            cx.spawn(async move |this, cx| {
+                let vi = cx.background_executor().spawn(async { rf_win::ocr::reads_vietnamese() }).await;
+                let _ = this.update(cx, |w, cx| {
+                    w.reads_vi = Some(vi);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         let width = match self.tool {
             Some(Tool::ViewPdf) => 900,
-            Some(Tool::ArrangePdf) => 220,
+            Some(Tool::ArrangePdf | Tool::DrawPdf) => 220,
             _ => return,
         };
         let Some(file) = self.files.first().cloned() else { return };
@@ -292,6 +331,7 @@ impl ToolsWindow {
         }
         self.pages_for = Some((file.clone(), width));
         self.pages.clear();
+        self.drawn.clear();
         self.raw.clear();
         self.turned.clear();
         self.picks.clear();
@@ -391,6 +431,23 @@ impl ToolsWindow {
                 let file = self.files.first().cloned().ok_or_else(|| t!("Add a PDF.").to_string())?;
                 Ok(Task::PdfToImages { file, format: self.format, dpi: self.dpi, note })
             }
+            Tool::DrawPdf => {
+                let file = self.files.first().cloned().ok_or_else(|| t!("Add a PDF.").to_string())?;
+                need(self.drawn.values().any(|(m, _)| !m.is_empty()), t!("Draw on a page first."))?;
+                Ok(Task::DrawPdf { file, overlays: Vec::new(), note })
+            }
+            Tool::ConvertImage => {
+                need(!self.files.is_empty(), t!("Add pictures."))?;
+                Ok(Task::ConvertImage { files: self.files.clone(), to: self.img_out, quality: self.img_quality })
+            }
+            Tool::ShrinkImage => {
+                need(!self.files.is_empty(), t!("Add pictures."))?;
+                Ok(Task::ShrinkImage { files: self.files.clone(), size: self.img_size, quality: self.img_quality, note })
+            }
+            Tool::ImageText => {
+                need(!self.files.is_empty(), t!("Add pictures."))?;
+                Ok(Task::ImageText { files: self.files.clone(), note })
+            }
         }
     }
 
@@ -416,7 +473,20 @@ impl ToolsWindow {
         self.jobs.truncate(12);
         self.said = None;
         let (send, receive) = futures::channel::oneshot::channel();
+        let drawn: Vec<(u32, Vec<rf_win::annotate::Mark>, (u32, u32))> = self.drawn.iter().filter(|(_, (m, _))| !m.is_empty()).map(|(p, (m, s))| (*p, m.clone(), *s)).collect();
+        let mut task = task;
         std::thread::spawn(move || {
+            if let Task::DrawPdf { overlays, .. } = &mut task {
+                // each page's marks on a clear picture of the page's size
+                for (page, marks, (w, h)) in drawn {
+                    let mut clear = Vec::new();
+                    let _ = image::RgbaImage::new(w, h).write_to(&mut std::io::Cursor::new(&mut clear), image::ImageFormat::Png);
+                    match rf_win::annotate::render(&clear, &marks) {
+                        Ok(png) => overlays.push(rf_tools::pdf::Overlay { page, png }),
+                        Err(e) => log::warn!("islet: the drawing of page {page} could not be made: {e}"),
+                    }
+                }
+            }
             let report = |f: f32| progress.store(f.to_bits(), Ordering::Relaxed);
             let r = rf_tools::run(&task, &rf_tools::Progress { report: &report, cancel: &cancel });
             let _ = send.send(r);
@@ -461,6 +531,18 @@ impl ToolsWindow {
             Err(rf_tools::ToolError::Password(p)) => JobState::Failed(format!("{}: {}", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), t!("protected with a password"))),
             Err(e) => JobState::Failed(e.to_string()),
         };
+        if job.tool == Tool::ImageText
+            && let JobState::Done(files) = &job.state
+        {
+            // the text goes to the clipboard too
+            let text: Vec<String> = files.iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect();
+            let text = text.join("\n\n");
+            if !text.trim().is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                self.said = Some(t!("The text is copied.").to_string());
+            }
+        }
+        let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) else { return };
         let title = name(job.tool).to_string();
         let result = match &job.state {
             JobState::Done(files) => Some(Ok(files.clone())),
@@ -612,10 +694,14 @@ impl ToolsWindow {
         };
         let mut col = v_flex().w(px(220.)).h_full().p(px(10.)).gap(px(2.)).border_r_1().border_color(p.border);
         col = col.child(item(("tools-home", 0), L::LayoutDashboard, t!("All tools"), self.tool.is_none(), cx, None));
-        for g in [Group::Pdf, Group::Convert] {
+        for g in [Group::Pdf, Group::Convert, Group::Image] {
             col = col.child(div().pt(px(12.)).pb(px(4.)).px(px(10.)).text_size(px(11.)).text_color(p.text_tertiary).child(group_name(g).to_uppercase()));
             for (i, t) in Tool::ALL.into_iter().filter(|t| t.group() == g).enumerate() {
-                let id = if g == Group::Pdf { ("tools-pdf", i) } else { ("tools-conv", i) };
+                let id = match g {
+                    Group::Pdf => ("tools-pdf", i),
+                    Group::Convert => ("tools-conv", i),
+                    Group::Image => ("tools-img", i),
+                };
                 col = col.child(item(id, icon(t), name(t), self.tool == Some(t), cx, Some(t)));
             }
         }
@@ -673,11 +759,15 @@ impl ToolsWindow {
         let fits = Tool::for_files(&self.files);
         let mut col = v_flex().gap(px(16.)).child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(t!("Tools")));
         col = col.child(self.drop_zone(p, cx));
-        for g in [Group::Pdf, Group::Convert] {
+        for g in [Group::Pdf, Group::Convert, Group::Image] {
             let mut row = h_flex().flex_wrap().gap(px(10.));
             for (i, t) in Tool::ALL.into_iter().filter(|t| t.group() == g).enumerate() {
                 let dim = !self.files.is_empty() && !fits.contains(&t);
-                let id = if g == Group::Pdf { ("tools-card-pdf", i) } else { ("tools-card-conv", i) };
+                let id = match g {
+                    Group::Pdf => ("tools-card-pdf", i),
+                    Group::Convert => ("tools-card-conv", i),
+                    Group::Image => ("tools-card-img", i),
+                };
                 row = row.child(
                     v_flex()
                         .id(id)
@@ -821,9 +911,123 @@ impl ToolsWindow {
                     ));
                 }
             }
+            Tool::ConvertImage => {
+                use rf_tools::images::Out;
+                col = col.child(option_row(p, t!("Format"), segmented("tools-img-out", p, self.img_out, Out::ALL.iter().map(|o| (*o, o.ext().to_uppercase())).collect(), |w, v| w.img_out = v, cx)));
+                if self.img_out == Out::Jpg {
+                    col = col.child(option_row(p, t!("Quality"), segmented("tools-img-q", p, self.img_quality, vec![(95, t!("Best").to_string()), (85, t!("Good").to_string()), (70, t!("Small").to_string())], |w, v| w.img_quality = v, cx)));
+                }
+            }
+            Tool::ShrinkImage => {
+                use rf_tools::images::Size as S;
+                col = col
+                    .child(option_row(
+                        p,
+                        t!("Size"),
+                        segmented(
+                            "tools-img-size",
+                            p,
+                            self.img_size,
+                            vec![(S::Same, t!("Same").to_string()), (S::Percent(75), "75%".to_string()), (S::Percent(50), "50%".to_string()), (S::Longest(1920), "1920 px".to_string()), (S::Longest(1280), "1280 px".to_string())],
+                            |w, v| w.img_size = v,
+                            cx,
+                        ),
+                    ))
+                    .child(option_row(p, t!("Quality"), segmented("tools-img-q", p, self.img_quality, vec![(90, t!("Best").to_string()), (80, t!("Good").to_string()), (60, t!("Small").to_string())], |w, v| w.img_quality = v, cx)));
+            }
+            Tool::ImageText if self.reads_vi == Some(false) => {
+                col = col.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(p.text_secondary)
+                        .child(t!("Windows cannot read Vietnamese yet: add Vietnamese in Settings › Time & language › Language & region (its text recognition comes with it). Other languages Windows has are read now.")),
+                );
+            }
             _ => {}
         }
         col
+    }
+
+    /// Draw and sign: the page drawn big into a temporary picture, opened to draw on; Done keeps its marks here.
+    fn draw_page(&mut self, page: u32, cx: &mut Context<Self>) {
+        let Some(file) = self.files.first().cloned() else { return };
+        let marks = self.drawn.get(&page).map(|(m, _)| m.clone()).unwrap_or_default();
+        let me = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let made = cx
+                .background_executor()
+                .spawn(async move {
+                    let pdf = rf_tools::render::open(&file, None).map_err(|e| e.to_string())?;
+                    let bgra = pdf.render(page - 1, 1400).map_err(|e| format!("{e:#}"))?;
+                    let img = rf_tools::render::to_rgba(bgra).ok_or("the page")?;
+                    let size = img.dimensions();
+                    let path = std::env::temp_dir().join(format!("islet-page-{}-{page}.png", std::process::id()));
+                    img.save(&path).map_err(|e| e.to_string())?;
+                    Ok::<_, String>((path, size))
+                })
+                .await;
+            let _ = cx.update(|cx| match made {
+                Ok((path, size)) => {
+                    let title = format!("{} {page}", t!("Draw on page"));
+                    super::shot_window::open_page(
+                        path,
+                        title,
+                        marks,
+                        move |marks, cx| {
+                            let _ = me.update(cx, |w, cx| {
+                                w.drawn.insert(page, (marks, size));
+                                w.said = None;
+                                cx.notify();
+                            });
+                        },
+                        cx,
+                    );
+                }
+                Err(e) => {
+                    let _ = me.update(cx, |w, cx| {
+                        w.said = Some(e);
+                        cx.notify();
+                    });
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Draw and sign: the pages, each with Draw (a pencil on the pages drawn on).
+    fn draw_view(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let mut grid = h_flex().flex_wrap().gap(px(12.));
+        for page in 1..=self.page_count {
+            let drawn = self.drawn.get(&page).is_some_and(|(m, _)| !m.is_empty());
+            let face = match self.pages.get(&page) {
+                Some(img) => div().w(px(110.)).h(px(150.)).flex().items_center().justify_center().child(gpui_kit::img(img.clone()).max_w(px(110.)).max_h(px(150.)).object_fit(ObjectFit::Contain)),
+                None => div().w(px(110.)).h(px(150.)).rounded(theme::RADIUS_SM).bg(p.hover),
+            };
+            grid = grid.child(
+                v_flex()
+                    .id(("draw-page", page as usize))
+                    .p(px(8.))
+                    .gap(px(4.))
+                    .items_center()
+                    .rounded(theme::RADIUS)
+                    .border_1()
+                    .border_color(if drawn { p.accent } else { p.border })
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.hover))
+                    .child(face)
+                    .child(
+                        h_flex()
+                            .gap(px(4.))
+                            .items_center()
+                            .text_size(px(11.))
+                            .text_color(p.text_secondary)
+                            .when(drawn, |d| d.child(Icon::new(L::Pencil).size(px(11.)).text_color(p.accent)))
+                            .child(format!("{} {page}", t!("Page"))),
+                    )
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |w, _, _, cx| w.draw_page(page, cx))),
+            );
+        }
+        v_flex().gap(px(10.)).child(div().text_size(px(12.)).text_color(p.text_secondary).child(t!("Click a page to draw, write or sign on it; then Run."))).child(grid)
     }
 
     fn ask_ranges(&mut self, cx: &mut Context<Self>) {
@@ -939,6 +1143,9 @@ impl ToolsWindow {
         }
         if tool == Tool::ArrangePdf && !self.files.is_empty() {
             col = col.child(self.arrange_view(p, cx));
+        }
+        if tool == Tool::DrawPdf && !self.files.is_empty() {
+            col = col.child(self.draw_view(p, cx));
         }
         col = col.child(self.options(tool, p, cx));
         let ready = self.task().is_ok();

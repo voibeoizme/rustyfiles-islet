@@ -1788,6 +1788,7 @@ fn record_setup(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -
 fn shot_card(me: &Island, size: Size, path: std::path::PathBuf, look: Look, cx: &mut Context<Island>) -> Div {
     let k = me.k;
     let (p1, p2, p3) = (path.clone(), path.clone(), path.clone());
+    let path_for_text = path.clone();
     h_flex()
         .w(px(size.w))
         .h(px(size.h))
@@ -1803,6 +1804,10 @@ fn shot_card(me: &Island, size: Size, path: std::path::PathBuf, look: Look, cx: 
                 .child(div().text_size(px(11. * k)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(t!("Copied and saved").to_string())),
         )
         .child(text_button("islet-shot-edit", t!("Mark up").to_string(), true, look, k, cx, move |me, cx| me.edit_shot(p1.clone(), cx)))
+        .child({
+            let p4 = path_for_text.clone();
+            text_button("islet-shot-text", t!("Get text").to_string(), false, look, k, cx, move |me, cx| me.shot_text(p4.clone(), cx))
+        })
         .child(text_button("islet-shot-send", t!("Send").to_string(), false, look, k, cx, move |me, cx| me.send_file(p2.clone(), cx)))
         .child(text_button("islet-shot-show", t!("Show").to_string(), false, look, k, cx, move |me, cx| me.show_file(p3.clone(), cx)))
 }
