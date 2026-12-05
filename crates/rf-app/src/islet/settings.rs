@@ -77,6 +77,10 @@ pub struct IsletSettings {
     // ---- clock and weather
     /// The weather on the idle island.
     pub rest_weather: bool,
+    /// The date on the idle island, before the time (as Islet).
+    pub rest_date: bool,
+    /// The time as 24 hours ("07:40") and the date as day/month/year, as Islet; off: as Windows writes them.
+    pub clock_24h: bool,
     // ---- battery and Bluetooth
     /// Batteries of Bluetooth devices (headphones, mouse...).
     pub device_batteries: bool,
@@ -119,6 +123,8 @@ impl Default for IsletSettings {
             music_effect: "neon".into(),
             music_colors: MusicColors::Skin,
             rest_weather: true,
+            rest_date: true,
+            clock_24h: true,
             device_batteries: true,
             low_battery: true,
             clipboard: true,

@@ -165,12 +165,16 @@ fn time_pill(me: &Island, size: Size, look: Look, now: u64) -> Div {
     let k = me.k;
     let fs = size.h * 0.39;
     let mut row = h_flex().size_full().items_center().justify_center().gap(px(12. * k)).text_size(px(fs)).whitespace_nowrap();
-    row = row.child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(me.time.clone()));
+    // Islet's order: the weather, the date, the time
     if me.s.rest_weather {
         if let Some(w) = me.weather {
             row = row.child(h_flex().gap(px(4. * k)).items_center().text_color(look.dim).child(Icon::new(weather_icon(w.code, w.is_day)).size(px(fs * 1.1))).child(w.text()));
         }
     }
+    if me.s.rest_date {
+        row = row.child(div().text_color(look.dim).child(me.date.clone()));
+    }
+    row = row.child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(me.time.clone()));
     // (what else runs is in the bubbles beside the pill)
     let main = me.main_act();
     if main == Some(Act::Timer) {
@@ -193,6 +197,9 @@ fn time_pill_width(me: &Island, window: &Window, now: u64) -> f32 {
         && let Some(wx) = me.weather
     {
         w += part(&wx.text());
+    }
+    if me.s.rest_date {
+        w += 12. * k + text_width(window, &me.date, fs, false);
     }
     match me.main_act() {
         Some(Act::Timer) => w += part(&zeros(clock::countdown_text(me.timer.left(now)))),

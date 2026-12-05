@@ -2766,5 +2766,10 @@
  "10c2e326": "Mũi tên",
  "d5cb7ed2": "Khung",
  "a8adaafa": "Đã chụp màn hình",
- "96dccdac": "Màu tiếp theo"
+ "96dccdac": "Màu tiếp theo",
+ "0575a466": "Khi không phát gì, đảo hiện thời tiết của thành phố đặt ở trang Dock, chưa đặt thì lấy theo vị trí của bạn.",
+ "58cdc7c2": "Ngày trên đảo khi rảnh",
+ "95e333a4": "Ngày nằm cạnh giờ, giống Islet.",
+ "6c5ed5b1": "Giờ 24h",
+ "e3419dfd": "07:40 và 05/12/2026, giống Islet. Tắt: giờ và ngày theo cách Windows hiển thị."
 }

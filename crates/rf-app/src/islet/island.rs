@@ -368,7 +368,7 @@ impl Island {
 
     /// The pill shows more than the time: a running timer or stopwatch, or the weather.
     pub(super) fn rest_extras(&self) -> bool {
-        matches!(self.main_act(), Some(Act::Timer | Act::Stopwatch)) || (self.s.rest_weather && self.weather.is_some())
+        matches!(self.main_act(), Some(Act::Timer | Act::Stopwatch)) || (self.s.rest_weather && self.weather.is_some()) || self.s.rest_date
     }
 
     /// What runs now, in Islet's order: a timer, a stopwatch, the music.
@@ -1906,6 +1906,8 @@ impl Island {
     /// Follows the weather of the city set for the Dock (Settings › Dock), or of the PC's position when that is on there, every 30
     /// minutes (sooner after a failure). A change of the place starts a new task; the old one ends at its next turn.
     fn follow_weather(&mut self, city: String, location: bool, cx: &mut Context<Self>) {
+        // no city set on the Dock page: where the computer is
+        let location = location || city.trim().is_empty();
         let want = self.s.rest_weather && (!city.trim().is_empty() || location);
         let src = (city.trim().to_string(), location && self.s.rest_weather);
         if want && src == self.weather_src && self.weather_gen != 0 {
@@ -2155,7 +2157,7 @@ impl Island {
         if self.view == View::Rest && (self.timer.running() || self.stopwatch.running()) {
             cx.notify();
         }
-        let lines = rf_win::dock::clock::system_lines(false);
+        let lines = clock_lines(self.s.clock_24h);
         if lines.time != self.time || lines.date != self.date {
             self.time = lines.time;
             self.date = lines.date;
@@ -2690,7 +2692,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     };
     let dev = mon.scale();
     let k = shape::factor(s.scale);
-    let lines = rf_win::dock::clock::system_lines(false);
+    let lines = clock_lines(s.clock_24h);
     let glass = Rc::new(RefCell::new(IslandGlass::new()));
     let (events_tx, mut events_rx) = futures::channel::mpsc::unbounded::<Event>();
     let pill = shape::PILL.at(k);
@@ -2981,4 +2983,14 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         })
         .detach();
     }
+}
+
+/// The time and date the island shows: 24 hours and day/month/year (as Islet), or as Windows writes them.
+fn clock_lines(h24: bool) -> rf_win::dock::clock::ClockLines {
+    use rf_win::dock::clock;
+    if !h24 {
+        return clock::system_lines(false);
+    }
+    let f = clock::ClockFormats { time: "HH:mm".into(), date: "dd/MM/yyyy".into(), ..clock::system_formats() };
+    clock::lines(&clock::local_time(), &f)
 }

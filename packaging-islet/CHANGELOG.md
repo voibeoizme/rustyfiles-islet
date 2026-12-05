@@ -4,6 +4,9 @@ Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfil
 
 ## Islet 0.9.2 (05/12/2026), trên rustyfiles 1.1.0
 
+- Đảo khi rảnh hiện thời tiết, ngày và giờ theo thứ tự như Islet: "☁ 23°  05/12/2026  07:40".
+- Giờ 24h và ngày dạng ngày/tháng/năm, mặc định bật (Settings › Islet › Giờ 24h). Có công tắc riêng để ẩn ngày.
+- Chưa đặt thành phố ở trang Dock thì đảo tự lấy thời tiết theo vị trí của máy.
 - Bật đảo không còn nháy một khung cửa sổ to trước khi ra đảo bé. Đảo giờ được tạo ẩn, chỉ hiện khi đã thành đảo và kính đã chạy (chậm nhất 0,6 giây), nên không còn lóe khung viền hay nền màu đặc lúc đầu.
 
 ## Islet 0.9.1 (05/12/2026), trên rustyfiles 1.1.0
