@@ -2,6 +2,10 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.9.2 (05/12/2026), trên rustyfiles 1.1.0
+
+- Bật đảo không còn nháy một khung cửa sổ to trước khi ra đảo bé. Đảo giờ được tạo ẩn, chỉ hiện khi đã thành đảo và kính đã chạy (chậm nhất 0,6 giây), nên không còn lóe khung viền hay nền màu đặc lúc đầu.
+
 ## Islet 0.9.1 (05/12/2026), trên rustyfiles 1.1.0
 
 - Sửa lỗi bấm mở cửa sổ ghi chú thì đảo bị đơ rồi văng. Cửa sổ giờ mở sau khi đảo cập nhật xong, không đọc đảo giữa chừng nữa.

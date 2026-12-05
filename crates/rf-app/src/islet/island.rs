@@ -2808,7 +2808,9 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(x), px(y)), size(px(w), px(h))))),
         titlebar: None,
         focus: false,
-        show: true,
+        // hidden until it is an island (no frame, its region, the glass): shown at once, Windows drew the plain window's border and
+        // shadow for a moment, a flash at the start
+        show: false,
         kind: WindowKind::PopUp,
         is_movable: false,
         is_resizable: false,
@@ -2866,16 +2868,36 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         let glass = glass.clone();
         let view = view.downgrade();
         cx.spawn(async move |cx| {
+            // the island is shown once its glass runs (or a moment has passed: a glass that fails, or no glass at all), a frame after
+            // it was drawn with it: not first as a plain window, nor in the solid fill for a moment before the glass
+            let born = backdrop::now_ms();
+            let mut ready = false;
+            let mut shown = false;
             loop {
-                let (changed, settled) = {
+                let (changed, settled, glass_up) = {
                     let mut g = glass.borrow_mut();
                     let now = backdrop::now_ms();
-                    (g.tick(now) | g.poll_tone(now), g.settled())
+                    (g.tick(now) | g.poll_tone(now), g.settled(), !g.fallback() || g.plain())
                 };
                 if changed && view.update(cx, |_, cx| cx.notify()).is_err() {
                     break;
                 }
-                cx.background_executor().timer(Duration::from_millis(if settled { 1000 } else { 100 })).await;
+                if !shown {
+                    if ready {
+                        shown = true;
+                        // (not over a full-screen app or tucked away: `housekeeping` shows it when that ends)
+                        let Ok(out) = view.update(cx, |me, _| !me.hidden && !me.tucked) else { break };
+                        if out {
+                            island::set_visible(hwnd, true);
+                        }
+                    } else if glass_up || backdrop::now_ms().saturating_sub(born) >= 600 {
+                        ready = true;
+                        if view.update(cx, |_, cx| cx.notify()).is_err() {
+                            break;
+                        }
+                    }
+                }
+                cx.background_executor().timer(Duration::from_millis(if !shown { 40 } else if settled { 1000 } else { 100 })).await;
             }
         })
         .detach();
