@@ -1,11 +1,11 @@
 # Bàn giao: Rustyfiles + Islet
 
 Tài liệu này để bất kỳ ai (người hay công cụ AI khác như Cursor, Codex, Copilot...) mở repo là làm tiếp được.
-Cập nhật: 05/12/2026, Islet 0.10.4 (commit 157979d8), nền rustyfiles 1.1.0.
+Cập nhật: 05/12/2026, Islet 0.10.5, nền rustyfiles 1.1.1.
 
 ## 1. Đây là gì
 
-- Repo riêng `voibeoizme/rustyfiles-islet`, nhánh `main`. Là bản fork của [rustyfiles](https://github.com/gelenmedya/rustyfiles) (Özer Güzel, MIT), không nhận cập nhật từ bản gốc nữa (đã tắt tự cập nhật: `installer::UPDATES_FROM_UPSTREAM = false`).
+- Repo riêng `voibeoizme/rustyfiles-islet`, nhánh `main`. Là bản fork của [rustyfiles](https://github.com/gelenmedya/rustyfiles) (Özer Güzel, MIT), không tự cập nhật từ bản gốc (đã tắt: `installer::UPDATES_FROM_UPSTREAM = false`). Bản mới của rustyfiles gốc được gộp tay: `git fetch https://github.com/gelenmedya/rustyfiles.git refs/tags/vX.Y.Z:refs/tags/upstream-vX.Y.Z` rồi `git merge upstream-vX.Y.Z`; khi xung đột thì giữ việc đã xoá các workflow CI/release/sign của bản gốc, và giữ `AGENTS.md` của fork ở đầu.
 - Dùng cá nhân, không thương mại, không phát hành công khai.
 - Islet là một "đảo" kiểu Dynamic Island ở mép trên màn hình, gộp vào Rustyfiles: trang cài đặt ở **Settings › Islet** (ngay dưới Dock), còn đảo chạy thành tiến trình riêng `rustyfiles.exe --islet`.
 - Hướng sản phẩm: chỉ chạy trên máy, không cloud, không tài khoản. Chỉ phần gửi file qua mạng LAN dùng mạng. Nguồn ngoài (lời bài hát, thời tiết) phải miễn phí.
@@ -51,7 +51,7 @@ Cập nhật: 05/12/2026, Islet 0.10.4 (commit 157979d8), nền rustyfiles 1.1.0
 
 ## 5. Build và kiểm tra
 
-**Trên PC của chủ repo (Windows):** bấm đúp `Build Islet.bat` (có chạy test) hoặc `Build Islet (nhanh, bo test).bat` trong `C:\Users\phamk\Downloads\rustyfiles-1.0.9`. Script `build-islet.ps1` ở đó sẽ: `git pull` nhánh main vào bản clone, chạy test, build release, đóng gói vào `dist\Rustyfiles-Islet-<phiên bản>.zip` kèm thư mục đã giải nén (mở `Mo Rustyfiles.bat`).
+**Trên PC của chủ repo (Windows):** bấm đúp `Build Islet.bat` (có chạy test) hoặc `Build Islet (nhanh, bo test).bat` ở gốc repo. Chúng gọi `packaging-islet\build.ps1`: `git pull` nhánh đang mở, chạy test, build release, đóng gói vào `dist\Rustyfiles-Islet-<phiên bản>.zip` (thư mục `dist` ở gốc repo, không đưa lên git) kèm thư mục đã giải nén (mở `Mo Rustyfiles.bat`). Bản chi tiết của tài liệu này: `packaging-islet/BAN-GIAO-CHI-TIET.md`.
 
 Làm tay, từ gốc repo:
 
