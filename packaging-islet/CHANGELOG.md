@@ -2,6 +2,14 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.9.3 (05/12/2026), trên rustyfiles 1.1.0
+
+Bước 1 của "Gửi file" hợp nhất:
+- Bỏ chữ "Ferry" khỏi giao diện. Trang Settings › Ferry giờ là Settings › Gửi file, menu chuột phải là "Gửi file…", thẻ tiến độ ghi "Đang gửi file" và "Đang nhận file".
+- Một công tắc "Gửi file" bật cả nhận file từ Rustyfiles lẫn từ Islet (PC khác, Android, điện thoại qua QR).
+- Một tên máy chung cho mọi cách gửi, đặt ở Settings › Gửi file. Mục tên máy và công tắc nhận file đã bỏ khỏi trang Islet.
+- Máy đã ghép đôi (tin cậy) gửi tới là tự nhận, không hỏi (mặc định bật).
+
 ## Islet 0.9.2 (05/12/2026), trên rustyfiles 1.1.0
 
 - Đảo khi rảnh hiện thời tiết, ngày và giờ theo thứ tự như Islet: "☁ 23°  05/12/2026  07:40".

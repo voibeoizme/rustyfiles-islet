@@ -57,7 +57,7 @@ const PAGES: [(Page, L, &str); 18] = [
     (Page::Tags, L::Tag, "Etiketler"),
     (Page::Look, L::Eye, "DirectLook"),
     (Page::Search, L::Search, "HyperSearch"),
-    (Page::Ferry, L::Send, "Ferry"),
+    (Page::Ferry, L::Send, "Send files"),
     (Page::Addons, L::Package, "Eklentiler"),
     (Page::Advanced, L::Wrench, "Gelişmiş"),
     (Page::Speed, L::Gauge, "Hız testi"),

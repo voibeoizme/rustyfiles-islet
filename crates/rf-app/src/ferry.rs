@@ -722,7 +722,7 @@ impl Render for QuestionView {
                     .gap_2()
                     .items_center()
                     .child(Icon::new(L::Send).size(px(16.)).text_color(p.accent))
-                    .child(div().text_xs().text_color(p.text_secondary).child("Ferry"))
+                    .child(div().text_xs().text_color(p.text_secondary).child(t!("Send files").to_string()))
                     .children((waiting > 0).then(|| div().ml_auto().text_xs().text_color(p.text_secondary).child(format!("+{waiting}"))))
                     // (it can always be closed: as its "no", issue 394)
                     .child(
@@ -848,7 +848,13 @@ pub(crate) fn page(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         L::Send,
         t!("Ferry'yi kullan"),
         Some(t!("Aynı ağdaki rustyfiles'lar birbirini bulur; dosyalar şifreli olarak doğrudan cihazdan cihaza gider, sunucu ya da hesap yok. Açınca Windows Güvenlik Duvarı rustyfiles'ın ağı kullanmasına izin vermenizi isteyebilir: özel ağlar için izin verin.")),
-        switch("ferry-on", p, on, move |_, cx| settings::update(cx, |s| s.ferry_enabled = !on)),
+        switch("ferry-on", p, on, move |_, cx| {
+            settings::update(cx, |s| {
+                // (one switch for sending files: to rustyfiles and to Islet's PCs and phones alike)
+                s.ferry_enabled = !on;
+                s.islet.lan_receive = !on;
+            })
+        }),
     )];
     if !on {
         return v;
@@ -886,7 +892,11 @@ pub(crate) fn page(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         button("ferry-name", p, t!("Değiştir…"), move |window, cx| {
             let ok = crate::prompt::Button::new(t!("Kaydet"), crate::prompt::Kind::Primary, |text, _, cx| {
                 let text = text.unwrap_or_default().trim().to_string();
-                settings::update(cx, |s| s.ferry_name = text);
+                // (one name for every way of sending: Islet's too)
+                settings::update(cx, |s| {
+                    s.islet.device_name = text.clone();
+                    s.ferry_name = text;
+                });
                 Ok(())
             });
             let current = cx.global::<Settings>().ferry_name.clone();
