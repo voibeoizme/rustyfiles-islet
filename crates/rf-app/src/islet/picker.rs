@@ -1,5 +1,5 @@
-//! The part of the screen to record: the island's monitor dimmed, a rectangle dragged on it. A click without dragging takes the whole
-//! monitor; Escape or a right click gives up. A window of its own over the monitor, on top, that never takes the foreground (like the
+//! The part of the screen to record: every monitor dimmed, a rectangle dragged on one of them. A click without dragging takes the
+//! whole monitor clicked; Escape or a right click gives up. One window a monitor; the first that is done closes them all. A window of its own over the monitor, on top, that never takes the foreground (like the
 //! island), so Escape is read from the keyboard's state.
 
 use std::time::Duration;
@@ -12,18 +12,39 @@ use crate::t;
 
 type Done = Box<dyn FnOnce(Option<Rect>, &mut App)>;
 
+/// What the windows of one pick share: the answer (given once), and every window, to close them all.
+struct Shared {
+    done: Option<Done>,
+    windows: Vec<(WindowHandle<Picker>, isize)>,
+}
+
 pub(super) struct Picker {
     /// The monitor (device px) and device px per logical px.
     mon: Rect,
     dev: f32,
     from: Option<Point<Pixels>>,
     to: Option<Point<Pixels>>,
-    done: Option<Done>,
+    shared: std::rc::Rc<std::cell::RefCell<Shared>>,
     hwnd: isize,
 }
 
-/// Opens the picker over `mon`; `done` gets the rectangle (device px of the virtual screen), `None` when it was given up.
-pub(super) fn open(mon: Rect, dev: f32, done: impl FnOnce(Option<Rect>, &mut App) + 'static, cx: &mut App) {
+/// Opens the picker over every monitor (device px, and device px per logical px); `done` gets the rectangle (device px of the
+/// virtual screen), `None` when it was given up.
+pub(super) fn open(monitors: Vec<(Rect, f32)>, done: impl FnOnce(Option<Rect>, &mut App) + 'static, cx: &mut App) {
+    let shared = std::rc::Rc::new(std::cell::RefCell::new(Shared { done: Some(Box::new(done)), windows: Vec::new() }));
+    for (mon, dev) in monitors {
+        open_on(mon, dev, shared.clone(), cx);
+    }
+    if shared.borrow().windows.is_empty() {
+        log::warn!("islet: the picker did not open");
+        let done = shared.borrow_mut().done.take();
+        if let Some(done) = done {
+            done(None, cx);
+        }
+    }
+}
+
+fn open_on(mon: Rect, dev: f32, shared: std::rc::Rc<std::cell::RefCell<Shared>>, cx: &mut App) {
     let w = (mon.right - mon.left) as f32 / dev;
     let h = (mon.bottom - mon.top) as f32 / dev;
     let opts = WindowOptions {
@@ -38,16 +59,17 @@ pub(super) fn open(mon: Rect, dev: f32, done: impl FnOnce(Option<Rect>, &mut App
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
-    let done: Done = Box::new(done);
+    let mine = shared.clone();
     let made = cx.open_window(opts, move |window, cx| {
         let hwnd = crate::look::window::hwnd_of(window);
-        cx.new(|_| Picker { mon, dev, from: None, to: None, done: Some(done), hwnd })
+        cx.new(|_| Picker { mon, dev, from: None, to: None, shared: mine, hwnd })
     });
     let Ok(handle) = made else {
-        log::warn!("islet: the picker did not open");
+        log::warn!("islet: the picker did not open on a monitor");
         return;
     };
     let hwnd = handle.update(cx, |p, _, _| p.hwnd).unwrap_or(0);
+    shared.borrow_mut().windows.push((handle, hwnd));
     let _ = island::make_island(hwnd);
     island::place(hwnd, mon);
     island::set_visible(hwnd, true);
@@ -71,12 +93,27 @@ pub(super) fn open(mon: Rect, dev: f32, done: impl FnOnce(Option<Rect>, &mut App
 }
 
 impl Picker {
+    /// The pick is over: every monitor's window goes (this one at once, the others just after: they cannot be updated from inside
+    /// this one's update), then the answer is given.
     fn finish(&mut self, rect: Option<Rect>, window: &mut Window, cx: &mut App) {
-        if let Some(done) = self.done.take() {
-            island::set_visible(self.hwnd, false);
-            window.remove_window();
-            done(rect, cx);
+        let (done, windows) = {
+            let mut s = self.shared.borrow_mut();
+            (s.done.take(), std::mem::take(&mut s.windows))
+        };
+        let Some(done) = done else { return };
+        for (_, hwnd) in &windows {
+            island::set_visible(*hwnd, false);
         }
+        window.remove_window();
+        let me = self.hwnd;
+        cx.defer(move |cx| {
+            for (h, hwnd) in windows {
+                if hwnd != me {
+                    let _ = h.update(cx, |_, window, _| window.remove_window());
+                }
+            }
+            done(rect, cx);
+        });
     }
 
     /// The rectangle dragged, in logical px of the window.

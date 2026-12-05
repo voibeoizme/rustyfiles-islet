@@ -2953,5 +2953,10 @@
  "82ae79d8": "In",
  "905d8cd9": "luồng video {codec} thô: không có vùng chứa nên không thể phát",
  "0f220cd4": "Thanh biểu tượng thu gọn",
- "4502c7f3": "Khi bật, thu thanh bên thành một dải biểu tượng hẹp và mở ra khi rê chuột. Bạn cũng có thể kéo cạnh của nó để chuyển."
+ "4502c7f3": "Khi bật, thu thanh bên thành một dải biểu tượng hẹp và mở ra khi rê chuột. Bạn cũng có thể kéo cạnh của nó để chuyển.",
+ "f9d6cce4": "Luôn giữ Dock mỏng",
+ "67e3e942": "Đảo giữa của Dock luôn mỏng như khi có cửa sổ được phóng to, và không to ra khi đưa chuột lại gần.",
+ "44f9bf2d": "Tạm dừng",
+ "b68d20dc": "Tiếp tục",
+ "5c2bc8ff": "Hay dùng"
 }

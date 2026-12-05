@@ -22,7 +22,7 @@ impl Timer {
         Timer { set_ms: ms, left_ms: ms, ends_at: None }
     }
 
-    /// Adds a preset to a timer: a running or paused one gets longer, an empty one starts at it.
+    /// Adds a length to a timer: a running or paused one gets longer, an empty one starts at it (snooze).
     pub fn add(self, minutes: u64, now: u64) -> Timer {
         let ms = minutes * 60_000;
         match self.ends_at {
@@ -104,14 +104,15 @@ impl Stopwatch {
 pub const MAX_LAPS: usize = 99;
 
 /// The stopwatch's laps (each the stopwatch's time when it was marked): how many, and how long the last one took.
+#[cfg(test)]
 pub fn last_lap(laps: &[u64]) -> Option<(usize, u64)> {
     let last = *laps.last()?;
     let before = if laps.len() >= 2 { laps[laps.len() - 2] } else { 0 };
     Some((laps.len(), last.saturating_sub(before)))
 }
 
-/// The most alarms (as Islet's clock card).
-pub const MAX_ALARMS: usize = 4;
+/// The most alarms (the clock card lists them in a column of their own that scrolls; it was 4 on a single row).
+pub const MAX_ALARMS: usize = 12;
 /// "Snooze" puts off a ringing timer or alarm by this much (a timer of it).
 pub const SNOOZE_MIN: u64 = 5;
 
@@ -173,6 +174,96 @@ pub fn stopwatch_text(ms: u64) -> String {
     let s = ms / 1000;
     let tenth = ms / 100 % 10;
     if s >= 3600 { format!("{}:{:02}:{:02}.{tenth}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}.{tenth}", s / 60, s % 60) }
+}
+
+/// "00:00:00.00": the stopwatch on the clock card, hours to hundredths, always all of them (it starts at nought and is not edited).
+pub fn stopwatch_full(ms: u64) -> String {
+    let s = ms / 1000;
+    format!("{:02}:{:02}:{:02}.{:02}", s / 3600, s / 60 % 60, s % 60, ms / 10 % 100)
+}
+
+/// What the clock card shows: the timer, the stopwatch or the alarms (the switch at its top).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ClockMode {
+    #[default]
+    Timer,
+    Stopwatch,
+    Alarm,
+}
+
+/// One column of a picker wheel (the hours, the minutes, the seconds): `count` values going round, the one at `target` in the middle
+/// row. `pos` is where the wheel is drawn (in values): it follows the finger while dragged and eases to `target` when let go, so it
+/// turns smoothly between whole values.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wheel {
+    pub count: i32,
+    pub target: i32,
+    pub pos: f32,
+}
+
+impl Wheel {
+    pub fn new(count: i32, value: i32) -> Wheel {
+        Wheel { count, target: value, pos: value as f32 }
+    }
+
+    /// The value in the middle row (0 .. count).
+    pub fn value(&self) -> i32 {
+        self.target.rem_euclid(self.count)
+    }
+
+    /// Turns to `value` (the shorter way round), smoothly.
+    pub fn set(&mut self, value: i32) {
+        let d = (value - self.value()).rem_euclid(self.count);
+        self.target += if d > self.count / 2 { d - self.count } else { d };
+    }
+
+    /// Turns by whole values (a notch of the mouse wheel, an arrow).
+    pub fn step(&mut self, by: i32) {
+        self.target += by;
+    }
+
+    /// While dragged: drawn at `pos`, the nearest value in the middle.
+    pub fn drag_to(&mut self, pos: f32) {
+        self.pos = pos;
+        self.target = pos.round() as i32;
+    }
+
+    /// Eases `pos` towards `target` after `dt_ms` (a quick settle, about 120 ms to all but a hair). True while it still moves.
+    pub fn ease(&mut self, dt_ms: f32) -> bool {
+        let d = self.target as f32 - self.pos;
+        if d.abs() < 0.002 {
+            self.pos = self.target as f32;
+            return false;
+        }
+        self.pos += d * (1.0 - (-dt_ms / 40.0).exp());
+        true
+    }
+}
+
+/// The timer lengths used most (ms, times used), kept in `islet-timers.json`: the clock card offers the first [`TOP_TIMERS`].
+pub const TOP_TIMERS: usize = 6;
+
+/// The lengths offered before any were used: Islet's quick lengths.
+pub fn default_timers() -> Vec<(u64, u32)> {
+    PRESETS_MIN.iter().map(|m| (m * 60_000, 0)).collect()
+}
+
+/// A timer of `ms` was started: it counts once more, and the list is in order of use (the most used first; a tie, the shorter
+/// first). At most 24 are remembered.
+pub fn remember_timer(list: &mut Vec<(u64, u32)>, ms: u64) {
+    match list.iter_mut().find(|(l, _)| *l == ms) {
+        Some((_, n)) => *n += 1,
+        None => list.push((ms, 1)),
+    }
+    list.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    list.truncate(24);
+}
+
+/// The lengths as kept on disk (anything unreadable: the defaults).
+pub fn timers_from_json(json: &str) -> Vec<(u64, u32)> {
+    let list: Vec<(u64, u32)> = serde_json::from_str(json).unwrap_or_default();
+    let list: Vec<(u64, u32)> = list.into_iter().filter(|(ms, _)| *ms > 0).collect();
+    if list.is_empty() { default_timers() } else { list }
 }
 
 /// Islet's low-battery line.
@@ -254,11 +345,56 @@ mod tests {
 
     #[test]
     fn alarms_read_from_disk_are_few_and_sane() {
-        let json = r#"[{"hour":7,"minute":30,"on":true},{"hour":30,"minute":75,"on":false},{"hour":1,"minute":0,"on":true},{"hour":2,"minute":0,"on":true},{"hour":3,"minute":0,"on":true}]"#;
-        let all = alarms_from_json(json);
+        // (more than the most, the second one out of range)
+        let more: String = (0..MAX_ALARMS).map(|h| format!(r#",{{"hour":{h},"minute":0,"on":true}}"#)).collect();
+        let json = format!(r#"[{{"hour":7,"minute":30,"on":true}},{{"hour":30,"minute":75,"on":false}}{more}]"#);
+        let all = alarms_from_json(&json);
         assert_eq!(all.len(), MAX_ALARMS);
         assert_eq!((all[1].hour, all[1].minute), (6, 15));
         assert!(alarms_from_json("not json").is_empty());
+    }
+
+    #[test]
+    fn the_stopwatch_card_shows_hours_to_hundredths() {
+        assert_eq!(stopwatch_full(0), "00:00:00.00");
+        assert_eq!(stopwatch_full(3_723_456), "01:02:03.45");
+    }
+
+    #[test]
+    fn a_wheel_goes_round_and_settles_on_whole_values() {
+        let mut w = Wheel::new(60, 58);
+        w.step(3);
+        assert_eq!(w.value(), 1);
+        // the shorter way round: 1 to 59 is two back, not 58 on
+        w.set(59);
+        assert_eq!(w.target, 59);
+        w.set(2);
+        assert_eq!((w.value(), w.target), (2, 62));
+        // a drag shows where the finger is and keeps the nearest value
+        w.drag_to(10.4);
+        assert_eq!((w.value(), w.pos), (10, 10.4));
+        // let go, it eases onto it
+        let mut t = 0;
+        while w.ease(16.0) {
+            t += 16;
+            assert!(t < 1000);
+        }
+        assert_eq!(w.pos, 10.0);
+        assert!(t <= 300, "{t}");
+        assert_eq!(Wheel::new(24, -1).value(), 23);
+    }
+
+    #[test]
+    fn the_timers_used_most_come_first() {
+        let mut list = default_timers();
+        assert_eq!(list.len(), 4);
+        remember_timer(&mut list, 25 * 60_000);
+        remember_timer(&mut list, 90_000);
+        remember_timer(&mut list, 90_000);
+        assert_eq!(list[0], (90_000, 2));
+        assert_eq!(list[1], (25 * 60_000, 1));
+        assert_eq!(timers_from_json("nonsense"), default_timers());
+        assert_eq!(timers_from_json("[[60000,3],[0,9]]"), vec![(60_000, 3)]);
     }
 
     #[test]

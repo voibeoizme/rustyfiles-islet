@@ -404,5 +404,10 @@
  "A sheet each": "Mỗi file một sheet",
  "File name column": "Cột tên file",
  "Columns are matched by the heading in their first row, whatever their order in each file.": "Cột được ghép theo tiêu đề ở hàng đầu, dù thứ tự cột trong mỗi file khác nhau.",
- "Office opens the files hidden, read-only and with their macros off; a file that wants a password is skipped with an error.": "Office mở file ở chế độ ẩn, chỉ đọc và tắt macro; file có mật khẩu sẽ báo lỗi thay vì hỏi."
+ "Office opens the files hidden, read-only and with their macros off; a file that wants a password is skipped with an error.": "Office mở file ở chế độ ẩn, chỉ đọc và tắt macro; file có mật khẩu sẽ báo lỗi thay vì hỏi.",
+ "Always keep the dock thin": "Luôn giữ Dock mỏng",
+ "The middle island stays as thin as when a window is maximized, all the time, and does not grow when the pointer comes near.": "Đảo giữa của Dock luôn mỏng như khi có cửa sổ được phóng to, và không to ra khi đưa chuột lại gần.",
+ "Pause": "Tạm dừng",
+ "Go on": "Tiếp tục",
+ "Used most": "Hay dùng"
 }

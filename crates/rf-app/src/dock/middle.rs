@@ -1352,7 +1352,7 @@ impl Render for MiddleIsland {
         // with the names under the icons the icons stand a line higher (issue 137)
         let labels = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_labels);
         let baseline = BASELINE + if labels { LABEL_H } else { 0.0 };
-        let pic = super::thin::picture(&frame, &self.slots, inset.margins, baseline, &sq);
+        let pic = super::thin::picture_with(&frame, &self.slots, inset.margins, baseline, &sq, super::thin::always(cx));
         if self.rest_items != rest {
             self.min_told = None;
         }

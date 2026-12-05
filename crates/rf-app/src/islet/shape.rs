@@ -37,7 +37,8 @@ pub const MUSIC_PILL: Size = Size::new(300.0, 36.0, 18.0);
 /// The pill while it records (a red dot and the time), the recording's card, its setup, and a screenshot's or a video's card.
 pub const REC_PILL: Size = Size::new(200.0, 36.0, 18.0);
 pub const REC_CARD: Size = Size::new(380.0, 96.0, 34.0);
-pub const REC_SETUP: Size = Size::new(440.0, 214.0, 34.0);
+/// (20 px margins, the title, four rows, the buttons: their content was 230 high in a card of 214, and the buttons sat on its edge)
+pub const REC_SETUP: Size = Size::new(440.0, 256.0, 34.0);
 pub const SHOT: Size = Size::new(540.0, 76.0, 34.0);
 /// The first click on a running timer's or stopwatch's pill: Islet's small clock card.
 pub const CLOCK_MINI: Size = Size::new(340.0, 84.0, 34.0);

@@ -9,9 +9,9 @@ use gpui_kit::*;
 use rf_win::sysstatus::media::{self, Transport};
 
 use super::acts::Act;
-use super::clock;
+use super::clock::{self, ClockMode};
 use super::clips::{self, Content};
-use super::island::{Island, Notice, Side, Tab, View};
+use super::island::{Island, Notice, Side, Tab, View, WHEEL_ALARM, WHEEL_TIMER};
 use super::lyrics;
 use super::settings::MusicColors;
 use super::shape::{self, Size};
@@ -241,61 +241,348 @@ fn battery_icon(percent: Option<u8>, charging: bool) -> L {
     }
 }
 
-/// Time and date, timer, stopwatch and alarms.
-fn clock_card(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island>) -> Div {
+/// The clock card, as a phone's clock: a switch at the top (timer, stopwatch, alarms), and below it a half each side. The timer: the
+/// picker wheels and Start at the left (while one runs, what is left), the lengths used most at the right. The alarms: the wheels
+/// and Add (Save while one is changed) at the left, the alarms with a switch, edit and delete each at the right. The stopwatch:
+/// 00:00:00.00 and its laps at the left, start, lap and reset at the right.
+fn clock_card(me: &Island, size: Size, look: Look, now: u64, window: &mut Window, cx: &mut Context<Island>) -> Div {
     let k = me.k;
-    let pad = 20. * k;
+    let pad = shape::HOME_PAD * k;
+    let gap = shape::HOME_GAP * k;
     let iw = size.w - 2. * pad;
-    let line = |s: f32| div().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(s * k));
-    let top = v_flex()
-        .child(line(38.).font_weight(gpui::FontWeight::SEMIBOLD).child(me.time.clone()))
-        .child(line(13.).text_color(look.dim).child(me.date.clone()));
-    let b = 28. * k;
-    let label = |s: &'static str| line(12.).w(px(78. * k)).text_color(look.dim).child(s);
-    // the timer: what is left (or the quick lengths when none is set), start / pause, clear
-    let mut timer = h_flex().w(px(iw)).h(px(34. * k)).items_center().gap(px(6. * k)).child(label(t!("Timer")));
-    timer = timer.child(line(17.).w(px(84. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(if me.timer.running() { look.effect } else { look.text }).child(if me.timer.is_set() {
-        clock::countdown_text(me.timer.left(now))
-    } else {
-        "–:––".to_string()
-    }));
-    for (i, m) in clock::PRESETS_MIN.iter().copied().enumerate() {
-        timer = timer.child(chip(("islet-preset", i), format!("+{m}"), look, k, cx, move |me, cx| me.timer_add(m, cx)));
-    }
-    timer = timer.child(div().flex_1()).child(button("islet-timer-go", if me.timer.running() { L::Pause } else { L::Play }, b, me.timer.is_set(), look, cx, |me, cx| me.timer_toggle(cx))).child(button(
-        "islet-timer-x",
-        L::X,
-        b,
-        me.timer.is_set(),
-        look,
-        cx,
-        |me, cx| me.timer_clear(cx),
-    ));
-    // the stopwatch, with its last lap ("Lap 3 · 0:12.4")
-    let mut watch = h_flex()
-        .w(px(iw))
-        .h(px(34. * k))
-        .items_center()
-        .gap(px(6. * k))
-        .child(label(t!("Stopwatch")))
-        .child(line(17.).font_weight(gpui::FontWeight::SEMIBOLD).text_color(if me.stopwatch.running() { look.effect } else { look.text }).child(clock::stopwatch_text(me.stopwatch.shown(now))));
-    if let Some((n, ms)) = clock::last_lap(&me.laps) {
-        watch = watch.child(line(12.).min_w_0().text_color(look.dim).child(format!("{} {n} · {}", t!("Lap"), clock::stopwatch_text(ms))));
-    }
-    let watch = watch
-        .child(div().flex_1())
-        .child(button("islet-watch-lap", L::Flag, b, me.stopwatch.running(), look, cx, |me, cx| me.stopwatch_lap(cx)))
-        .child(button("islet-watch-go", if me.stopwatch.running() { L::Pause } else { L::Play }, b, true, look, cx, |me, cx| me.stopwatch_toggle(cx)))
-        .child(button("islet-watch-x", L::TimerReset, b, me.stopwatch.is_used(), look, cx, |me, cx| me.stopwatch_clear(cx)));
-    let alarms = alarm_row(me, iw, b, look, cx);
+    let half = (iw - gap) / 2.;
+    let switch_h = 32. * k;
+    let body_h = (size.h - 2. * pad - switch_h - 14. * k).max(60. * k);
+    let (left, right) = match me.clock_mode {
+        ClockMode::Timer => timer_halves(me, half, body_h, look, now, cx),
+        ClockMode::Alarm => alarm_halves(me, half, body_h, look, cx),
+        ClockMode::Stopwatch => {
+            if me.stopwatch.running() {
+                // (hundredths: a frame at the screen's rate while it counts)
+                window.request_animation_frame();
+            }
+            stopwatch_halves(me, half, body_h, look, now, cx)
+        }
+    };
     v_flex()
         .w(px(size.w))
         .h(px(size.h))
-        .px(px(pad))
-        .py(px(16. * k))
-        .justify_between()
-        .child(top)
-        .child(v_flex().child(timer).child(watch).child(alarms))
+        .p(px(pad))
+        .gap(px(14. * k))
+        .child(h_flex().h(px(switch_h)).child(clock_switch(me, look, cx)))
+        .child(h_flex().h(px(body_h)).gap(px(gap)).child(left.w(px(half)).h(px(body_h))).child(right.w(px(half)).h(px(body_h))))
+}
+
+/// The switch at the top of the clock card: Timer, Stopwatch, Alarms in a capsule, the one shown lit.
+fn clock_switch(me: &Island, look: Look, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let mut row = h_flex().p(px(3. * k)).gap(px(2. * k)).rounded_full().bg(look.hover);
+    for (i, (mode, text)) in [(ClockMode::Timer, t!("Timer")), (ClockMode::Stopwatch, t!("Stopwatch")), (ClockMode::Alarm, t!("Alarms"))].into_iter().enumerate() {
+        let on = me.clock_mode == mode;
+        row = row.child(
+            div()
+                .id(("islet-clock-mode", i))
+                .px(px(14. * k))
+                .h(px(26. * k))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .text_size(px(13. * k))
+                .when(on, |d| d.bg(alpha(look.text, 0.16)).font_weight(gpui::FontWeight::SEMIBOLD))
+                .when(!on, |d| d.text_color(look.dim).cursor_pointer().hover(|s| s.bg(look.track)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |me, _, _, cx| {
+                        cx.stop_propagation();
+                        me.clock_mode_set(mode, cx);
+                    }),
+                )
+                .child(text.to_string()),
+        );
+    }
+    row
+}
+
+/// A picker wheel: wheel `i`'s values going round, the one in the middle row big and bright, those above and below smaller and
+/// fading. The mouse wheel turns it a value a notch; a drag turns it under the pointer and it settles on the nearest value.
+fn wheel(me: &Island, i: usize, w: f32, row: f32, look: Look, cx: &mut Context<Island>) -> Stateful<Div> {
+    let k = me.k;
+    let wh = me.wheels[i];
+    let base = wh.pos.floor();
+    let frac = wh.pos - base;
+    let h = row * WHEEL_ROWS;
+    let mid = h / 2.;
+    let mut col = div().id(("islet-wheel", i)).w(px(w)).h(px(h)).relative().overflow_hidden().cursor(CursorStyle::ResizeUpDown);
+    for j in -3i32..=3 {
+        let off = j as f32 - frac;
+        let d = off.abs();
+        if d > WHEEL_ROWS / 2. + 0.5 {
+            continue;
+        }
+        let v = (base as i32 + j).rem_euclid(wh.count);
+        let size = (22. - 4. * d.min(2.)) * k;
+        col = col.child(
+            div()
+                .absolute()
+                .left_0()
+                .top(px(mid + off * row - row / 2.))
+                .w(px(w))
+                .h(px(row))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(size))
+                .when(d < 0.5, |e| e.font_weight(gpui::FontWeight::SEMIBOLD))
+                .text_color(alpha(look.text, (1. - 0.36 * d).clamp(0.08, 1.)))
+                .child(format!("{v:02}")),
+        );
+    }
+    col.on_scroll(cx.listener(move |me, e: &ScrollEvent, _, cx| {
+        let (notches, pixels) = match e.delta {
+            ScrollDelta::Lines(p) => (p.y, 0.),
+            ScrollDelta::Pixels(p) => (0., f32::from(p.y)),
+        };
+        me.wheel_scroll(i, notches, pixels, row, cx);
+    }))
+    .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |me, e: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            me.wheel_press(i, f32::from(e.position.y));
+            cx.notify();
+        }),
+    )
+    .on_mouse_move(cx.listener(move |me, e: &MouseMoveEvent, _, cx| {
+        if me.wheel_drag.is_some_and(|(d, _, _)| d == i) {
+            if e.pressed_button == Some(MouseButton::Left) {
+                me.wheel_move(f32::from(e.position.y), row, cx);
+            } else {
+                me.wheel_release(cx);
+            }
+        }
+    }))
+    .on_mouse_up(MouseButton::Left, cx.listener(|me, _, _, cx| me.wheel_release(cx)))
+    .on_mouse_up_out(MouseButton::Left, cx.listener(|me, _, _, cx| me.wheel_release(cx)))
+}
+
+/// How many rows of a wheel show (the middle one and two above and below).
+const WHEEL_ROWS: f32 = 5.;
+
+/// Wheels side by side with a ":" between them, on a band that marks the middle row.
+fn wheels(me: &Island, ids: &[usize], w: f32, h: f32, look: Look, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let row = h / WHEEL_ROWS;
+    let col_w = 58. * k;
+    let colon = || div().text_size(px(20. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(look.dim).child(":");
+    let mut cols = h_flex().h(px(h)).items_center().gap(px(2. * k));
+    for (n, &i) in ids.iter().enumerate() {
+        if n > 0 {
+            cols = cols.child(colon());
+        }
+        cols = cols.child(wheel(me, i, col_w, row, look, cx));
+    }
+    div()
+        .w(px(w))
+        .h(px(h))
+        .relative()
+        .flex()
+        .justify_center()
+        .child(div().absolute().left_0().top(px(h / 2. - row / 2.)).w(px(w)).h(px(row)).rounded(px(10. * k)).bg(alpha(look.text, 0.07)))
+        .child(cols)
+}
+
+/// The timer: the wheels and Start (or, while one is set, what is left with pause / go on and cancel), and the lengths used most.
+fn timer_halves(me: &Island, w: f32, h: f32, look: Look, now: u64, cx: &mut Context<Island>) -> (Div, Div) {
+    let k = me.k;
+    let buttons_h = 30. * k;
+    let room = h - buttons_h - 10. * k;
+    let left = if me.timer.is_set() {
+        let set = clock::countdown_text(me.timer.set_ms);
+        v_flex()
+            .gap(px(10. * k))
+            .child(
+                v_flex()
+                    .w(px(w))
+                    .h(px(room))
+                    .items_center()
+                    .justify_center()
+                    .child(div().text_size(px(38. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(if me.timer.running() { look.effect } else { look.text }).child(clock::countdown_text(me.timer.left(now))))
+                    .child(div().text_size(px(12. * k)).text_color(look.dim).child(set)),
+            )
+            .child(
+                h_flex()
+                    .w(px(w))
+                    .justify_center()
+                    .gap(px(8. * k))
+                    .child(text_button("islet-timer-go", if me.timer.running() { t!("Pause").to_string() } else { t!("Go on").to_string() }, true, look, k, cx, |me, cx| me.timer_toggle(cx)))
+                    .child(text_button("islet-timer-x", t!("Cancel").to_string(), false, look, k, cx, |me, cx| me.timer_clear(cx))),
+            )
+    } else {
+        v_flex().gap(px(10. * k)).child(wheels(me, &WHEEL_TIMER, w, room, look, cx)).child(
+            h_flex().w(px(w)).justify_center().child(text_button("islet-timer-start", t!("Start").to_string(), true, look, k, cx, |me, cx| me.timer_from_wheels(cx))),
+        )
+    };
+    let mut chips = h_flex().flex_wrap().gap(px(8. * k));
+    for (n, &(ms, _)) in me.timers.iter().take(clock::TOP_TIMERS).enumerate() {
+        chips = chips.child(
+            div()
+                .id(("islet-timer-used", n))
+                .px(px(14. * k))
+                .h(px(34. * k))
+                .rounded_full()
+                .bg(look.hover)
+                .flex()
+                .items_center()
+                .text_size(px(15. * k))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .hover(|s| s.bg(look.track))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |me, _, _, cx| {
+                        cx.stop_propagation();
+                        me.timer_preset(ms, cx);
+                    }),
+                )
+                .child(clock::countdown_text(ms)),
+        );
+    }
+    let right = v_flex().gap(px(10. * k)).child(div().text_size(px(12. * k)).text_color(look.dim).child(t!("Used most").to_string())).child(chips);
+    (left, right)
+}
+
+/// The alarms: the wheels with Add (Save and Cancel while one is changed), and every alarm with its switch, edit and delete.
+fn alarm_halves(me: &Island, w: f32, h: f32, look: Look, cx: &mut Context<Island>) -> (Div, Div) {
+    let k = me.k;
+    let buttons_h = 30. * k;
+    let room = h - buttons_h - 10. * k;
+    let editing = matches!(me.alarm_edit, Some((Some(_), _, _)));
+    let mut buttons = h_flex().w(px(w)).justify_center().gap(px(8. * k));
+    if editing {
+        buttons = buttons
+            .child(text_button("islet-alarm-save", t!("Save").to_string(), true, look, k, cx, |me, cx| me.alarm_save(cx)))
+            .child(text_button("islet-alarm-cancel", t!("Cancel").to_string(), false, look, k, cx, |me, cx| me.alarm_cancel(cx)));
+    } else {
+        let room_left = me.alarms.len() < clock::MAX_ALARMS;
+        buttons = buttons.child(text_button("islet-alarm-add", t!("Add").to_string(), room_left, look, k, cx, |me, cx| me.alarm_save(cx)).when(!room_left, |d| d.opacity(0.5)));
+    }
+    let left = v_flex().gap(px(10. * k)).child(wheels(me, &WHEEL_ALARM, w, room, look, cx)).child(buttons);
+    let right = if me.alarms.is_empty() {
+        v_flex().items_center().justify_center().child(div().text_size(px(13. * k)).text_color(look.dim).child(t!("None yet").to_string()))
+    } else {
+        let mut list = v_flex().id("islet-alarms").size_full().overflow_y_scroll().gap(px(4. * k));
+        let b = 28. * k;
+        for (i, a) in me.alarms.iter().enumerate() {
+            let on = a.on;
+            let changing = me.alarm_edit.is_some_and(|(e, _, _)| e == Some(i));
+            list = list.child(
+                h_flex()
+                    .flex_shrink_0()
+                    .h(px(40. * k))
+                    .px(px(10. * k))
+                    .gap(px(6. * k))
+                    .items_center()
+                    .rounded(px(12. * k))
+                    .when(changing, |d| d.bg(alpha(look.effect, 0.18)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(19. * k))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .when(!on, |d| d.text_color(alpha(look.text, 0.4)))
+                            .child(a.text()),
+                    )
+                    .child(toggle(("islet-alarm-on", i), on, look, k, cx, move |me, cx| me.alarm_toggle(i, cx)))
+                    .child(button_i(("islet-alarm-edit", i), L::Pencil, b, look, cx, move |me, cx| me.alarm_open(i, cx)))
+                    .child(button_i(("islet-alarm-del", i), L::Trash, b, look, cx, move |me, cx| me.alarm_delete(i, cx))),
+            );
+        }
+        v_flex().child(list)
+    };
+    (left, right)
+}
+
+/// A small on / off switch (an alarm's).
+fn toggle(id: (&'static str, usize), on: bool, look: Look, k: f32, cx: &mut Context<Island>, f: impl Fn(&mut Island, &mut Context<Island>) + 'static) -> Stateful<Div> {
+    let (w, h, knob) = (34. * k, 20. * k, 16. * k);
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .w(px(w))
+        .h(px(h))
+        .relative()
+        .rounded_full()
+        .cursor_pointer()
+        .bg(if on { look.effect } else { look.track })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |me, _, _, cx| {
+                cx.stop_propagation();
+                f(me, cx);
+            }),
+        )
+        .child(div().absolute().top(px((h - knob) / 2.)).left(px(if on { w - knob - 2. * k } else { 2. * k })).size(px(knob)).rounded_full().bg(gpui::white()))
+}
+
+/// The stopwatch: 00:00:00.00 (it is only read) and its last laps, and start / pause, lap and reset.
+fn stopwatch_halves(me: &Island, w: f32, _h: f32, look: Look, now: u64, cx: &mut Context<Island>) -> (Div, Div) {
+    let k = me.k;
+    let running = me.stopwatch.running();
+    let mut laps = v_flex().gap(px(2. * k));
+    for (i, at) in me.laps.iter().enumerate().rev().take(3) {
+        let before = if i > 0 { me.laps[i - 1] } else { 0 };
+        laps = laps.child(
+            h_flex()
+                .w(px(w * 0.8))
+                .justify_between()
+                .text_size(px(12. * k))
+                .text_color(look.dim)
+                .child(format!("{} {}", t!("Lap"), i + 1))
+                .child(clock::stopwatch_full(at.saturating_sub(before))),
+        );
+    }
+    let left = v_flex()
+        .items_center()
+        .justify_center()
+        .gap(px(10. * k))
+        .child(div().text_size(px(34. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(if running { look.effect } else { look.text }).child(clock::stopwatch_full(me.stopwatch.shown(now))))
+        .child(laps);
+    let right = h_flex()
+        .items_center()
+        .justify_center()
+        .gap(px(14. * k))
+        .child(round_icon("islet-watch-lap", L::Flag, 44. * k, running, false, look, cx, |me, cx| me.stopwatch_lap(cx)))
+        .child(round_icon("islet-watch-go", if running { L::Pause } else { L::Play }, 56. * k, true, true, look, cx, |me, cx| me.stopwatch_toggle(cx)))
+        .child(round_icon("islet-watch-x", L::TimerReset, 44. * k, me.stopwatch.is_used(), false, look, cx, |me, cx| me.stopwatch_clear(cx)));
+    (left, right)
+}
+
+/// A round button with an icon: `main` filled with the effect colour; a button that cannot be used now is faded and does nothing.
+#[allow(clippy::too_many_arguments)]
+fn round_icon(id: &'static str, icon: L, d: f32, enabled: bool, main: bool, look: Look, cx: &mut Context<Island>, on: impl Fn(&mut Island, &mut Context<Island>) + 'static) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .size(px(d))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(main, |e| e.bg(look.effect).text_color(gpui::white()))
+        .when(!main, |e| e.bg(look.hover))
+        .when(!enabled, |e| e.opacity(0.4))
+        .when(enabled, |e| e.cursor_pointer().hover(move |s| if main { s.opacity(0.85) } else { s.bg(look.track) }))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |me, _, _, cx| {
+                cx.stop_propagation();
+                if enabled {
+                    on(me, cx);
+                    cx.notify();
+                }
+            }),
+        )
+        .child(Icon::new(icon).size(px(d * 0.42)))
 }
 
 fn batteries_tab(me: &Island, size: Size, look: Look) -> Div {
@@ -325,72 +612,6 @@ fn batteries_tab(me: &Island, size: Size, look: Look) -> Div {
         }
     }
     v_flex().w(px(size.w)).h(px(size.h)).px(px(shape::HOME_PAD * k)).py(px(12. * k)).child(list)
-}
-
-/// The hour or the minutes of the alarm being set: − / + (`by` minutes) round it, the wheel moves it an hour or a minute.
-fn alarm_part(id: &'static str, text: String, by: i32, k: f32, look: Look, cx: &mut Context<Island>) -> Div {
-    h_flex()
-        .gap(px(2. * k))
-        .items_center()
-        .child(button(if by == 60 { "islet-alarm-h-" } else { "islet-alarm-m-" }, L::Minus, 22. * k, true, look, cx, move |me, cx| me.alarm_step(-by, cx)))
-        .child(
-            div()
-                .id(id)
-                .w(px(28. * k))
-                .flex()
-                .justify_center()
-                .text_size(px(17. * k))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(look.effect)
-                .child(text)
-                .on_scroll(cx.listener(move |me, e: &ScrollEvent, _, cx| {
-                    let y = match e.delta {
-                        ScrollDelta::Lines(p) => p.y,
-                        ScrollDelta::Pixels(p) => f32::from(p.y),
-                    };
-                    // (a notch is an hour on the hour, a minute on the minutes)
-                    let unit = if by == 60 { 60 } else { 1 };
-                    if y != 0. {
-                        me.alarm_step(if y > 0. { unit } else { -unit }, cx);
-                    }
-                })),
-        )
-        .child(button(if by == 60 { "islet-alarm-h+" } else { "islet-alarm-m+" }, L::Plus, 22. * k, true, look, cx, move |me, cx| me.alarm_step(by, cx)))
-}
-
-/// The clock card's alarms: each one's time (lit while it is on: a click turns it on or off, a right click sets it), and + for a new
-/// one; while one is set, its time with − / + for the hour and the minutes (the wheel moves it a minute), keep, delete, cancel.
-fn alarm_row(me: &Island, iw: f32, b: f32, look: Look, cx: &mut Context<Island>) -> Div {
-    let k = me.k;
-    let label = div().w(px(78. * k)).flex_shrink_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(12. * k)).text_color(look.dim).child(t!("Alarms"));
-    let row = h_flex().w(px(iw)).h(px(34. * k)).items_center().gap(px(6. * k)).child(label);
-    if let Some((which, h, m)) = me.alarm_edit {
-        return row
-            .child(alarm_part("islet-alarm-h", format!("{h:02}"), 60, k, look, cx))
-            .child(div().text_size(px(17. * k)).text_color(look.effect).child(":"))
-            .child(alarm_part("islet-alarm-m", format!("{m:02}"), 5, k, look, cx))
-            .child(div().flex_1())
-            .child(button("islet-alarm-ok", L::Check, b, true, look, cx, |me, cx| me.alarm_save(cx)))
-            .child(button("islet-alarm-del", L::Trash, b, which.is_some(), look, cx, |me, cx| me.alarm_remove(cx)))
-            .child(button("islet-alarm-x", L::X, b, true, look, cx, |me, cx| me.alarm_cancel(cx)));
-    }
-    let mut list = h_flex().gap(px(6. * k)).items_center().min_w_0().overflow_hidden();
-    for (i, a) in me.alarms.iter().enumerate() {
-        let on = a.on;
-        list = list.child(
-            chip(("islet-alarm", i), a.text(), look, k, cx, move |me, cx| me.alarm_toggle(i, cx))
-                .when(on, |d| d.text_color(look.effect))
-                .when(!on, |d| d.text_color(alpha(look.text, 0.4)).line_through())
-                .on_mouse_down(MouseButton::Right, cx.listener(move |me, _, _, cx| {
-                    cx.stop_propagation();
-                    me.alarm_open(i, cx);
-                })),
-        );
-    }
-    if me.alarms.is_empty() {
-        list = list.child(div().text_size(px(12. * k)).text_color(look.dim).whitespace_nowrap().child(t!("None yet")));
-    }
-    row.child(list).child(div().flex_1()).child(button("islet-alarm-add", L::AlarmClockPlus, b, me.alarms.len() < clock::MAX_ALARMS, look, cx, |me, cx| me.alarm_new(cx)))
 }
 
 /// A notice: the timer ran out (it chimes until clicked), or a battery is low.
@@ -516,7 +737,7 @@ fn hub(me: &Island, tab: Tab, size: Size, look: Look, now: u64, window: &mut Win
     let body = Size { h: size.h - head_h, ..size };
     let inner = match tab {
         Tab::Home => home_tab(me, body, look, now, window, cx),
-        Tab::Clock => clock_card(me, body, look, now, cx),
+        Tab::Clock => clock_card(me, body, look, now, window, cx),
         Tab::Batteries => batteries_tab(me, body, look),
         Tab::Clipboard => clipboard_tab(me, body, look, cx),
         Tab::Notes => notes_tab(me, body, look, cx),
@@ -1725,8 +1946,8 @@ fn record_setup(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -
     v_flex()
         .w(px(size.w))
         .h(px(size.h))
-        .px(px(pad))
-        .py(px(14. * k))
+        // (the island's margin on every side: Cancel and Start stand as far from the bottom edge as the title from the top)
+        .p(px(pad))
         .gap(px(9. * k))
         .child(
             h_flex()
@@ -1759,6 +1980,7 @@ fn record_setup(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -
                 .child(pick(("islet-rec-cursor", 0), t!("Show").to_string(), c.cursor, cx, |c| c.cursor = !c.cursor))
                 .child(pick(("islet-rec-hl", 0), t!("Highlight").to_string(), c.highlight, cx, |c| c.highlight = !c.highlight)),
         )
+        .child(div().flex_1())
         .child(
             h_flex()
                 .gap(px(8. * k))

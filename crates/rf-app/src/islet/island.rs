@@ -180,6 +180,15 @@ fn alarms_file() -> Option<std::path::PathBuf> {
     crate::settings::app_dir().map(|d| d.join("islet-alarms.json"))
 }
 
+/// Where the timer lengths used most are kept.
+fn timers_file() -> Option<std::path::PathBuf> {
+    crate::settings::app_dir().map(|d| d.join("islet-timers.json"))
+}
+
+/// The clock card's picker wheels: the timer's hours, minutes and seconds, then the alarm's hours and minutes.
+pub(super) const WHEEL_TIMER: [usize; 3] = [0, 1, 2];
+pub(super) const WHEEL_ALARM: [usize; 2] = [3, 4];
+
 /// What the other threads tell the island.
 pub(super) enum Event {
     Media(MediaSnapshot),
@@ -216,6 +225,9 @@ pub struct Island {
     pub(super) glass: Rc<RefCell<IslandGlass>>,
     hwnd: isize,
     mon: MonitorInfo,
+    /// The monitor the island was dragged to (its device name, `DISPLAY2`'s), kept across starts: with Settings › Islet › Screen on
+    /// the primary monitor, the island stays where it was put. `None`: the primary one.
+    kept_mon: Option<String>,
     /// Device px per logical px on the island's monitor.
     pub(super) dev: f32,
     /// Settings › Islet › Size as a factor.
@@ -244,6 +256,9 @@ pub struct Island {
     press: Option<Press>,
     /// The pointer left the open card at this time (closes it after a moment).
     away_since: Option<u64>,
+    /// A click outside the open island is being watched for (`watch_outside`), and whether the left button was down at the last look.
+    outside_watch: bool,
+    outside_down: bool,
     /// A full-screen program is in front on the island's monitor: the island is not shown.
     hidden: bool,
     /// Tucked away for a window in front that reaches its place (Settings › Islet › "Step aside for other windows": `room.rs`).
@@ -281,6 +296,18 @@ pub struct Island {
     pub(super) alarms: Vec<clock::Alarm>,
     /// The alarm being set on the clock card: which (`None`: a new one), hour, minute.
     pub(super) alarm_edit: Option<(Option<usize>, u8, u8)>,
+    /// What the clock card shows (its switch: timer, stopwatch, alarms).
+    pub(super) clock_mode: clock::ClockMode,
+    /// The picker wheels ([`WHEEL_TIMER`], [`WHEEL_ALARM`]).
+    pub(super) wheels: [clock::Wheel; 5],
+    /// A wheel being dragged: which, where the pointer went down (logical px, from the window's top) and the wheel's place then.
+    pub(super) wheel_drag: Option<(usize, f32, f32)>,
+    /// What a touchpad scrolled and has not yet made a whole value (logical px).
+    wheel_acc: f32,
+    /// The last frame the wheels eased in.
+    wheels_at: u64,
+    /// The timer lengths used most (ms, times used), kept in `islet-timers.json`.
+    pub(super) timers: Vec<(u64, u32)>,
     pub(super) notice: Option<Notice>,
     /// When the notice came (a battery notice goes by itself after a while; the timer's rings until it is clicked).
     notice_since: u64,
@@ -551,6 +578,14 @@ impl Island {
         } else if view == View::Clock && self.view == View::Rest {
             self.tab = if matches!(self.main_act(), Some(Act::Timer | Act::Stopwatch)) { Tab::Clock } else { Tab::Home };
         }
+        // the clock card opens on what runs: the timer, else the stopwatch, else where it was left
+        if matches!(view, View::Clock | View::Big) && self.tab == Tab::Clock && self.view != view {
+            if self.timer.is_set() {
+                self.clock_mode = clock::ClockMode::Timer;
+            } else if self.stopwatch.is_used() {
+                self.clock_mode = clock::ClockMode::Stopwatch;
+            }
+        }
         if view != View::Paste {
             self.paste_at = None;
         }
@@ -573,8 +608,67 @@ impl Island {
         self.seeking = None;
         if view == View::Rest {
             self.give_keyboard_back();
+        } else {
+            self.watch_outside(cx);
         }
         cx.notify();
+    }
+
+    /// While the island is open, a click anywhere outside it (and outside its bubbles) closes it to the pill, as Islet 1.0.8's
+    /// `CollapseAfterOutsideClick`: a look at the music, then a click on the page, and it is small again. The island never has the
+    /// focus, so the button is read from the mouse's state every 16 ms (a click is longer than that) while it is open, and not at all
+    /// while it rests.
+    fn watch_outside(&mut self, cx: &mut Context<Self>) {
+        if self.outside_watch {
+            return;
+        }
+        self.outside_watch = true;
+        // (the button that opened it may still be down: only a press that starts after this counts)
+        self.outside_down = rf_win::dock::zoomwatch::pointer().is_some_and(|(_, _, down)| down);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(16)).await;
+                let go_on = this.update(cx, |me, cx| me.check_outside(cx)).unwrap_or(false);
+                if !go_on {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// One look for [`watch_outside`]. False when the island rests again (the watch ends).
+    fn check_outside(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.view == View::Rest {
+            self.outside_watch = false;
+            return false;
+        }
+        let Some((x, y, down)) = rf_win::dock::zoomwatch::pointer() else { return true };
+        let pressed = down && !self.outside_down;
+        self.outside_down = down;
+        if !pressed {
+            return true;
+        }
+        let now = backdrop::now_ms();
+        let on_island = self.island_on_screen(now).contains(x, y);
+        let on_bubble = self.bubbles.iter().any(|b| b.placed.is_some_and(|(r, shown)| shown && r.contains(x, y)));
+        if on_island || on_bubble {
+            return true;
+        }
+        if self.devices_open {
+            // (a click beside the list of speakers closes the list, not the card)
+            self.devices_open = false;
+            cx.notify();
+            return true;
+        }
+        // what waits for an answer or is being written stays: an offer of files, the phone's QR (closed by its X), a note open on the
+        // card, a drag or a seek under way
+        let holds = matches!(self.view, View::Offer | View::Phone) || self.editing.is_some() || self.press.is_some() || self.seeking.is_some();
+        if !holds {
+            let v = self.rest_view();
+            self.go(v, cx);
+        }
+        true
     }
 
     /// The view stays, its shape changed (music came or went, the size setting moved): it moves to the new shape.
@@ -668,6 +762,20 @@ impl Island {
         })
     }
 
+    /// The island stands on `mon` now (dragged there): its scale, its glass and its bubbles follow.
+    fn switch_monitor(&mut self, mon: MonitorInfo, cx: &mut Context<Self>) {
+        self.mon = mon;
+        self.dev = mon.scale();
+        let now = backdrop::now_ms();
+        self.glass.borrow_mut().sync(!self.s.light, self.dev, now);
+        for b in &mut self.bubbles {
+            b.glass.borrow_mut().sync(!self.s.light, self.dev, now);
+            // (placed again on the new monitor at the next frame)
+            b.placed = b.placed.map(|(r, shown)| (Rect::from_xywh(r.left, r.top, 0, 0), shown));
+        }
+        cx.notify();
+    }
+
     fn place(&mut self) {
         self.region = None;
         island::place(self.hwnd, self.window_rect());
@@ -701,6 +809,27 @@ impl Island {
             press.dragging = true;
         }
         if down {
+            // dragged onto another monitor: the island goes over to it, held where it was held
+            if press.dragging
+                && let Some((x, y, _)) = rf_win::dock::zoomwatch::pointer()
+                && let Some(d) = rf_win::dock::monitors::displays().into_iter().find(|d| d.info != self.mon && d.info.rect.contains(x, y))
+            {
+                let held = press.x - (self.mon.rect.left + self.mon.rect.right) / 2 - press.offset;
+                let held = (held as f32 * d.info.scale() / self.dev).round() as i32;
+                self.kept_mon = (!d.primary).then(|| d.name.clone());
+                self.switch_monitor(d.info, cx);
+                let offset = self.clamp_place(x - held - (d.info.rect.left + d.info.rect.right) / 2);
+                self.offset = offset;
+                press.x = x;
+                press.offset = offset;
+                self.slide_now = self.slide_for(self.to);
+                self.slide_from = self.slide_now;
+                self.slide_to = self.slide_now;
+                self.place();
+                self.press = Some(press);
+                cx.notify();
+                return true;
+            }
             if press.dragging {
                 let offset = self.clamp_place(press.offset + dx);
                 if offset != self.offset {
@@ -797,11 +926,6 @@ impl Island {
 
     // ---- the clock card's timer and stopwatch
 
-    pub(super) fn timer_add(&mut self, minutes: u64, cx: &mut Context<Self>) {
-        self.timer = self.timer.add(minutes, backdrop::now_ms());
-        self.retarget(cx);
-    }
-
     pub(super) fn timer_toggle(&mut self, cx: &mut Context<Self>) {
         let now = backdrop::now_ms();
         self.timer = if self.timer.running() { self.timer.pause(now) } else { self.timer.start(now) };
@@ -855,47 +979,143 @@ impl Island {
         }
     }
 
-    // ---- alarms
+    // ---- the clock card's switch and wheels
 
-    /// Opens the editor for a new alarm (five minutes from now), when there is room for one.
-    pub(super) fn alarm_new(&mut self, cx: &mut Context<Self>) {
-        if self.alarms.len() >= clock::MAX_ALARMS {
-            return;
-        }
-        use chrono::Timelike as _;
-        let now = chrono::Local::now();
-        let (h, m) = clock::stepped(now.hour() as u8, now.minute() as u8, 5);
-        self.alarm_edit = Some((None, h, m));
-        self.away_since = None;
+    pub(super) fn clock_mode_set(&mut self, mode: clock::ClockMode, cx: &mut Context<Self>) {
+        self.clock_mode = mode;
+        self.wheel_drag = None;
         cx.notify();
     }
 
-    /// Opens the editor for alarm `i`.
-    pub(super) fn alarm_open(&mut self, i: usize, cx: &mut Context<Self>) {
-        if let Some(a) = self.alarms.get(i) {
-            self.alarm_edit = Some((Some(i), a.hour, a.minute));
+    /// A notch (or what a touchpad scrolled, `px` logical px against rows `row` high) on wheel `i`.
+    pub(super) fn wheel_scroll(&mut self, i: usize, notches: f32, px: f32, row: f32, cx: &mut Context<Self>) {
+        let by = if notches != 0.0 {
+            // (scrolling up brings the smaller values down into the middle, as on a phone)
+            -(notches.signum() * notches.abs().max(1.0).round()) as i32
+        } else {
+            self.wheel_acc -= px;
+            let whole = (self.wheel_acc / row).trunc();
+            self.wheel_acc -= whole * row;
+            whole as i32
+        };
+        if by != 0
+            && let Some(w) = self.wheels.get_mut(i)
+        {
+            w.step(by);
             self.away_since = None;
             cx.notify();
         }
     }
 
-    /// Moves the time in the editor by `by` minutes.
-    pub(super) fn alarm_step(&mut self, by: i32, cx: &mut Context<Self>) {
-        if let Some((_, h, m)) = &mut self.alarm_edit {
-            (*h, *m) = clock::stepped(*h, *m, by);
+    pub(super) fn wheel_press(&mut self, i: usize, y: f32) {
+        if let Some(w) = self.wheels.get(i) {
+            self.wheel_drag = Some((i, y, w.pos));
+            self.away_since = None;
+        }
+    }
+
+    /// The pointer moved to `y` with the button down: the wheel follows it (`row` logical px a value).
+    pub(super) fn wheel_move(&mut self, y: f32, row: f32, cx: &mut Context<Self>) {
+        if let Some((i, y0, p0)) = self.wheel_drag
+            && let Some(w) = self.wheels.get_mut(i)
+        {
+            w.drag_to(p0 - (y - y0) / row);
             cx.notify();
         }
     }
 
-    /// Keeps what the editor holds.
+    /// Let go: the wheel eases onto the nearest value.
+    pub(super) fn wheel_release(&mut self, cx: &mut Context<Self>) {
+        if self.wheel_drag.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// The wheels ease onto their values at `now`; true while one still moves (another frame is wanted).
+    fn ease_wheels(&mut self, now: u64) -> bool {
+        let dt = now.saturating_sub(self.wheels_at).min(100) as f32;
+        self.wheels_at = now;
+        let held = self.wheel_drag.map(|(i, _, _)| i);
+        let mut moving = false;
+        for (i, w) in self.wheels.iter_mut().enumerate() {
+            if Some(i) != held {
+                moving |= w.ease(dt);
+            }
+        }
+        moving
+    }
+
+    /// The timer's wheels as a length (ms).
+    fn wheel_timer_ms(&self) -> u64 {
+        let [h, m, s] = WHEEL_TIMER.map(|i| self.wheels[i].value() as u64);
+        (h * 3600 + m * 60 + s) * 1000
+    }
+
+    /// Starts a timer of `ms` (a new one: what ran before is replaced), and counts the length as used.
+    pub(super) fn timer_run(&mut self, ms: u64, cx: &mut Context<Self>) {
+        if ms == 0 {
+            return;
+        }
+        self.timer = Timer { set_ms: ms, left_ms: ms, ends_at: None }.start(backdrop::now_ms());
+        clock::remember_timer(&mut self.timers, ms);
+        self.save_timers();
+        self.retarget(cx);
+    }
+
+    /// The wheels' length started.
+    pub(super) fn timer_from_wheels(&mut self, cx: &mut Context<Self>) {
+        let ms = self.wheel_timer_ms();
+        self.timer_run(ms, cx);
+    }
+
+    /// A length used before, started (and shown on the wheels, for next time).
+    pub(super) fn timer_preset(&mut self, ms: u64, cx: &mut Context<Self>) {
+        let s = ms / 1000;
+        for (i, v) in WHEEL_TIMER.into_iter().zip([s / 3600, s / 60 % 60, s % 60]) {
+            self.wheels[i].set(v as i32);
+        }
+        self.timer_run(ms, cx);
+    }
+
+    fn save_timers(&self) {
+        let Some(f) = timers_file() else { return };
+        if let Ok(json) = serde_json::to_string(&self.timers)
+            && let Err(e) = std::fs::write(&f, json)
+        {
+            log::warn!("islet: cannot keep the timer lengths: {e}");
+        }
+    }
+
+    // ---- alarms
+
+    /// Alarm `i` on the wheels, to be changed (Save keeps it, Cancel leaves it as it was).
+    pub(super) fn alarm_open(&mut self, i: usize, cx: &mut Context<Self>) {
+        if let Some(a) = self.alarms.get(i) {
+            let (h, m) = (a.hour, a.minute);
+            self.wheels[WHEEL_ALARM[0]].set(i32::from(h));
+            self.wheels[WHEEL_ALARM[1]].set(i32::from(m));
+            self.alarm_edit = Some((Some(i), h, m));
+            self.away_since = None;
+            cx.notify();
+        }
+    }
+
+    /// The wheels' time: the alarm being changed gets it, else it is a new alarm (when there is room for one).
     pub(super) fn alarm_save(&mut self, cx: &mut Context<Self>) {
+        let (h, m) = (self.wheels[WHEEL_ALARM[0]].value() as u8, self.wheels[WHEEL_ALARM[1]].value() as u8);
         match self.alarm_edit.take() {
-            Some((Some(i), h, m)) => {
+            Some((Some(i), _, _)) => {
                 if let Some(a) = self.alarms.get_mut(i) {
                     *a = clock::Alarm::new(h, m);
                 }
             }
-            Some((None, h, m)) if self.alarms.len() < clock::MAX_ALARMS => self.alarms.push(clock::Alarm::new(h, m)),
+            _ if self.alarms.len() < clock::MAX_ALARMS => {
+                // (the same time twice is one alarm, switched on)
+                match self.alarms.iter_mut().find(|a| a.hour == h && a.minute == m) {
+                    Some(a) => a.on = true,
+                    None => self.alarms.push(clock::Alarm::new(h, m)),
+                }
+            }
             _ => {}
         }
         self.alarms.sort_by_key(|a| (a.hour, a.minute));
@@ -908,13 +1128,17 @@ impl Island {
         cx.notify();
     }
 
-    /// The alarm being edited goes (the editor of a new one just closes).
-    pub(super) fn alarm_remove(&mut self, cx: &mut Context<Self>) {
-        if let Some((Some(i), _, _)) = self.alarm_edit.take()
-            && i < self.alarms.len()
-        {
+    /// Alarm `i` goes.
+    pub(super) fn alarm_delete(&mut self, i: usize, cx: &mut Context<Self>) {
+        if i < self.alarms.len() {
             self.alarms.remove(i);
             self.save_alarms();
+            // (the one being changed: gone, or one place up)
+            self.alarm_edit = match self.alarm_edit {
+                Some((Some(e), _, _)) if e == i => None,
+                Some((Some(e), h, m)) if e > i => Some((Some(e - 1), h, m)),
+                other => other,
+            };
         }
         cx.notify();
     }
@@ -1066,14 +1290,15 @@ impl Island {
             return;
         }
         let me = cx.entity().downgrade();
-        let dev = self.dev;
+        // (every monitor: the part to record may be on any of them, and a click on one takes it whole)
+        let monitors: Vec<(Rect, f32)> = rf_win::dock::monitors::displays().into_iter().map(|d| (d.info.rect, d.info.scale())).collect();
+        let monitors = if monitors.is_empty() { vec![(mon, self.dev)] } else { monitors };
         cx.spawn(async move |_, cx| {
             // (the card shrinks away before the screen is dimmed)
             cx.background_executor().timer(Duration::from_millis(250)).await;
             let _ = cx.update(|cx| {
                 super::picker::open(
-                    mon,
-                    dev,
+                    monitors,
                     move |rect, cx| {
                         if let Some(r) = rect {
                             let _ = me.update(cx, |me, cx| me.record_countdown(r, cx));
@@ -2652,7 +2877,7 @@ impl Island {
     fn save_place(&self) {
         let w = self.mon.rect.width().max(1) as f32;
         let Some(f) = crate::settings::app_dir().map(|d| d.join("islet-state.json")) else { return };
-        let json = serde_json::json!({ "offset": self.offset as f32 / w });
+        let json = serde_json::json!({ "offset": self.offset as f32 / w, "monitor": self.kept_mon });
         if let Err(e) = std::fs::write(&f, json.to_string()) {
             log::warn!("islet: cannot keep the island's place: {e}");
         }
@@ -2661,7 +2886,17 @@ impl Island {
     /// The place kept by [`save_place`], on this monitor.
     fn restore_place(&mut self) {
         let Some(json) = crate::settings::app_dir().and_then(|d| std::fs::read_to_string(d.join("islet-state.json")).ok()) else { return };
-        let Some(share) = serde_json::from_str::<serde_json::Value>(&json).ok().and_then(|v| v.get("offset").and_then(|o| o.as_f64())) else { return };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&json) else { return };
+        // the monitor it was dragged to, when it is still there (and the setting does not put the island on the pointer's monitor)
+        if let Some(name) = v.get("monitor").and_then(|m| m.as_str())
+            && self.s.screen == IsletScreen::Primary
+            && let Some(d) = rf_win::dock::monitors::displays().into_iter().find(|d| d.name == name)
+        {
+            self.kept_mon = Some(name.to_string());
+            self.mon = d.info;
+            self.dev = d.info.scale();
+        }
+        let Some(share) = v.get("offset").and_then(|o| o.as_f64()) else { return };
         self.offset = self.clamp_place((share as f32 * self.mon.rect.width() as f32).round() as i32);
     }
 
@@ -2682,7 +2917,7 @@ impl Island {
         let music_was = self.s.music;
         let lyrics_were = self.s.lyrics;
         self.k = shape::factor(s.scale);
-        if let Some(mon) = monitor_for(s.screen) {
+        if let Some(mon) = monitor_for(s.screen, self.kept_mon.as_deref()) {
             if mon != self.mon {
                 self.mon = mon;
                 self.dev = mon.scale();
@@ -2757,6 +2992,10 @@ impl Island {
 impl Render for Island {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = backdrop::now_ms();
+        // the clock card's wheels turn onto their values, frame by frame at the screen's rate
+        if self.ease_wheels(now) {
+            window.request_animation_frame();
+        }
         let (f, t, moving) = self.current(now);
         // the pointer on the resting pill: it swells a little to say it is under the pointer (and sinks a little while pressed); the
         // check uses the swollen shape, so a pointer on its edge does not make it swell and shrink in turn
@@ -3048,8 +3287,15 @@ fn chime() {
     rf_win::sound::notify();
 }
 
-/// The monitor the island stands on: the primary one, or the one under the pointer.
-fn monitor_for(screen: IsletScreen) -> Option<MonitorInfo> {
+/// The monitor the island stands on: the primary one (or the one it was dragged to, `kept`, while it is connected), or the one under
+/// the pointer.
+fn monitor_for(screen: IsletScreen, kept: Option<&str>) -> Option<MonitorInfo> {
+    if screen == IsletScreen::Primary
+        && let Some(name) = kept
+        && let Some(d) = rf_win::dock::monitors::displays().into_iter().find(|d| d.name == name)
+    {
+        return Some(d.info);
+    }
     if screen == IsletScreen::Pointer {
         if let Some((x, y, _)) = rf_win::dock::zoomwatch::pointer() {
             let on = rf_win::dock::monitors::displays()
@@ -3085,7 +3331,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         let all = cx.global::<Settings>();
         crate::dock::look::set_plain(all.dock_opaque || all.dock_performance);
     }
-    let Some(mon) = monitor_for(s.screen) else {
+    let Some(mon) = monitor_for(s.screen, None) else {
         log::error!("islet: no monitor to stand on");
         cx.quit();
         return;
@@ -3100,6 +3346,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         glass: glass.clone(),
         hwnd: 0,
         mon,
+        kept_mon: None,
         dev,
         k,
         s: s.clone(),
@@ -3117,6 +3364,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         since: 0,
         press: None,
         away_since: None,
+        outside_watch: false,
+        outside_down: false,
         hidden: false,
         tucked: false,
         room: Default::default(),
@@ -3141,6 +3390,12 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         laps: Vec::new(),
         alarms: alarms_file().and_then(|f| std::fs::read_to_string(f).ok()).map(|j| clock::alarms_from_json(&j)).unwrap_or_default(),
         alarm_edit: None,
+        clock_mode: clock::ClockMode::Timer,
+        wheels: [clock::Wheel::new(24, 0), clock::Wheel::new(60, 5), clock::Wheel::new(60, 0), clock::Wheel::new(24, 7), clock::Wheel::new(60, 0)],
+        wheel_drag: None,
+        wheel_acc: 0.,
+        wheels_at: 0,
+        timers: timers_file().and_then(|f| std::fs::read_to_string(f).ok()).map(|j| clock::timers_from_json(&j)).unwrap_or_else(clock::default_timers),
         notice: None,
         notice_since: 0,
         weather: None,

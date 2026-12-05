@@ -2,6 +2,29 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.11.6 (05/12/2026), trên rustyfiles 1.1.2
+
+**Thẻ Đồng hồ làm lại kiểu đồng hồ điện thoại:**
+- Bỏ giờ và ngày to ở đầu thẻ (đã có trên viên đảo). Thay bằng cụm chuyển **Hẹn giờ · Bấm giờ · Báo thức**. Mở thẻ khi đang hẹn giờ thì vào thẳng Hẹn giờ, đang bấm giờ thì vào Bấm giờ.
+- **Cuộn lăn chọn giờ:** các cột số quay vòng, số ở giữa to và sáng, các số trên dưới nhỏ và mờ dần. Lăn chuột một nấc là một số, kéo lên xuống thì cột chạy theo tay rồi tự khớp vào số gần nhất, mượt theo tần số màn hình.
+- **Hẹn giờ:** bên trái chọn giờ:phút:giây rồi bấm Bắt đầu. Đang hẹn thì hiện thời gian còn lại, kèm nút Tạm dừng/Tiếp tục và Huỷ. Bên phải là **các mốc hay dùng**: tự nhớ những lần bạn hẹn, mốc dùng nhiều nhất lên đầu (tối đa 6; lúc đầu là 1, 5, 10, 25 phút). Bấm một mốc là chạy ngay.
+- **Báo thức:** bên trái chọn giờ:phút rồi bấm Thêm. Bên phải là danh sách báo thức, mỗi cái có công tắc bật tắt, nút sửa (đưa giờ lên cuộn lăn, bấm Lưu hoặc Huỷ) và nút xoá. Giờ có tối đa 12 báo thức (trước là 4), danh sách cuộn được.
+- **Bấm giờ:** bên trái là đồng hồ 00:00:00.00 (đến phần trăm giây) và 3 vòng gần nhất. Bên phải là cụm Đặt cờ, Bắt đầu/Tạm dừng, Đặt lại.
+
+## Islet 0.11.5 (05/12/2026), trên rustyfiles 1.1.2
+
+- **Dock: "Luôn giữ Dock mỏng"** (Cài đặt › Dock, ngay dưới "Làm Dock mỏng khi có cửa sổ được phóng to", mặc định tắt). Bật lên thì đảo giữa của Dock luôn mỏng như lúc có cửa sổ phóng to, không to ra khi đưa chuột lại gần hay khi mở menu. Ở chế độ này các icon xếp sát lại với khoảng cách như lúc Dock to, cả hàng và khung kính thu hẹp vào giữa, không còn những khoảng trống rộng giữa các icon nhỏ.
+
+## Islet 0.11.4 (05/12/2026), trên rustyfiles 1.1.2
+
+- **Bấm ra ngoài là đảo thu lại**, như Islet 1.0.8. Mở thẻ nhạc xem nhanh xong, bấm vào bất kỳ chỗ nào ngoài đảo là đảo về viên nhỏ, không phải mở to rồi bấm thêm mới thu được. Bấm cạnh danh sách loa thì chỉ đóng danh sách. Những thẻ đang chờ bạn vẫn giữ nguyên: lời mời nhận file, mã QR điện thoại (đóng bằng nút X), ghi chú đang viết trên đảo.
+
+## Islet 0.11.3 (05/12/2026), trên rustyfiles 1.1.2
+
+- **Nhiều màn hình:** kéo viên đảo sang màn hình khác là đảo chuyển sang màn đó, và nhớ chỗ đó cho lần mở sau (khi cài đặt Màn hình đang là Màn hình chính; rút màn đó ra thì đảo về màn chính).
+- **Quay màn hình trên màn khác:** "Một phần" giờ phủ mờ mọi màn hình, kéo chọn vùng trên màn nào cũng được, bấm một cái là lấy nguyên màn đó. "Toàn màn hình" quay màn đang có đảo.
+- Thẻ "Quay màn hình": lề đều 20 px bốn phía, hai nút Huỷ và Bắt đầu không còn sát mép dưới.
+
 ## Islet 0.11.2 (05/12/2026), trên rustyfiles 1.1.2
 
 - **Cửa sổ ghi chú theo theme của app.** Giờ nó giống các cửa sổ của Rustyfiles: thanh tiêu đề riêng theo màu theme (biểu tượng ghi chú, tên ghi chú đổi ngay khi gõ tiêu đề), nền Mica hoặc nền trơn theo cài đặt chất liệu cửa sổ, nội dung nằm trên một thẻ bo góc như khung chính của trình quản lý file. Đổi theme (Sáng, Tối, Đen, theo Windows, hay theme tự tạo) thì cửa sổ ghi chú đổi theo.

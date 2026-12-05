@@ -78,6 +78,8 @@ struct MonThin {
     mon: MonId,
     /// The facts (the setting, a maximised window seen, near, open) and the two rules; every sequence of them is tested in rf_win.
     model: Model,
+    /// A window stands on the band, as the last walk saw it (the model's `maximized` is this, or always with "Always keep the dock thin").
+    seen: bool,
     /// Where "near" is, from the last layout.
     zone: Option<Zone>,
     /// 1: the full dock, 0: the thin one. Starts full and settled.
@@ -92,7 +94,7 @@ impl MonThin {
         grow.enter(0);
         let mut model = Model::new();
         model.inputs.enabled = enabled;
-        MonThin { mon, model, zone: None, grow, waker: None, wake_gen: 0 }
+        MonThin { mon, model, seen: false, zone: None, grow, waker: None, wake_gen: 0 }
     }
 }
 
@@ -100,6 +102,8 @@ struct ThinHost {
     mons: Vec<MonThin>,
     /// The setting is on.
     enabled: bool,
+    /// "Always keep the dock thin" (Islet fork): every dock is thin as if a window were maximised on it, and never grows.
+    always: bool,
     t0: Instant,
     watch: Option<ZoomWatch>,
     reading: bool,
@@ -111,6 +115,17 @@ struct ThinHost {
 impl Global for ThinHost {}
 
 impl ThinHost {
+    /// Each dock's `maximized` fact from what was seen and the "always" switch (always: never near either, so it never grows).
+    fn apply_always(&mut self) {
+        let always = self.always;
+        for m in &mut self.mons {
+            m.model.inputs.maximized = m.seen || always;
+            if always {
+                m.model.inputs.near = false;
+            }
+        }
+    }
+
     fn now_ms(&self) -> u64 {
         self.t0.elapsed().as_millis() as u64
     }
@@ -140,6 +155,11 @@ pub fn animating(mon: MonId, cx: &App) -> bool {
     cx.try_global::<ThinHost>().and_then(|h| h.mon(mon).map(|m| !m.grow.settled(h.now_ms()))).unwrap_or(false)
 }
 
+/// "Always keep the dock thin" is on (Islet fork): the thin icons close up ([`picture_with`]).
+pub fn always(cx: &App) -> bool {
+    cx.try_global::<ThinHost>().is_some_and(|h| h.always)
+}
+
 /// The band the dock reserves is the thin one right now. The band is the home dock's.
 pub fn band_is_thin(cx: &App) -> bool {
     band_is_thin_on(MonId::HOME, cx)
@@ -151,21 +171,30 @@ pub fn band_is_thin(cx: &App) -> bool {
 pub fn band_is_thin_on(_mon: MonId, cx: &App) -> bool {
     match cx.try_global::<ThinHost>() {
         Some(h) => h.enabled,
-        None => cx.try_global::<Settings>().is_some_and(|s| s.dock_thin_when_maximized),
+        None => cx.try_global::<Settings>().is_some_and(|s| s.dock_thin_when_maximized || s.dock_always_thin),
     }
 }
 
 /// The picture of a frame of the middle island at this squeeze: the glass lowers its top edge and keeps its bottom edge, the icons
 /// shrink around their own centres (so the island is as wide as it was and nothing beside it moves), the rest is
 /// `plan::picture`'s. At the full squeeze it IS `plan::picture`.
+#[cfg(test)]
 pub fn picture(frame: &Frame, slots: &[Slot], margins: [f32; 4], baseline: f32, sq: &Squeeze) -> DockPicture {
+    picture_with(frame, slots, margins, baseline, sq, false)
+}
+
+/// [`picture`], or with `close` (Islet fork, "Always keep the dock thin") the thin icons closed up: they keep the full row's gaps
+/// between them and the row and the glass narrow around the row's middle, instead of small icons with wide holes in a glass as wide
+/// as the full one. Only for a dock that never grows: one that grows under the pointer keeps every icon on its centre, so the icon
+/// aimed at does not slide away from the pointer as it grows (the tests below). The clicks and the pointer region follow, as they are
+/// worked out from this picture.
+pub fn picture_with(frame: &Frame, slots: &[Slot], margins: [f32; 4], baseline: f32, sq: &Squeeze, close: bool) -> DockPicture {
     let full = plan::picture(frame, slots, margins, baseline);
     if sq.is_full() {
         return full;
     }
     let mt = margins[1];
-    let glass = [full.glass[0], mt + MIDDLE_HEIGHT - sq.glass_h, full.glass[2], sq.glass_h];
-    let items: Vec<(f32, f32)> = slots
+    let shrunk: Vec<(f32, f32)> = slots
         .iter()
         .zip(&full.items)
         .map(|(s, &(x, w))| match s {
@@ -176,9 +205,37 @@ pub fn picture(frame: &Frame, slots: &[Slot], margins: [f32; 4], baseline: f32, 
             Slot::Separator => (x, w),
         })
         .collect();
+    let items = if close { close_up(&full.items, &shrunk, sq.grow) } else { shrunk };
+    let glass = match (full.items.first(), full.items.last(), items.first(), items.last()) {
+        (Some(f0), Some(f1), Some(i0), Some(i1)) if close => {
+            // (the glass's room beyond the first and the last item, as the full dock has it)
+            let (pad_l, pad_r) = (f0.0 - full.glass[0], full.glass[0] + full.glass[2] - (f1.0 + f1.1));
+            [i0.0 - pad_l, mt + MIDDLE_HEIGHT - sq.glass_h, (i1.0 + i1.1) - i0.0 + pad_l + pad_r, sq.glass_h]
+        }
+        _ => [full.glass[0], mt + MIDDLE_HEIGHT - sq.glass_h, full.glass[2], sq.glass_h],
+    };
     let bottom = mt + MIDDLE_HEIGHT - baseline;
     let out_of_glass = slots.iter().zip(&items).filter(|(s, _)| **s == Slot::Icon).map(|(_, &(x, w))| [x, bottom - w, w, w]).filter(|b| b[1] < glass[1]).collect();
     DockPicture { glass, items, out_of_glass }
+}
+
+/// The thin items closed up: `shrunk` (the items at their thin widths, each on its full centre) packed with the `full` row's gaps
+/// between them, the packed row on the full row's middle; at `grow` between 0 (thin) and 1 (full) the places slide between the two.
+pub fn close_up(full: &[(f32, f32)], shrunk: &[(f32, f32)], grow: f32) -> Vec<(f32, f32)> {
+    let (Some(first), Some(last)) = (full.first(), full.last()) else { return shrunk.to_vec() };
+    let mut packed = Vec::with_capacity(shrunk.len());
+    let mut x = 0.0;
+    for (i, &(_, w)) in shrunk.iter().enumerate() {
+        if i > 0 {
+            let (px_, pw) = full[i - 1];
+            x += (full[i].0 - (px_ + pw)).max(0.0);
+        }
+        packed.push((x, w));
+        x += w;
+    }
+    let start = (first.0 + last.0 + last.1) / 2.0 - x / 2.0;
+    let t = grow.clamp(0.0, 1.0);
+    packed.iter().zip(shrunk).map(|(&(px_, w), &(sx, _))| (start + px_ + (sx - start - px_) * t, w)).collect()
 }
 
 /// The glass rectangle in device px for a squeeze that is not full: the bottom edge stays (`bottom_px`), the height is the thin one at
@@ -205,6 +262,7 @@ pub fn start(cx: &mut App) {
     cx.set_global(ThinHost {
         mons,
         enabled: false,
+        always: false,
         // (a clock that started long ago: the full dock is settled, not just arrived)
         t0: Instant::now().checked_sub(Duration::from_secs(5)).unwrap_or_else(Instant::now),
         watch: None,
@@ -245,6 +303,7 @@ pub fn docks_changed(cx: &mut App) {
     for id in rf_win::dock::monitors::new_ids(&have, &ids) {
         h.mons.push(MonThin::new(id, enabled));
     }
+    h.apply_always();
     layout_applied(cx);
     if enabled {
         // (the new dock's monitor may have a maximised window already)
@@ -254,9 +313,17 @@ pub fn docks_changed(cx: &mut App) {
 
 /// The settings were read: follow the switch.
 pub fn on_settings(cx: &mut App) {
-    let want = cx.try_global::<Settings>().is_some_and(|s| s.dock_thin_when_maximized);
+    let (want, always) = cx.try_global::<Settings>().map_or((false, false), |s| (s.dock_thin_when_maximized || s.dock_always_thin, s.dock_always_thin));
     let Some(h) = me(cx) else { return };
+    if h.enabled == want && h.always == always {
+        return;
+    }
+    h.always = always;
+    h.apply_always();
     if h.enabled == want {
+        // ("always" moved, the switch did not: thin, or back to following the windows, at once)
+        sync_poller(cx);
+        reevaluate_all(cx);
         return;
     }
     h.enabled = want;
@@ -328,6 +395,9 @@ pub fn pointer_on_island(mon: MonId, cx: &mut App) {
         return;
     }
     let Some(h) = me(cx) else { return };
+    if h.always {
+        return;
+    }
     let Some(m) = h.mon_mut(mon) else { return };
     if m.model.inputs.enabled && m.model.inputs.maximized && !m.model.inputs.near {
         let _ = poll(cx);
@@ -391,11 +461,13 @@ fn apply_maximized(seen: Vec<(MonId, bool)>, cx: &mut App) -> bool {
     }
     let mut changed = Vec::new();
     for (id, now) in seen {
+        let always = h.always;
         if let Some(m) = h.mon_mut(id)
-            && m.model.inputs.maximized != now
+            && m.seen != now
         {
-            m.model.inputs.maximized = now;
-            if !now {
+            m.seen = now;
+            m.model.inputs.maximized = now || always;
+            if !now && !always {
                 m.model.inputs.near = false;
             }
             log::debug!("dock: a window on the band is {} on the monitor of dock {}", if now { "there" } else { "gone" }, id.0);
@@ -414,7 +486,8 @@ fn apply_maximized(seen: Vec<(MonId, bool)>, cx: &mut App) -> bool {
 /// The cursor is looked at while, and only while, a dock can be thin: a window stands on its band (`Model::needs_polling`).
 fn sync_poller(cx: &mut App) {
     let Some(h) = me(cx) else { return };
-    let wanted = h.mons.iter().any(|m| m.model.needs_polling());
+    // (always thin: the pointer changes nothing, so it is not looked at)
+    let wanted = !h.always && h.mons.iter().any(|m| m.model.needs_polling());
     if !wanted {
         h.poller = None;
         h.poll_alive = false;
@@ -445,7 +518,7 @@ fn poll(cx: &mut App) -> Option<u64> {
     let open = open_anything(cx);
     let active = host::active(cx);
     let h = me(cx)?;
-    if !h.mons.iter().any(|m| m.model.needs_polling()) {
+    if h.always || !h.mons.iter().any(|m| m.model.needs_polling()) {
         h.poll_alive = false;
         return None;
     }
@@ -503,8 +576,10 @@ fn reevaluate(mon: MonId, cx: &mut App) {
     let open = open_anything(cx) && host::active(cx) == mon;
     let Some(h) = me(cx) else { return };
     let now = h.now_ms();
+    let always = h.always;
     let Some(m) = h.mon_mut(mon) else { return };
-    m.model.inputs.open = open;
+    // (always thin: an open menu or preview does not grow it either)
+    m.model.inputs.open = open && !always;
     let look = m.model.look(now);
     let mut motion = false;
     if look.thin == m.grow.is_in() {
@@ -555,6 +630,24 @@ fn reevaluate(mon: MonId, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn thin_icons_close_up_around_the_rows_middle() {
+        // three 48-wide icons 8 apart, shrunk to 36 on their centres
+        let full = [(0.0, 48.0), (56.0, 48.0), (112.0, 48.0)];
+        let shrunk: Vec<(f32, f32)> = full.iter().map(|&(x, w)| (x + 6.0, 36.0)).collect();
+        let thin = super::close_up(&full, &shrunk, 0.0);
+        // the gaps stay 8, the row is 124 wide and on the full row's middle (80)
+        assert_eq!(thin, vec![(18.0, 36.0), (62.0, 36.0), (106.0, 36.0)]);
+        assert_eq!(thin[1].0 - (thin[0].0 + thin[0].1), 8.0);
+        // grown all the way, the icons are back on their own centres; between, they slide
+        assert_eq!(super::close_up(&full, &shrunk, 1.0), shrunk);
+        let half = super::close_up(&full, &shrunk, 0.5);
+        // (the first icon goes from 18 when thin to its own 6: halfway it is between)
+        assert!(half[0].0 < thin[0].0 && half[0].0 > shrunk[0].0, "{half:?}");
+        assert!(super::close_up(&[], &[], 0.0).is_empty());
+    }
+
     // (explicit names: `super::*` would bring the toolkit's own `test` attribute along and shadow the standard one)
     use super::{ENABLED, Ordering, Slot, Squeeze, fit_glass, picture, plan, task_changed};
     use rf_win::dock::layout::{self, ICON_REST};
