@@ -34,6 +34,10 @@ pub(super) fn name(tool: Tool) -> &'static str {
         Tool::ConvertImage => t!("Change picture format"),
         Tool::ShrinkImage => t!("Shrink pictures"),
         Tool::ImageText => t!("Get text from pictures"),
+        Tool::OfficeToPdf => t!("Word, Excel, PowerPoint to PDF"),
+        Tool::PdfToWord => t!("PDF to Word"),
+        Tool::MergeWord => t!("Merge Word documents"),
+        Tool::MergeSheets => t!("Merge spreadsheets"),
     }
 }
 
@@ -50,6 +54,10 @@ fn about(tool: Tool) -> &'static str {
         Tool::ConvertImage => t!("JPG, PNG, WebP, BMP, TIFF; reads HEIC from an iPhone too."),
         Tool::ShrinkImage => t!("Smaller pictures: fewer pixels, a lower JPEG quality."),
         Tool::ImageText => t!("The text in a picture or a screenshot, to copy. Windows reads it on this PC."),
+        Tool::OfficeToPdf => t!("Documents, workbooks and presentations as PDF, made by Office on this PC."),
+        Tool::PdfToWord => t!("A PDF as a Word document you can edit. Word rebuilds the text, tables and pictures."),
+        Tool::MergeWord => t!("Two or more Word documents into one, each from a new page if you like."),
+        Tool::MergeSheets => t!("Excel and CSV files in one workbook: rows under each other by column name, or a sheet each."),
     }
 }
 
@@ -66,6 +74,10 @@ pub(super) fn icon(tool: Tool) -> L {
         Tool::ConvertImage => L::RefreshCw,
         Tool::ShrinkImage => L::Shrink,
         Tool::ImageText => L::ScanText,
+        Tool::OfficeToPdf => L::FileOutput,
+        Tool::PdfToWord => L::FileText,
+        Tool::MergeWord => L::Files,
+        Tool::MergeSheets => L::Sheet,
     }
 }
 
@@ -81,7 +93,8 @@ fn note(tool: Tool) -> String {
         Tool::DrawPdf => t!("signed"),
         Tool::ShrinkImage => t!("smaller"),
         Tool::ImageText => t!("text"),
-        Tool::ViewPdf | Tool::ConvertImage => "",
+        Tool::MergeWord | Tool::MergeSheets => t!("merged"),
+        Tool::ViewPdf | Tool::ConvertImage | Tool::OfficeToPdf | Tool::PdfToWord => "",
     }
     .to_string()
 }
@@ -90,6 +103,7 @@ fn group_name(g: Group) -> &'static str {
     match g {
         Group::Pdf => t!("PDF"),
         Group::Convert => t!("Convert"),
+        Group::Office => t!("Word and Excel"),
         Group::Image => t!("Pictures"),
     }
 }
@@ -153,7 +167,16 @@ pub(super) struct ToolsWindow {
     /// A line under the options: why Run cannot go, or what went wrong.
     said: Option<String>,
     ticking: bool,
+    /// Which Office programs are installed: Word, Excel, PowerPoint.
+    office: [bool; 3],
+    /// Merge Word: each document from a new page.
+    page_breaks: bool,
+    /// Merge spreadsheets: rows under each other (else a sheet each), and a first column naming the file.
+    sheets_append: bool,
+    sheets_source: bool,
 }
+
+const GROUPS: [Group; 4] = [Group::Pdf, Group::Convert, Group::Office, Group::Image];
 
 thread_local! {
     static OPEN: RefCell<Option<WindowHandle<ToolsWindow>>> = const { RefCell::new(None) };
@@ -220,6 +243,14 @@ pub(super) fn open(island: WeakEntity<Island>, tool: Option<Tool>, files: Vec<Pa
                 next_job: 1,
                 said: None,
                 ticking: false,
+                office: [
+                    rf_win::office::installed(rf_win::office::App::Word),
+                    rf_win::office::installed(rf_win::office::App::Excel),
+                    rf_win::office::installed(rf_win::office::App::PowerPoint),
+                ],
+                page_breaks: true,
+                sheets_append: true,
+                sheets_source: true,
             };
             w.show(tool, files, cx);
             w
@@ -241,7 +272,7 @@ impl ToolsWindow {
         self.tool = tool;
         self.said = None;
         self.files = match tool {
-            Some(t) => files.into_iter().filter(|f| rf_tools::kind_of(f) == Some(t.accepts())).collect(),
+            Some(t) => files.into_iter().filter(|f| t.takes(f)).collect(),
             None => files,
         };
         if let Some(t) = tool
@@ -286,8 +317,18 @@ impl ToolsWindow {
         let title = t!("Choose files");
         let (label, pattern) = match kind {
             Some(rf_tools::Kind::Pdf) => (t!("PDF files"), "*.pdf"),
-            Some(rf_tools::Kind::Image) => (t!("Pictures"), "*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.tif;*.tiff;*.gif"),
-            None => (t!("PDF files and pictures"), "*.pdf;*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.tif;*.tiff;*.gif"),
+            Some(rf_tools::Kind::Image) => (t!("Pictures"), "*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.tif;*.tiff;*.gif;*.heic;*.heif;*.avif"),
+            Some(rf_tools::Kind::Word) => (t!("Word documents"), "*.doc;*.docx;*.docm;*.rtf;*.odt;*.dotx"),
+            Some(rf_tools::Kind::Sheet) => (t!("Spreadsheets"), "*.xlsx;*.xlsm;*.xlsb;*.xls;*.ods;*.csv;*.tsv"),
+            Some(rf_tools::Kind::Slides) => (t!("Presentations"), "*.ppt;*.pptx;*.pptm;*.odp;*.ppsx"),
+            Some(rf_tools::Kind::Office) => (
+                t!("Office files"),
+                "*.doc;*.docx;*.docm;*.rtf;*.odt;*.dotx;*.xlsx;*.xlsm;*.xlsb;*.xls;*.ods;*.csv;*.tsv;*.ppt;*.pptx;*.pptm;*.odp;*.ppsx",
+            ),
+            None => (
+                t!("PDF, pictures and Office files"),
+                "*.pdf;*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.tif;*.tiff;*.gif;*.heic;*.heif;*.avif;*.doc;*.docx;*.rtf;*.odt;*.xlsx;*.xlsm;*.xls;*.ods;*.csv;*.ppt;*.pptx;*.odp",
+            ),
         };
         rf_win::sta::run(move |owner| {
             let got = if many {
@@ -448,6 +489,51 @@ impl ToolsWindow {
                 need(!self.files.is_empty(), t!("Add pictures."))?;
                 Ok(Task::ImageText { files: self.files.clone(), note })
             }
+            Tool::OfficeToPdf => {
+                need(!self.files.is_empty(), t!("Add Word, Excel or PowerPoint files."))?;
+                if let Some(why) = self.missing_office(tool) {
+                    return Err(why.to_string());
+                }
+                Ok(Task::OfficeToPdf { files: self.files.clone() })
+            }
+            Tool::PdfToWord => {
+                need(!self.files.is_empty(), t!("Add a PDF."))?;
+                need(self.office[0], t!("This needs Microsoft Word on this PC."))?;
+                Ok(Task::PdfToWord { files: self.files.clone() })
+            }
+            Tool::MergeWord => {
+                need(self.files.len() >= 2, t!("Add two Word documents at least."))?;
+                need(self.office[0], t!("This needs Microsoft Word on this PC."))?;
+                Ok(Task::MergeWord { files: self.files.clone(), page_breaks: self.page_breaks, note })
+            }
+            Tool::MergeSheets => {
+                need(self.files.len() >= 2, t!("Add two spreadsheets at least."))?;
+                let how = if self.sheets_append {
+                    rf_tools::sheets::Merge::Append { source: self.sheets_source.then(|| t!("From file").to_string()) }
+                } else {
+                    rf_tools::sheets::Merge::Sheets
+                };
+                Ok(Task::MergeSheets { files: self.files.clone(), how, note })
+            }
+        }
+    }
+
+    /// Why an Office tool cannot run here (the program it needs is not installed), for these files when there are some.
+    fn missing_office(&self, tool: Tool) -> Option<&'static str> {
+        match tool {
+            Tool::PdfToWord | Tool::MergeWord => (!self.office[0]).then(|| t!("This needs Microsoft Word on this PC.")),
+            Tool::OfficeToPdf => {
+                if !self.office.iter().any(|x| *x) {
+                    return Some(t!("This needs Microsoft Office on this PC."));
+                }
+                self.files.iter().find_map(|f| match rf_tools::kind_of(f) {
+                    Some(rf_tools::Kind::Word) if !self.office[0] => Some(t!("Word files need Microsoft Word on this PC.")),
+                    Some(rf_tools::Kind::Sheet) if !self.office[1] => Some(t!("Excel files need Microsoft Excel on this PC.")),
+                    Some(rf_tools::Kind::Slides) if !self.office[2] => Some(t!("PowerPoint files need Microsoft PowerPoint on this PC.")),
+                    _ => None,
+                })
+            }
+            _ => None,
         }
     }
 
@@ -694,12 +780,13 @@ impl ToolsWindow {
         };
         let mut col = v_flex().w(px(220.)).h_full().p(px(10.)).gap(px(2.)).border_r_1().border_color(p.border);
         col = col.child(item(("tools-home", 0), L::LayoutDashboard, t!("All tools"), self.tool.is_none(), cx, None));
-        for g in [Group::Pdf, Group::Convert, Group::Image] {
+        for g in GROUPS {
             col = col.child(div().pt(px(12.)).pb(px(4.)).px(px(10.)).text_size(px(11.)).text_color(p.text_tertiary).child(group_name(g).to_uppercase()));
             for (i, t) in Tool::ALL.into_iter().filter(|t| t.group() == g).enumerate() {
                 let id = match g {
                     Group::Pdf => ("tools-pdf", i),
                     Group::Convert => ("tools-conv", i),
+                    Group::Office => ("tools-office", i),
                     Group::Image => ("tools-img", i),
                 };
                 col = col.child(item(id, icon(t), name(t), self.tool == Some(t), cx, Some(t)));
@@ -759,13 +846,15 @@ impl ToolsWindow {
         let fits = Tool::for_files(&self.files);
         let mut col = v_flex().gap(px(16.)).child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(t!("Tools")));
         col = col.child(self.drop_zone(p, cx));
-        for g in [Group::Pdf, Group::Convert, Group::Image] {
+        for g in GROUPS {
             let mut row = h_flex().flex_wrap().gap(px(10.));
             for (i, t) in Tool::ALL.into_iter().filter(|t| t.group() == g).enumerate() {
-                let dim = !self.files.is_empty() && !fits.contains(&t);
+                let no_office = self.missing_office(t);
+                let dim = !self.files.is_empty() && !fits.contains(&t) || no_office.is_some();
                 let id = match g {
                     Group::Pdf => ("tools-card-pdf", i),
                     Group::Convert => ("tools-card-conv", i),
+                    Group::Office => ("tools-card-office", i),
                     Group::Image => ("tools-card-img", i),
                 };
                 row = row.child(
@@ -781,7 +870,7 @@ impl ToolsWindow {
                         .when(!dim, |d| d.cursor_pointer().hover(|s| s.bg(p.hover)))
                         .child(Icon::new(icon(t)).size(px(22.)).text_color(p.accent))
                         .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(name(t)))
-                        .child(div().text_size(px(12.)).text_color(p.text_secondary).child(about(t)))
+                        .child(div().text_size(px(12.)).text_color(p.text_secondary).child(no_office.unwrap_or(about(t))))
                         .when(!dim, |d| {
                             d.on_mouse_down(
                                 MouseButton::Left,
@@ -934,6 +1023,33 @@ impl ToolsWindow {
                         ),
                     ))
                     .child(option_row(p, t!("Quality"), segmented("tools-img-q", p, self.img_quality, vec![(90, t!("Best").to_string()), (80, t!("Good").to_string()), (60, t!("Small").to_string())], |w, v| w.img_quality = v, cx)));
+            }
+            Tool::MergeWord => {
+                col = col.child(option_row(
+                    p,
+                    t!("Each document"),
+                    segmented("tools-word-break", p, self.page_breaks, vec![(true, t!("From a new page").to_string()), (false, t!("Right after the last").to_string())], |w, v| w.page_breaks = v, cx),
+                ));
+            }
+            Tool::MergeSheets => {
+                col = col.child(option_row(
+                    p,
+                    t!("Put together"),
+                    segmented("tools-sheets-how", p, self.sheets_append, vec![(true, t!("Rows in one sheet").to_string()), (false, t!("A sheet each").to_string())], |w, v| w.sheets_append = v, cx),
+                ));
+                if self.sheets_append {
+                    col = col
+                        .child(option_row(
+                            p,
+                            t!("File name column"),
+                            segmented("tools-sheets-src", p, self.sheets_source, vec![(true, t!("Add").to_string()), (false, t!("None").to_string())], |w, v| w.sheets_source = v, cx),
+                        ))
+                        .child(div().text_size(px(12.)).text_color(p.text_secondary).child(t!("Columns are matched by the heading in their first row, whatever their order in each file.")));
+                }
+            }
+            Tool::OfficeToPdf | Tool::PdfToWord if self.missing_office(tool).is_some() => {}
+            Tool::OfficeToPdf | Tool::PdfToWord => {
+                col = col.child(div().text_size(px(12.)).text_color(p.text_secondary).child(t!("Office opens the files hidden, read-only and with their macros off; a file that wants a password is skipped with an error.")));
             }
             Tool::ImageText if self.reads_vi == Some(false) => {
                 col = col.child(

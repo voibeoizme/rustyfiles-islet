@@ -2,6 +2,19 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.10.2 (05/12/2026), trên rustyfiles 1.1.0
+
+Công cụ văn phòng, đợt 7c (Word và Excel, dùng Office có sẵn trên máy):
+- Nhóm "Word và Excel" mới trong cửa sổ Công cụ.
+- Word, Excel, PowerPoint sang PDF: chọn nhiều file lẫn lộn, mỗi file ra một PDF cạnh file gốc. Bảng tính xuất mọi sheet, bản trình chiếu xuất mọi slide.
+- PDF sang Word: Word dựng lại chữ, bảng và hình thành file .docx sửa được.
+- Gộp tài liệu Word: hai file trở lên thành một, chọn mỗi file sang trang mới hoặc nối liền.
+- Gộp bảng tính (Excel, CSV, ODS): nối hàng vào một sheet, ghép cột theo tiêu đề dù thứ tự cột khác nhau, có cột "Từ file" cho biết hàng đến từ file nào; hoặc mỗi file một sheet. Phần này không cần mở Excel.
+- Office được mở ẩn, chỉ đọc, tắt macro, không hiện hộp thoại. Nếu ông đang mở Word/Excel/PowerPoint làm việc, Islet chỉ đóng file nó mở, không tắt chương trình của ông.
+- File có mật khẩu sẽ báo lỗi thay vì treo chờ hỏi mật khẩu.
+- Máy không có Office thì các công cụ cần Office mờ đi và ghi rõ cần cài gì.
+- Chuột phải "Công cụ Islet…" và kéo thả lên đảo giờ nhận cả file Word, Excel, PowerPoint.
+
 ## Islet 0.10.1 (05/12/2026), trên rustyfiles 1.1.0
 
 Công cụ văn phòng, đợt 7b (ảnh, lấy chữ, vẽ và ký lên PDF):

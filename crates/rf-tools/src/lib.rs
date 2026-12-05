@@ -3,6 +3,8 @@
 //!
 //! - [`pdf`]: merge, split, arrange pages (order, turn, remove), compress, pictures to PDF (lopdf + image, pure Rust).
 //! - [`render`]: a PDF's pages as pictures, through Windows' own PDF engine (Windows only).
+//! - [`sheets`]: spreadsheets and CSV put together (calamine + rust_xlsxwriter, pure Rust).
+//! - Office documents to PDF, PDF to Word, Word documents put together: Microsoft Office on this PC does it (`rf_win::office`).
 //!
 //! The work runs on a worker thread: [`run`] takes a [`Task`], reports how far it is, and stops early when asked.
 
@@ -10,6 +12,7 @@ pub mod images;
 pub mod pdf;
 #[cfg(windows)]
 pub mod render;
+pub mod sheets;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,6 +33,14 @@ pub enum Tool {
     ShrinkImage,
     /// Text from pictures (Windows' recognizer).
     ImageText,
+    /// Word, Excel and PowerPoint files as PDF (Office).
+    OfficeToPdf,
+    /// A PDF as a Word document (Word).
+    PdfToWord,
+    /// Word documents one after another (Word).
+    MergeWord,
+    /// Spreadsheets and CSV in one workbook.
+    MergeSheets,
 }
 
 /// The groups the tools are shown in.
@@ -37,12 +48,13 @@ pub enum Tool {
 pub enum Group {
     Pdf,
     Convert,
+    Office,
     Image,
 }
 
 impl Tool {
     /// Every tool, in the order of the Tools window.
-    pub const ALL: [Tool; 11] = [
+    pub const ALL: [Tool; 15] = [
         Tool::ViewPdf,
         Tool::ArrangePdf,
         Tool::DrawPdf,
@@ -51,6 +63,10 @@ impl Tool {
         Tool::CompressPdf,
         Tool::ImagesToPdf,
         Tool::PdfToImages,
+        Tool::OfficeToPdf,
+        Tool::PdfToWord,
+        Tool::MergeWord,
+        Tool::MergeSheets,
         Tool::ConvertImage,
         Tool::ShrinkImage,
         Tool::ImageText,
@@ -60,6 +76,7 @@ impl Tool {
         match self {
             Tool::ViewPdf | Tool::ArrangePdf | Tool::DrawPdf | Tool::MergePdf | Tool::SplitPdf | Tool::CompressPdf => Group::Pdf,
             Tool::ImagesToPdf | Tool::PdfToImages => Group::Convert,
+            Tool::OfficeToPdf | Tool::PdfToWord | Tool::MergeWord | Tool::MergeSheets => Group::Office,
             Tool::ConvertImage | Tool::ShrinkImage | Tool::ImageText => Group::Image,
         }
     }
@@ -78,6 +95,10 @@ impl Tool {
             Tool::ConvertImage => "convert-image",
             Tool::ShrinkImage => "shrink-image",
             Tool::ImageText => "image-text",
+            Tool::OfficeToPdf => "office-to-pdf",
+            Tool::PdfToWord => "pdf-to-word",
+            Tool::MergeWord => "merge-word",
+            Tool::MergeSheets => "merge-sheets",
         }
     }
 
@@ -93,6 +114,10 @@ impl Tool {
             Tool::CompressPdf => all(Kind::Pdf),
             Tool::MergePdf => files.len() >= 2 && all(Kind::Pdf),
             Tool::ImagesToPdf | Tool::ConvertImage | Tool::ShrinkImage | Tool::ImageText => all(Kind::Image),
+            Tool::OfficeToPdf => !files.is_empty() && files.iter().all(|f| matches!(kind_of(f), Some(Kind::Word | Kind::Sheet | Kind::Slides))),
+            Tool::PdfToWord => all(Kind::Pdf),
+            Tool::MergeWord => files.len() >= 2 && all(Kind::Word),
+            Tool::MergeSheets => files.len() >= 2 && all(Kind::Sheet),
         }
     }
 
@@ -105,13 +130,41 @@ impl Tool {
     pub fn accepts(self) -> Kind {
         match self {
             Tool::ImagesToPdf | Tool::ConvertImage | Tool::ShrinkImage | Tool::ImageText => Kind::Image,
+            Tool::OfficeToPdf => Kind::Office,
+            Tool::MergeWord => Kind::Word,
+            Tool::MergeSheets => Kind::Sheet,
             _ => Kind::Pdf,
         }
     }
 
     /// Whether the tool takes more than one file.
     pub fn many(self) -> bool {
-        matches!(self, Tool::MergePdf | Tool::CompressPdf | Tool::ImagesToPdf | Tool::ConvertImage | Tool::ShrinkImage | Tool::ImageText)
+        matches!(
+            self,
+            Tool::MergePdf
+                | Tool::CompressPdf
+                | Tool::ImagesToPdf
+                | Tool::ConvertImage
+                | Tool::ShrinkImage
+                | Tool::ImageText
+                | Tool::OfficeToPdf
+                | Tool::PdfToWord
+                | Tool::MergeWord
+                | Tool::MergeSheets
+        )
+    }
+
+    /// Whether the tool takes this file (by its kind; how many files it needs aside).
+    pub fn takes(self, file: &Path) -> bool {
+        match (self.accepts(), kind_of(file)) {
+            (Kind::Office, Some(k)) => matches!(k, Kind::Word | Kind::Sheet | Kind::Slides),
+            (want, got) => got == Some(want),
+        }
+    }
+
+    /// The Office programs the tool needs (none: it works without Office).
+    pub fn needs_office(self) -> bool {
+        matches!(self, Tool::OfficeToPdf | Tool::PdfToWord | Tool::MergeWord)
     }
 }
 
@@ -120,7 +173,19 @@ impl Tool {
 pub enum Kind {
     Pdf,
     Image,
+    /// Word documents.
+    Word,
+    /// Spreadsheets and CSV.
+    Sheet,
+    /// Presentations.
+    Slides,
+    /// Any of the three (only what a "Choose files" dialog shows; no file is of this kind).
+    Office,
 }
+
+pub const WORD_EXTS: [&str; 6] = ["doc", "docx", "docm", "rtf", "odt", "dotx"];
+pub const SHEET_EXTS: [&str; 7] = ["xlsx", "xlsm", "xlsb", "xls", "ods", "csv", "tsv"];
+pub const SLIDES_EXTS: [&str; 5] = ["ppt", "pptx", "pptm", "odp", "ppsx"];
 
 /// The pictures a tool reads (the `image` crate's formats this build has).
 /// (HEIC, HEIF and AVIF are read through Windows' own decoders.)
@@ -132,6 +197,12 @@ pub fn kind_of(path: &Path) -> Option<Kind> {
         Some(Kind::Pdf)
     } else if IMAGE_EXTS.contains(&ext.as_str()) {
         Some(Kind::Image)
+    } else if WORD_EXTS.contains(&ext.as_str()) {
+        Some(Kind::Word)
+    } else if SHEET_EXTS.contains(&ext.as_str()) {
+        Some(Kind::Sheet)
+    } else if SLIDES_EXTS.contains(&ext.as_str()) {
+        Some(Kind::Slides)
     } else {
         None
     }
@@ -221,6 +292,12 @@ pub enum Task {
     ShrinkImage { files: Vec<PathBuf>, size: images::Size, quality: u8, note: String },
     /// The text of each picture into `<name> (<note>).txt`.
     ImageText { files: Vec<PathBuf>, note: String },
+    /// Each file as `<name>.pdf` beside it.
+    OfficeToPdf { files: Vec<PathBuf> },
+    /// Each PDF as `<name>.docx` beside it.
+    PdfToWord { files: Vec<PathBuf> },
+    MergeWord { files: Vec<PathBuf>, page_breaks: bool, note: String },
+    MergeSheets { files: Vec<PathBuf>, how: sheets::Merge, note: String },
 }
 
 /// A picture format to write.
@@ -318,6 +395,109 @@ pub fn run(task: &Task, progress: &Progress) -> Result<Vec<PathBuf>, ToolError> 
         }
         #[cfg(not(windows))]
         Task::ImageText { .. } => Err(ToolError::Other("needs Windows".into())),
+        #[cfg(windows)]
+        Task::OfficeToPdf { files } => office::to_pdf(files, progress),
+        #[cfg(windows)]
+        Task::PdfToWord { files } => office::pdf_to_word(files, progress),
+        #[cfg(windows)]
+        Task::MergeWord { files, page_breaks, note } => {
+            let first = files.first().ok_or_else(|| ToolError::Other("no files".into()))?;
+            let out = output_path(first, note, "docx");
+            office::merge_word(files, *page_breaks, &out, progress)?;
+            Ok(vec![out])
+        }
+        #[cfg(not(windows))]
+        Task::OfficeToPdf { .. } | Task::PdfToWord { .. } | Task::MergeWord { .. } => Err(ToolError::Other("needs Microsoft Office".into())),
+        Task::MergeSheets { files, how, note } => {
+            let first = files.first().ok_or_else(|| ToolError::Other("no files".into()))?;
+            let out = output_path(first, note, "xlsx");
+            sheets::merge(files, how, &out, progress)?;
+            Ok(vec![out])
+        }
+    }
+}
+
+/// The Office work, one Office program started for all the files it opens.
+#[cfg(windows)]
+mod office {
+    use std::path::{Path, PathBuf};
+
+    use rf_win::office::{App, Session};
+
+    use crate::{Kind, Progress, ToolError, kind_of, output_path};
+
+    fn err(file: &Path, e: anyhow::Error) -> ToolError {
+        let text = format!("{e:#}");
+        if text.to_ascii_lowercase().contains("password") || text.contains("mật khẩu") {
+            ToolError::Password(file.to_path_buf())
+        } else {
+            ToolError::Unreadable(file.to_path_buf(), text)
+        }
+    }
+
+    fn start(app: App) -> Result<Session, ToolError> {
+        Session::start(app).map_err(|e| ToolError::Other(format!("{e:#}")))
+    }
+
+    fn app_of(f: &Path) -> App {
+        match kind_of(f) {
+            Some(Kind::Sheet) => App::Excel,
+            Some(Kind::Slides) => App::PowerPoint,
+            _ => App::Word,
+        }
+    }
+
+    pub fn to_pdf(files: &[PathBuf], p: &Progress) -> Result<Vec<PathBuf>, ToolError> {
+        let mut made = Vec::new();
+        // one program at a time, its files together, but the results in the order given
+        let mut order: Vec<(usize, &PathBuf)> = files.iter().enumerate().collect();
+        order.sort_by_key(|(_, f)| app_of(f) as u8);
+        let mut outs: Vec<Option<PathBuf>> = vec![None; files.len()];
+        let mut session: Option<Session> = None;
+        for (done, (i, f)) in order.into_iter().enumerate() {
+            p.step(done, files.len())?;
+            let app = app_of(f);
+            if session.as_ref().map(Session::app) != Some(app) {
+                // the last program quits before the next one starts
+                drop(session.take());
+                session = Some(start(app)?);
+            }
+            let out = output_path(f, "", "pdf");
+            session.as_ref().unwrap().to_pdf(f, &out).map_err(|e| err(f, e))?;
+            outs[i] = Some(out);
+        }
+        drop(session);
+        made.extend(outs.into_iter().flatten());
+        p.step(1, 1)?;
+        Ok(made)
+    }
+
+    pub fn pdf_to_word(files: &[PathBuf], p: &Progress) -> Result<Vec<PathBuf>, ToolError> {
+        let word = start(App::Word)?;
+        let mut made = Vec::new();
+        for (i, f) in files.iter().enumerate() {
+            p.step(i, files.len())?;
+            let out = output_path(f, "", "docx");
+            word.pdf_to_word(f, &out).map_err(|e| err(f, e))?;
+            made.push(out);
+        }
+        p.step(1, 1)?;
+        Ok(made)
+    }
+
+    pub fn merge_word(files: &[PathBuf], page_breaks: bool, out: &Path, p: &Progress) -> Result<(), ToolError> {
+        let word = start(App::Word)?;
+        let mut stopped = false;
+        let done = word.merge_word(files, page_breaks, out, &mut |i| {
+            stopped = p.step(i, files.len()).is_err();
+            !stopped
+        });
+        if stopped {
+            let _ = std::fs::remove_file(out);
+            return Err(ToolError::Cancelled);
+        }
+        done.map_err(|e| ToolError::Other(format!("{e:#}")))?;
+        p.step(1, 1)
     }
 }
 
@@ -367,11 +547,18 @@ mod tests {
 
     #[test]
     fn tools_take_the_files_they_are_for() {
-        assert_eq!(Tool::for_files(&pb(&["a.pdf"])), vec![Tool::ViewPdf, Tool::ArrangePdf, Tool::DrawPdf, Tool::SplitPdf, Tool::CompressPdf, Tool::PdfToImages]);
-        assert_eq!(Tool::for_files(&pb(&["a.pdf", "b.PDF"])), vec![Tool::MergePdf, Tool::CompressPdf]);
+        assert_eq!(
+            Tool::for_files(&pb(&["a.pdf"])),
+            vec![Tool::ViewPdf, Tool::ArrangePdf, Tool::DrawPdf, Tool::SplitPdf, Tool::CompressPdf, Tool::PdfToImages, Tool::PdfToWord]
+        );
+        assert_eq!(Tool::for_files(&pb(&["a.pdf", "b.PDF"])), vec![Tool::MergePdf, Tool::CompressPdf, Tool::PdfToWord]);
+        assert_eq!(Tool::for_files(&pb(&["a.docx", "b.doc"])), vec![Tool::OfficeToPdf, Tool::MergeWord]);
+        assert_eq!(Tool::for_files(&pb(&["a.xlsx", "b.csv"])), vec![Tool::OfficeToPdf, Tool::MergeSheets]);
+        assert_eq!(Tool::for_files(&pb(&["a.pptx", "b.xlsx", "c.docx"])), vec![Tool::OfficeToPdf]);
         assert_eq!(Tool::for_files(&pb(&["a.jpg", "b.png"])), vec![Tool::ImagesToPdf, Tool::ConvertImage, Tool::ShrinkImage, Tool::ImageText]);
         assert!(Tool::for_files(&pb(&["a.pdf", "b.png"])).is_empty());
-        assert!(Tool::for_files(&pb(&["a.docx"])).is_empty());
+        assert_eq!(Tool::for_files(&pb(&["a.docx"])), vec![Tool::OfficeToPdf]);
+        assert!(Tool::for_files(&pb(&["a.zip"])).is_empty());
         assert!(Tool::for_files(&[]).is_empty());
         for t in Tool::ALL {
             assert_eq!(Tool::from_id(t.id()), Some(t));

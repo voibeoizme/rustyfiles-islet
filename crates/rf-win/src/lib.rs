@@ -61,6 +61,7 @@ pub mod keys;
 pub mod explorer_catch;
 pub mod look;
 pub mod ocr;
+pub mod office;
 pub mod listing;
 pub mod localized;
 pub mod mft;
