@@ -240,21 +240,15 @@ fn battery_icon(percent: Option<u8>, charging: bool) -> L {
     }
 }
 
-/// The clock card: the time and date with the weather; the timer (quick lengths, start / pause, clear); the stopwatch; the batteries
-/// (this PC, connected Bluetooth devices).
+/// Time and date, timer, stopwatch and alarms.
 fn clock_card(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island>) -> Div {
     let k = me.k;
     let pad = 20. * k;
     let iw = size.w - 2. * pad;
     let line = |s: f32| div().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(s * k));
-    let mut top = h_flex().w(px(iw)).items_center().justify_between().child(
-        v_flex()
-            .child(line(38.).font_weight(gpui::FontWeight::SEMIBOLD).child(me.time.clone()))
-            .child(line(13.).text_color(look.dim).child(me.date.clone())),
-    );
-    if let Some(w) = me.weather.filter(|_| me.s.rest_weather) {
-        top = top.child(h_flex().gap(px(6. * k)).items_center().child(Icon::new(weather_icon(w.code, w.is_day)).size(px(26. * k))).child(line(22.).child(w.text())));
-    }
+    let top = v_flex()
+        .child(line(38.).font_weight(gpui::FontWeight::SEMIBOLD).child(me.time.clone()))
+        .child(line(13.).text_color(look.dim).child(me.date.clone()));
     let b = 28. * k;
     let label = |s: &'static str| line(12.).w(px(78. * k)).text_color(look.dim).child(s);
     // the timer: what is left (or the quick lengths when none is set), start / pause, clear
@@ -293,32 +287,6 @@ fn clock_card(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Is
         .child(button("islet-watch-go", if me.stopwatch.running() { L::Pause } else { L::Play }, b, true, look, cx, |me, cx| me.stopwatch_toggle(cx)))
         .child(button("islet-watch-x", L::TimerReset, b, me.stopwatch.is_used(), look, cx, |me, cx| me.stopwatch_clear(cx)));
     let alarms = alarm_row(me, iw, b, look, cx);
-    // the batteries: this PC, then the connected Bluetooth devices that tell theirs
-    let mut batteries = h_flex().w(px(iw)).h(px(24. * k)).items_center().gap(px(14. * k)).text_size(px(12. * k)).text_color(look.dim).overflow_hidden();
-    if me.battery.present {
-        let pc = me.battery.percent.map_or("–".to_string(), |p| format!("{p}%"));
-        batteries = batteries.child(
-            h_flex()
-                .gap(px(4. * k))
-                .items_center()
-                .flex_shrink_0()
-                .child(Icon::new(battery_icon(me.battery.percent, me.battery.charging)).size(px(16. * k)))
-                .child(format!("{} {pc}", t!("This PC"))),
-        );
-    }
-    if me.s.device_batteries {
-        for (name, p) in me.bt_batteries.iter().take(3) {
-            batteries = batteries.child(
-                h_flex()
-                    .gap(px(4. * k))
-                    .items_center()
-                    .min_w_0()
-                    .child(Icon::new(L::Bluetooth).size(px(14. * k)))
-                    .child(div().max_w(px(110. * k)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(name.clone()))
-                    .child(format!("{p}%")),
-            );
-        }
-    }
     v_flex()
         .w(px(size.w))
         .h(px(size.h))
@@ -327,7 +295,35 @@ fn clock_card(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Is
         .justify_between()
         .child(top)
         .child(v_flex().child(timer).child(watch).child(alarms))
-        .child(batteries)
+}
+
+fn batteries_tab(me: &Island, size: Size, look: Look) -> Div {
+    let k = me.k;
+    if !me.battery.present && (!me.s.device_batteries || me.bt_batteries.is_empty()) {
+        return quiet(k, size.w, size.h, look, t!("No battery information available."));
+    }
+
+    let row = |icon: L, name: String, percent: Option<u8>| {
+        h_flex()
+            .h(px(32. * k))
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(8. * k))
+            .text_size(px(14. * k))
+            .child(Icon::new(icon).size(px(17. * k)).text_color(look.dim))
+            .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().child(name))
+            .child(div().flex_shrink_0().font_weight(gpui::FontWeight::SEMIBOLD).child(percent.map_or_else(|| "–".to_string(), |p| format!("{p}%"))))
+    };
+    let mut list = v_flex().id("islet-batteries").size_full().overflow_y_scroll().gap(px(3. * k));
+    if me.battery.present {
+        list = list.child(row(battery_icon(me.battery.percent, me.battery.charging), t!("This PC").to_string(), me.battery.percent));
+    }
+    if me.s.device_batteries {
+        for (name, percent) in &me.bt_batteries {
+            list = list.child(row(L::Bluetooth, name.clone(), Some(*percent)));
+        }
+    }
+    v_flex().w(px(size.w)).h(px(size.h)).px(px(shape::HOME_PAD * k)).py(px(12. * k)).child(list)
 }
 
 /// The hour or the minutes of the alarm being set: − / + (`by` minutes) round it, the wheel moves it an hour or a minute.
@@ -520,6 +516,7 @@ fn hub(me: &Island, tab: Tab, size: Size, look: Look, now: u64, window: &mut Win
     let inner = match tab {
         Tab::Home => home_tab(me, body, look, now, window, cx),
         Tab::Clock => clock_card(me, body, look, now, cx),
+        Tab::Batteries => batteries_tab(me, body, look),
         Tab::Clipboard => clipboard_tab(me, body, look, cx),
         Tab::Notes => notes_tab(me, body, look, cx),
     };
@@ -538,6 +535,7 @@ fn header(me: &Island, width: f32, look: Look, cx: &mut Context<Island>) -> Div 
         (Tab::Clipboard, t!("Clipboard"), L::ClipboardList),
         (Tab::Notes, t!("Notes"), L::StickyNote),
         (Tab::Clock, t!("Clock"), L::AlarmClock),
+        (Tab::Batteries, t!("Device batteries"), L::Battery),
     ];
     for (i, (tab, label, icon)) in list.into_iter().enumerate() {
         let on = me.tab == tab;
@@ -895,16 +893,16 @@ fn weather_body(me: &Island, w: f32, h: f32, look: Look, cx: &mut Context<Island
     let tile = |label: &'static str, value: String| {
         v_flex()
             .w(px(tile_w))
-            .gap(px(2. * k))
-            .child(div().text_size(px(12. * k)).text_color(look.dim).child(label))
-            .child(div().text_size(px(17. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(look.text).whitespace_nowrap().child(value))
+            .gap(px(1. * k))
+            .child(div().text_size(px(11. * k)).text_color(look.dim).child(label))
+            .child(div().text_size(px(14. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(look.text).whitespace_nowrap().child(value))
     };
     let dash = || "–".to_string();
     let range = more.days.first().map(|d| format!("{} / {}", rf_win::weather::temperature_text(d.min_c), rf_win::weather::temperature_text(d.max_c))).unwrap_or_else(dash);
     let humidity = more.humidity.map(|h| format!("{h}%")).unwrap_or_else(dash);
     let wind = more.wind_kmh.map(|v| format!("{} km/h", v.round() as i32)).unwrap_or_else(dash);
-    let tiles = h_flex().w(px(w)).pt(px(10. * k)).border_t_1().border_color(alpha(look.text, 0.10)).child(tile(t!("Range"), range)).child(tile(t!("Humidity"), humidity)).child(tile(t!("Wind"), wind));
-    v_flex().w(px(w)).h(px(h)).gap(px(10. * k)).child(top).when(!more.days.is_empty(), |d| d.child(days)).child(div().flex_1()).child(tiles)
+    let tiles = h_flex().w(px(w)).pt(px(6. * k)).border_t_1().border_color(alpha(look.text, 0.10)).child(tile(t!("Range"), range)).child(tile(t!("Humidity"), humidity)).child(tile(t!("Wind"), wind));
+    v_flex().w(px(w)).h(px(h)).pb(px(4. * k)).gap(px(6. * k)).child(top).when(!more.days.is_empty(), |d| d.child(days)).child(div().flex_1()).child(tiles)
 }
 
 /// A small icon button in a row.

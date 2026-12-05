@@ -2926,5 +2926,8 @@
  "6afc79f8": "Mỗi file một sheet",
  "e62fdb4c": "Cột tên file",
  "2d59a371": "Cột được ghép theo tiêu đề ở hàng đầu, dù thứ tự cột trong mỗi file khác nhau.",
- "a05cf443": "Office mở file ở chế độ ẩn, chỉ đọc và tắt macro; file có mật khẩu sẽ báo lỗi thay vì hỏi."
+ "a05cf443": "Office mở file ở chế độ ẩn, chỉ đọc và tắt macro; file có mật khẩu sẽ báo lỗi thay vì hỏi.",
+ "95ebf3a2": "Pin thiết bị",
+ "93c52aa0": "Chưa có thông tin pin.",
+ "7d9558ea": "Tab Pin thiết bị hiển thị mức pin. Cảnh báo pin yếu xuất hiện khi pin còn 15%."
 }

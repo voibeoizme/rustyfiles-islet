@@ -58,7 +58,7 @@ pub const PLAYER: Size = Size::new(420.0, 184.0, 34.0);
 /// The second click while music plays: the big island (lyrics).
 pub const BIG: Size = Size::new(HUB_W, HEAD_H + 256.0, 38.0);
 /// The width of the clock card and the big island off the Home tab: the row of tabs and buttons fits it at the same size as on Home.
-pub const HUB_W: f32 = 540.0;
+pub const HUB_W: f32 = 574.0;
 /// The row of tabs and buttons at the top of the clock card, the big island and Home: the same on every tab (its padding above and
 /// below, and the row).
 pub const HEAD_H: f32 = HEAD_TOP + HEAD_ROW + 14.0;

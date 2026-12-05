@@ -126,6 +126,7 @@ pub(super) enum Tab {
     /// Islet's "Trang chủ": the music card, the weather and the lyrics, the app shortcuts.
     Home,
     Clock,
+    Batteries,
     Clipboard,
     Notes,
 }
