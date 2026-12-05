@@ -39,6 +39,8 @@ pub const REC_PILL: Size = Size::new(200.0, 36.0, 18.0);
 pub const REC_CARD: Size = Size::new(380.0, 96.0, 34.0);
 pub const REC_SETUP: Size = Size::new(440.0, 214.0, 34.0);
 pub const SHOT: Size = Size::new(450.0, 76.0, 34.0);
+/// The first click on a running timer's or stopwatch's pill: Islet's small clock card.
+pub const CLOCK_MINI: Size = Size::new(340.0, 84.0, 34.0);
 /// The pill while a download runs: the file, its bar, the percent and the size.
 pub const DOWNLOAD_PILL: Size = Size::new(360.0, 36.0, 18.0);
 /// The downloads' card: a head, then a row a download (at most [`DOWNLOAD_ROWS`] shown).
@@ -155,6 +157,25 @@ pub fn clamp_offset(offset: i32, mon_w: i32, window_w: i32) -> i32 {
     offset.clamp(-max, max)
 }
 
+/// Between the island and the edge of the screen at least (logical px).
+pub const EDGE: f32 = 10.0;
+
+/// How far the island must move sideways (device px) so that a shape `shape_w` wide (device px) at `offset` from the monitor's middle
+/// stays on a monitor `mon_w` wide, `edge` from its sides: a pill left near the edge slides in as it opens (Islet's), and back.
+pub fn slide_in(offset: i32, mon_w: i32, shape_w: i32, edge: i32) -> i32 {
+    clamp_offset(offset, mon_w, shape_w + 2 * edge) - offset
+}
+
+/// The bubbles flowing into the island as it is dragged (`m` 0: beside it, 1: in it): how big they are then (a share of their size).
+pub fn drop_scale(m: f32) -> f32 {
+    1.0 - 0.6 * ease_out_cubic(m.clamp(0.0, 1.0))
+}
+
+/// Where a bubble's middle (`x`) goes as it flows into the island at `m`: to `into`, the middle of the pill's round end beside it.
+pub fn drop_x(x: f32, into: f32, m: f32) -> f32 {
+    x + (into - x) * ease_out_cubic(m.clamp(0.0, 1.0))
+}
+
 /// Where a drag that ends at `offset` (device px) leaves the island: back in the middle when it is near it.
 pub fn snapped(offset: i32, dev: f32) -> i32 {
     if (offset.abs() as f32) < SNAP * dev { 0 } else { offset }
@@ -268,6 +289,15 @@ mod tests {
         assert_eq!(window_left(0, 1920, 400, 0), 760);
         assert_eq!(clamp_offset(5000, 1920, 400), 760);
         assert_eq!(clamp_offset(-5000, 1920, 400), -760);
+        // a 200 px pill 800 px right of the middle of a 1920 px screen fits; a 460 px card there slides 80 px in (10 px from the edge)
+        assert_eq!(slide_in(800, 1920, 200, 10), 0);
+        assert_eq!(slide_in(800, 1920, 460, 10), -80);
+        assert_eq!(slide_in(-800, 1920, 460, 10), 80);
+        assert_eq!(slide_in(0, 1920, 460, 10), 0);
+        assert_eq!(drop_scale(0.0), 1.0);
+        assert!((drop_scale(1.0) - 0.4).abs() < 1e-6);
+        assert_eq!(drop_x(100.0, 50.0, 1.0), 50.0);
+        assert_eq!(drop_x(100.0, 50.0, 0.0), 100.0);
         assert_eq!(snapped(30, 1.0), 0);
         assert_eq!(snapped(-30, 1.5), 0);
         assert_eq!(snapped(300, 1.0), 300);

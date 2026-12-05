@@ -142,6 +142,7 @@ fn content(me: &mut Island, view: View, f: Size, g: [f32; 4], a: f32, current: b
         View::Downloads => downloads_card(me, size, look, now, window, cx),
         View::RecordSetup => record_setup(me, size, look, cx),
         View::Recording => recording_card(me, size, look, now, cx),
+        View::ClockMini => clock_mini(me, size, look, now, window, cx),
         View::Player => {
             let pad = 18. * k;
             if current {
@@ -1295,6 +1296,37 @@ fn recording_card(me: &Island, size: Size, look: Look, now: u64, cx: &mut Contex
         row = row.child(round("islet-rec-mic", if muted { L::MicOff } else { L::Mic }, look.hover, if muted { rec_red() } else { look.text }, b, cx, |me, cx| me.record_mute(cx)));
     }
     row.child(round("islet-rec-stop", L::Square, rec_red(), gpui::white(), b, cx, |me, cx| me.record_stop(cx)))
+}
+
+/// Islet's small clock card: the running timer's or stopwatch's time large, pause / go on, X.
+fn clock_mini(me: &Island, size: Size, look: Look, now: u64, window: &mut Window, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let b = 44. * k;
+    let (icon, time, running, label) = match me.main_act() {
+        Some(Act::Stopwatch) => {
+            if me.stopwatch.running() {
+                // (tenths)
+                window.request_animation_frame();
+            }
+            (L::Watch, clock::stopwatch_text(me.stopwatch.shown(now)), me.stopwatch.running(), t!("Stopwatch"))
+        }
+        _ => (L::Timer, clock::countdown_text(me.timer.left(now)), me.timer.running(), t!("Timer")),
+    };
+    h_flex()
+        .w(px(size.w))
+        .h(px(size.h))
+        .px(px(22. * k))
+        .gap(px(12. * k))
+        .items_center()
+        .child(Icon::new(icon).size(px(22. * k)).text_color(look.effect))
+        .child(
+            v_flex()
+                .child(div().text_size(px(28. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().child(time))
+                .child(div().text_size(px(12. * k)).text_color(look.dim).child(if running { label.to_string() } else { t!("Paused").to_string() })),
+        )
+        .child(div().flex_1())
+        .child(round("islet-mini-toggle", if running { L::Pause } else { L::Play }, look.effect, gpui::white(), b, cx, |me, cx| me.clock_mini_toggle(cx)))
+        .child(round("islet-mini-close", L::X, look.hover, look.text, b, cx, |me, cx| me.clock_mini_close(cx)))
 }
 
 /// Before recording: what (a part, the whole screen), how many frames, the sound and the pointer; Cancel, Start.

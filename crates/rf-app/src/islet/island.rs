@@ -81,6 +81,9 @@ pub(super) enum View {
     RecordSetup,
     /// A recording under way: its time, pause, the microphone, stop.
     Recording,
+    /// The first click on a running timer's or stopwatch's pill (Islet's small clock card): the time large, pause / go on, X. A
+    /// second click opens the clock card.
+    ClockMini,
 }
 
 /// How the next recording is made (from Settings › Islet, changed on the setup card for this island's life).
@@ -198,8 +201,16 @@ pub struct Island {
     /// Settings › Islet › Size as a factor.
     pub(super) k: f32,
     pub(super) s: IsletSettings,
-    /// The island's offset from the middle of the monitor (device px), moved by a drag.
+    /// The island's offset from the middle of the monitor (device px), moved by a drag: where the pill is.
     offset: i32,
+    /// How far the island has slid in from there (device px) so that an open card near the screen's edge is all on it: from, to (with
+    /// the move of the shape, `since`) and now.
+    slide_from: i32,
+    slide_to: i32,
+    slide_now: i32,
+    /// The bubbles flowing into the island while it is dragged (0: beside it, 1: in it), eased at `merge_at`.
+    merge: f32,
+    merge_at: u64,
     pub(super) view: View,
     /// What it showed before the last change (its content fades out while the new one fades in).
     pub(super) prev_view: View,
@@ -362,6 +373,7 @@ impl Island {
             View::Downloads => shape::downloads_card(self.downloads.len()),
             View::RecordSetup => shape::REC_SETUP,
             View::Recording => shape::REC_CARD,
+            View::ClockMini => shape::CLOCK_MINI,
         }
         .at(self.k)
     }
@@ -402,7 +414,7 @@ impl Island {
         let _ = now;
         let act = *acts::arrange(&self.running_acts(), self.picked).1.get(slot)?;
         // a round bubble, always (a whole, even number of device px across, so that it is round on the screen)
-        let d = (36. * self.k * self.dev / 2.).round() * 2.;
+        let d = (36. * self.k * shape::drop_scale(self.merge) * self.dev / 2.).round() * 2.;
         let h = d / self.dev;
         Some((act, Size::new(h, h, h / 2.)))
     }
@@ -421,14 +433,21 @@ impl Island {
         if self.bubbles.is_empty() {
             return;
         }
-        let show = self.view == View::Rest && !self.hidden && !self.tucked;
+        let show = self.view == View::Rest && !self.hidden && !self.tucked && self.merge < 0.95;
         let sizes: Vec<(f32, f32)> = if show { (0..acts::MAX_BUBBLES).filter_map(|i| self.bubble_at(i, now)).map(|(_, s)| (s.w, s.h)).collect() } else { Vec::new() };
         let d = self.dev;
         let g = shape::in_window(f, self.k);
         let win = self.window_rect();
         let pill = [win.left as f32 + g[0] * d, win.top as f32 + g[1] * d, g[2] * d, g[3] * d];
         let dev_sizes: Vec<(f32, f32)> = sizes.iter().map(|(w, h)| (w * d, h * d)).collect();
-        let rects = acts::bubble_rects(pill, &dev_sizes, 8. * self.k * d);
+        let mut rects = acts::bubble_rects(pill, &dev_sizes, 8. * self.k * d);
+        // (flowing into the pill: to the middle of its round end on their side)
+        if self.merge > 0. {
+            for (i, r) in rects.iter_mut().enumerate() {
+                let into = if i == 0 { pill[0] + pill[2] - pill[3] / 2. } else { pill[0] + pill[3] / 2. };
+                r[0] = shape::drop_x(r[0] + r[2] / 2., into, self.merge) - r[2] / 2.;
+            }
+        }
         for (i, b) in self.bubbles.iter_mut().enumerate() {
             let hwnd = b.hwnd;
             let Some(r) = rects.get(i) else {
@@ -483,7 +502,7 @@ impl Island {
         // the big island opens on the music; the clock card has no music tab
         if view == View::Big && self.view == View::Player {
             self.tab = Tab::Music;
-        } else if view == View::Clock && self.view == View::Rest && self.main_act() != Some(Act::Music) {
+        } else if view == View::Clock && matches!(self.view, View::Rest | View::ClockMini) && self.main_act() != Some(Act::Music) {
             // (opened from a pill that shows the time, a timer or a stopwatch: the clock's tab, even with music in a bubble)
             self.tab = Tab::Clock;
         } else if view == View::Clock && self.tab == Tab::Music && !self.has_music() {
@@ -504,6 +523,8 @@ impl Island {
         self.view = view;
         self.to = self.size_of(view);
         self.since = now;
+        self.slide_from = self.slide_now;
+        self.slide_to = self.slide_for(self.to);
         self.away_since = None;
         self.devices_open = false;
         self.seeking = None;
@@ -522,7 +543,36 @@ impl Island {
             self.to = want;
             self.prev_view = self.view;
             self.since = now;
+            self.slide_from = self.slide_now;
+            self.slide_to = self.slide_for(want);
             cx.notify();
+        }
+    }
+
+    /// How far the island slides in for shape `s` (with `k`) to be all on the screen.
+    fn slide_for(&self, s: Size) -> i32 {
+        let d = self.dev;
+        // (with the swelling under the pointer)
+        let w = ((s.w + 12. * self.k) * d).round() as i32;
+        shape::slide_in(self.offset, self.mon.rect.width(), w, (shape::EDGE * d).round() as i32)
+    }
+
+    /// Where the pill may be dragged to: its resting shape stays on the screen.
+    fn clamp_place(&self, offset: i32) -> i32 {
+        let d = self.dev;
+        let w = ((self.size_of(View::Rest).w + 12. * self.k) * d).round() as i32;
+        shape::clamp_offset(offset, self.mon.rect.width(), w + 2 * (shape::EDGE * d).round() as i32)
+    }
+
+    /// The slide at `now` (with the shape's move; no overshoot), and the window moved to it when it changed.
+    fn follow_slide(&mut self, t: f32, cx: &mut Context<Self>) {
+        let e = shape::ease_out_cubic(t);
+        let s = (self.slide_from as f32 + (self.slide_to - self.slide_from) as f32 * e).round() as i32;
+        if s != self.slide_now {
+            self.slide_now = s;
+            let (hwnd, rect) = (self.hwnd, self.window_rect());
+            // (from the message loop, outside this draw: moving the window sends it messages)
+            cx.foreground_executor().spawn(async move { island::place(hwnd, rect) }).detach();
         }
     }
 
@@ -531,7 +581,9 @@ impl Island {
             View::Rest if self.main_act() == Some(Act::Music) => View::Player,
             View::Rest if self.main_act() == Some(Act::Download) => View::Downloads,
             View::Rest if self.main_act() == Some(Act::Record) => if self.rec.is_some() { View::Recording } else { View::Rest },
+            View::Rest if matches!(self.main_act(), Some(Act::Timer | Act::Stopwatch)) => View::ClockMini,
             View::Rest => View::Clock,
+            View::ClockMini => View::Clock,
             View::Player => View::Big,
             // (a note being written stays open on a click)
             View::Clock | View::Big if self.editing.is_some() => self.view,
@@ -554,7 +606,7 @@ impl Island {
     fn window_rect(&self) -> Rect {
         let (w, h) = shape::window_size(self.k);
         let (w, h) = ((w * self.dev).round() as i32, (h * self.dev).round() as i32);
-        let left = shape::window_left(self.mon.rect.left, self.mon.rect.right, w, self.offset);
+        let left = shape::window_left(self.mon.rect.left, self.mon.rect.right, w, self.offset + self.slide_now);
         Rect::from_xywh(left, self.mon.rect.top, w, h)
     }
 
@@ -607,10 +659,13 @@ impl Island {
         }
         if down {
             if press.dragging {
-                let w = self.window_rect().width();
-                let offset = shape::clamp_offset(press.offset + dx, self.mon.rect.width(), w);
+                let offset = self.clamp_place(press.offset + dx);
                 if offset != self.offset {
                     self.offset = offset;
+                    // (an open card dragged to the edge stays on the screen at once)
+                    self.slide_now = self.slide_for(self.to);
+                    self.slide_from = self.slide_now;
+                    self.slide_to = self.slide_now;
                     self.place();
                     cx.notify();
                 }
@@ -623,6 +678,9 @@ impl Island {
             let snapped = shape::snapped(self.offset, self.dev);
             if snapped != self.offset {
                 self.offset = snapped;
+                self.slide_now = self.slide_for(self.to);
+                self.slide_from = self.slide_now;
+                self.slide_to = self.slide_now;
                 self.place();
             }
             self.save_place();
@@ -710,6 +768,29 @@ impl Island {
     pub(super) fn timer_clear(&mut self, cx: &mut Context<Self>) {
         self.timer = Timer::default();
         self.retarget(cx);
+    }
+
+    /// The small clock card's X: the timer or the stopwatch on it ends, and the island rests.
+    pub(super) fn clock_mini_close(&mut self, cx: &mut Context<Self>) {
+        match self.main_act() {
+            Some(Act::Timer) => self.timer = Timer::default(),
+            Some(Act::Stopwatch) => {
+                self.stopwatch = Stopwatch::default();
+                self.laps.clear();
+            }
+            _ => {}
+        }
+        let v = self.rest_view();
+        self.go(v, cx);
+    }
+
+    /// The small clock card's pause / go on.
+    pub(super) fn clock_mini_toggle(&mut self, cx: &mut Context<Self>) {
+        match self.main_act() {
+            Some(Act::Timer) => self.timer_toggle(cx),
+            Some(Act::Stopwatch) => self.stopwatch_toggle(cx),
+            _ => {}
+        }
     }
 
     pub(super) fn stopwatch_toggle(&mut self, cx: &mut Context<Self>) {
@@ -2154,7 +2235,7 @@ impl Island {
             cx.notify();
         }
         // the running timer and stopwatch on the pill
-        if self.view == View::Rest && (self.timer.running() || self.stopwatch.running()) {
+        if matches!(self.view, View::Rest | View::ClockMini) && (self.timer.running() || self.stopwatch.running()) {
             cx.notify();
         }
         let lines = clock_lines(self.s.clock_24h);
@@ -2276,8 +2357,7 @@ impl Island {
     fn restore_place(&mut self) {
         let Some(json) = crate::settings::app_dir().and_then(|d| std::fs::read_to_string(d.join("islet-state.json")).ok()) else { return };
         let Some(share) = serde_json::from_str::<serde_json::Value>(&json).ok().and_then(|v| v.get("offset").and_then(|o| o.as_f64())) else { return };
-        let w = self.window_rect().width();
-        self.offset = shape::clamp_offset((share as f32 * self.mon.rect.width() as f32).round() as i32, self.mon.rect.width(), w);
+        self.offset = self.clamp_place((share as f32 * self.mon.rect.width() as f32).round() as i32);
     }
 
     /// The pinned clips and the notes, from disk.
@@ -2302,6 +2382,7 @@ impl Island {
                 self.mon = mon;
                 self.dev = mon.scale();
                 self.offset = 0;
+                (self.slide_from, self.slide_to, self.slide_now) = (0, 0, 0);
             }
         }
         self.glass.borrow_mut().sync(!s.light, self.dev, backdrop::now_ms());
@@ -2376,6 +2457,17 @@ impl Render for Island {
         } else {
             0.0
         };
+        self.follow_slide(t, cx);
+        // the bubbles flow into the island while it is dragged, and out again when it is let go
+        let drag = if self.press.as_ref().is_some_and(|p| p.dragging) { 1.0 } else { 0.0 };
+        let mdt = now.saturating_sub(self.merge_at).min(100) as f32;
+        self.merge_at = now;
+        self.merge = if crate::settings::animations() { self.merge + (drag - self.merge) * (1.0 - (-mdt / 70.0).exp()) } else { drag };
+        if (drag - self.merge).abs() < 0.01 {
+            self.merge = drag;
+        } else {
+            window.request_animation_frame();
+        }
         let dt = now.saturating_sub(self.hover_at).min(100) as f32;
         self.hover_at = now;
         self.hover = if crate::settings::animations() { self.hover + (want - self.hover) * (1.0 - (-dt / 55.0).exp()) } else { want };
@@ -2704,6 +2796,11 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         k,
         s: s.clone(),
         offset: 0,
+        slide_from: 0,
+        slide_to: 0,
+        slide_now: 0,
+        merge: 0.,
+        merge_at: 0,
         view: View::Rest,
         prev_view: View::Rest,
         from: pill,
