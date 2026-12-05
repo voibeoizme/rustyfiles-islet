@@ -2,6 +2,34 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.12.0 (06/12/2026), trên rustyfiles 1.1.2
+
+- **Đảo vẫn báo khi Công cụ làm xong**, dù Công cụ giờ chạy trong cửa sổ Rustyfiles: để file chạy rồi chuyển sang tab hay app khác làm việc, xong là đảo hiện thông báo (có Mở, Hiện, Gửi), lỗi thì đảo báo lỗi.
+- Mục "Islet tools…" trong menu chuột phải của Rustyfiles mở thẳng trang Công cụ, không cần đảo đang chạy.
+
+## Islet 0.11.10 (06/12/2026), trên rustyfiles 1.1.2
+
+- **Công cụ văn phòng thành một trang của Rustyfiles**, không còn là cửa sổ riêng. Ở chân thanh bên, ngay trên Cài đặt, có mục **Công cụ**. Trang mở như một tab: danh sách công cụ bên trái, công cụ đang chọn bên phải, cùng giao diện và theme với cửa sổ chính.
+- Từ đảo (nút công cụ trên hàng đầu, các nút công cụ khi thả file, "Mở bộ công cụ văn phòng"): Rustyfiles đang mở thì hiện trang Công cụ trong cửa sổ đó, chưa mở thì mở cửa sổ ở trang Công cụ, kèm các file vừa thả và đúng công cụ đã chọn. Đảo thu lại ngay.
+- **HyperDownload thành mục cố định ở chân thanh bên** (khi đã cài add-on), ngay trên Công cụ, luôn thấy mà không phải cuộn xuống cuối danh sách. Nếu đã ghim HyperDownload lên đầu (menu chuột phải) thì nó vẫn ở trên đầu.
+- Chân thanh bên luôn có HyperDownload (nếu có) và Công cụ, kể cả khi nút Cài đặt đã chuyển lên thanh lệnh.
+
+## Islet 0.11.9 (06/12/2026), trên rustyfiles 1.1.2
+
+- **Cửa sổ Công cụ văn phòng theo theme của app**, như cửa sổ ghi chú: thanh tiêu đề riêng theo màu theme (biểu tượng cặp và tên trang đang mở), nền Mica hoặc nền trơn theo cài đặt, danh sách công cụ nằm trên nền đó (không còn đường kẻ ngăn), trang công cụ nằm trên một thẻ bo góc. Công cụ đang chọn tô màu chọn của app. Đổi theme thì cửa sổ đổi theo.
+- **Mở Công cụ là đảo thu lại ngay**, không còn đứng nguyên rồi đè lên cửa sổ Công cụ.
+
+## Islet 0.11.8 (06/12/2026), trên rustyfiles 1.1.2
+
+Thẻ gửi file (khi thả file lên đảo):
+- **Thoáng hơn:** lề 20 px bốn phía, các dòng cao 36 px và cách nhau 10 px, không còn dính sát nhau.
+- **Thêm dòng "Mở bộ công cụ văn phòng"**, mở cửa sổ Công cụ với các file vừa thả. Ba nút công cụ phía trên chỉ là những công cụ hợp nhất với file đó.
+- Bấm "Điện thoại, qua mã QR" rồi bấm X trên thẻ mã QR thì **quay lại thẻ gửi file**, vẫn còn các file để gửi cho máy khác hoặc dùng công cụ, chứ không thu đảo về viên.
+
+## Islet 0.11.7 (05/12/2026), trên rustyfiles 1.1.2
+
+- Thẻ bấm giờ nhỏ (khi bấm giờ chạy và đảo thu lại) có thêm nút **Đặt cờ** cạnh nút Tạm dừng. Đã đặt cờ thì dưới thời gian hiện "Bấm giờ · Vòng 3". Thẻ rộng ra một chút cho vừa ba nút.
+
 ## Islet 0.11.6 (05/12/2026), trên rustyfiles 1.1.2
 
 **Thẻ Đồng hồ làm lại kiểu đồng hồ điện thoại:**

@@ -32,7 +32,33 @@ pub enum Command {
     Share(Vec<std::path::PathBuf>),
     /// Open the Tools window with these files (rustyfiles' "Islet tools…" menu).
     Tools(Vec<std::path::PathBuf>),
+    /// A job of the Tools page in the main rustyfiles ended (its title, and the files it made or why it failed): the island says
+    /// so, as it did when the tools were its own window, for a user who went on with something else meanwhile.
+    ToolDone { title: String, result: Result<Vec<std::path::PathBuf>, String> },
     Nothing,
+}
+
+/// The line that tells the island a tool's job ended: `tool-done`, the title, `ok` and the files, or `failed` and why (tabs apart: a
+/// path has none, and a reason has its tabs and line breaks made spaces).
+pub fn tool_done_line(title: &str, result: &Result<Vec<std::path::PathBuf>, String>) -> String {
+    let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
+    let mut parts = vec!["tool-done".to_string(), clean(title)];
+    match result {
+        Ok(files) => {
+            parts.push("ok".into());
+            parts.extend(files.iter().map(|f| f.to_string_lossy().into_owned()));
+        }
+        Err(e) => {
+            parts.push("failed".into());
+            parts.push(clean(e));
+        }
+    }
+    parts.join("\t")
+}
+
+/// Tells the island a tool's job ended (blocks on the pipe for a moment: call it off the UI thread). False when no island answered.
+pub fn tool_done(title: &str, result: &Result<Vec<std::path::PathBuf>, String>) -> bool {
+    rf_win::single_instance::send_to(APP, &tool_done_line(title, result))
 }
 
 /// The line that asks the island to send `paths` (tab-separated: no path has a tab).
@@ -47,6 +73,15 @@ pub fn tools_line(paths: &[std::path::PathBuf]) -> String {
 
 pub fn parse_command(line: &str) -> Command {
     let line = line.trim_end_matches(['\r', '\n']);
+    if let Some(rest) = line.strip_prefix("tool-done\t") {
+        let mut parts = rest.split('\t');
+        let title = parts.next().unwrap_or_default().to_string();
+        return match parts.next() {
+            Some("ok") => Command::ToolDone { title, result: Ok(parts.filter(|p| !p.is_empty()).map(std::path::PathBuf::from).collect()) },
+            Some("failed") => Command::ToolDone { title, result: Err(parts.collect::<Vec<_>>().join(" ")) },
+            _ => Command::Nothing,
+        };
+    }
     if line == "tools" {
         return Command::Tools(Vec::new());
     }
@@ -368,5 +403,22 @@ mod tests {
     fn only_its_own_argument_starts_the_island() {
         assert!(is_arg(Some("--islet")));
         assert!(!is_arg(Some("--dock")) && !is_arg(None));
+    }
+}
+
+#[cfg(test)]
+mod tool_done_tests {
+    use super::{Command, parse_command, tool_done_line};
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_tools_end_goes_to_the_island_and_back() {
+        let files = vec![PathBuf::from(r"C:\out\a b.pdf"), PathBuf::from(r"C:\out\c.pdf")];
+        let line = tool_done_line("Merge PDF", &Ok(files.clone()));
+        assert_eq!(parse_command(&line), Command::ToolDone { title: "Merge PDF".into(), result: Ok(files) });
+        // a reason with tabs and line breaks comes back on one line
+        let line = tool_done_line("Shrink\tpictures", &Err("no room\non the disk".into()));
+        assert_eq!(parse_command(&line), Command::ToolDone { title: "Shrink pictures".into(), result: Err("no room on the disk".into()) });
+        assert_eq!(parse_command("tool-done\tX\tmaybe"), Command::Nothing);
     }
 }

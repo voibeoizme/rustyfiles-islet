@@ -225,6 +225,9 @@ pub struct Island {
     pub(super) glass: Rc<RefCell<IslandGlass>>,
     hwnd: isize,
     mon: MonitorInfo,
+    /// The phone's QR card is being opened from the send card: its X goes back there (the files are still to be sent elsewhere,
+    /// or worked on), not to the island's Home.
+    phone_from_share: bool,
     /// The monitor the island was dragged to (its device name, `DISPLAY2`'s), kept across starts: with Settings › Islet › Screen on
     /// the primary monitor, the island stays where it was put. `None`: the primary one.
     kept_mon: Option<String>,
@@ -443,6 +446,7 @@ impl Island {
             View::Downloads => shape::downloads_card(self.downloads.len()),
             View::RecordSetup => shape::REC_SETUP,
             View::Recording => shape::REC_CARD,
+            View::ClockMini if self.main_act() == Some(Act::Stopwatch) => shape::CLOCK_MINI_WATCH,
             View::ClockMini => shape::CLOCK_MINI,
         }
         .at(self.k)
@@ -594,6 +598,10 @@ impl Island {
         }
         if view != View::Phone {
             self.phone = None;
+        }
+        // (the files a send card kept for the QR card's way back: going anywhere else from the QR card, they are let go)
+        if self.view == View::Phone && view != View::Share && self.outgoing.as_ref().is_some_and(|o| !o.sending()) {
+            self.outgoing = None;
         }
         let now = backdrop::now_ms();
         self.from = self.current(now).0;
@@ -1501,12 +1509,21 @@ impl Island {
     }
 
     /// Opens the Tools window (on `tool` with `files` when given).
+    /// The office tools, on their page in the main rustyfiles window (`--tools=`: a running window shows it, else one opens on it),
+    /// with `tool` and the files given.
     pub(super) fn open_tools(&mut self, tool: Option<rf_tools::Tool>, files: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
-        let me = cx.entity().downgrade();
         if self.outgoing.is_some() && !files.is_empty() {
             self.cancel_share(cx);
         }
-        cx.defer(move |cx| super::tools_window::open(me, tool, files, cx));
+        // the island gets out of the way at once: an open card stayed up over the new window (it stands on top of everything), and only
+        // went when the pointer had been away from it for a while
+        if self.view != View::Rest {
+            let v = self.rest_view();
+            self.go(v, cx);
+        }
+        let n = tool.and_then(|t| rf_tools::Tool::ALL.iter().position(|x| *x == t)).map_or(String::new(), |i| i.to_string());
+        let args = std::iter::once(format!("{}{n}", super::tools_window::ARG)).chain(files.iter().map(|f| f.to_string_lossy().into_owned())).collect();
+        crate::dock::actions::run_rustyfiles(args);
     }
 
     /// A tool's job ended: the island says so (Open, Show, Send).
@@ -2185,8 +2202,10 @@ impl Island {
         let url = server.url.clone();
         let Some(qr) = super::phone::qr(&url) else { return };
         // (a card already open keeps where it came from: a second QR does not make the X go back to the first)
+        let from_share = std::mem::take(&mut self.phone_from_share) && self.outgoing.is_some();
         let back = match &self.phone {
             Some(p) if self.view == View::Phone => p.back,
+            _ if from_share => (View::Share, self.tab),
             _ => phone_back(self.view, self.tab),
         };
         self.phone = Some(PhoneCard { _server: server, send, url, qr, got: Vec::new(), texts: 0, took: 0, temp, back });
@@ -2210,15 +2229,18 @@ impl Island {
 
     /// The QR code of the page that gives the dropped files (and folders, zipped first) to a phone.
     pub(super) fn phone_send(&mut self, cx: &mut Context<Self>) {
-        let Some(o) = self.outgoing.take() else { return };
-        if o.folders.is_empty() {
-            self.phone_serve(o.files, None, cx);
+        // (the send card keeps its files: the QR card's X comes back to it)
+        let Some(o) = self.outgoing.as_ref() else { return };
+        let (files, folders, cancel) = (o.files.clone(), o.folders.clone(), o.cancel.clone());
+        self.phone_from_share = true;
+        if folders.is_empty() {
+            self.phone_serve(files, None, cx);
             return;
         }
         let tx = self.events.clone();
         std::thread::spawn(move || {
             let temp = std::env::temp_dir().join(format!("rustyfiles-islet-phone-{}", chrono::Utc::now().timestamp_millis()));
-            let r = super::share::zip_folders(&o.folders, &temp, &o.cancel).map(|zips| (o.files.into_iter().chain(zips).collect::<Vec<_>>(), temp.clone()));
+            let r = super::share::zip_folders(&folders, &temp, &cancel).map(|zips| (files.into_iter().chain(zips).collect::<Vec<_>>(), temp.clone()));
             if let Err(e) = &r {
                 log::warn!("islet: cannot zip the folders for the phone: {e}");
                 let _ = std::fs::remove_dir_all(&temp);
@@ -2247,6 +2269,11 @@ impl Island {
     /// The card's X: back to the page it was opened from (or the island's Home), not down to the pill. An offer waiting comes first.
     pub(super) fn close_phone(&mut self, cx: &mut Context<Self>) {
         let back = self.phone.take().map(|p| p.back);
+        // (back to the send card only while its files are still there)
+        let back = match back {
+            Some((View::Share, _)) if self.outgoing.is_none() => Some(phone_back(View::Rest, self.tab)),
+            b => b,
+        };
         match back {
             Some((view, tab)) if self.rest_view() == View::Rest => {
                 self.tab = tab;
@@ -3347,6 +3374,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         hwnd: 0,
         mon,
         kept_mon: None,
+        phone_from_share: false,
         dev,
         k,
         s: s.clone(),
@@ -3659,6 +3687,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                     }
                     Command::Share(paths) => cx.update(|cx| view.update(cx, |me, cx| me.dropped(paths, cx))),
                     Command::Tools(paths) => cx.update(|cx| view.update(cx, |me, cx| me.open_tools(None, paths, cx))),
+                    Command::ToolDone { title, result } => cx.update(|cx| view.update(cx, |me, cx| me.tool_done(title, result, cx))),
                     Command::Nothing => {}
                 }
             }

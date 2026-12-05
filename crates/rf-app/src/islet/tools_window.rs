@@ -2,7 +2,6 @@
 //! tools' grid with a place to drop files, or the open tool: its files, its options, and Run. A job runs on a worker thread; the window
 //! shows how far it is, and when it ends the island says so (Open, Show, Send). Results go beside the files, never over them.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -134,8 +133,9 @@ impl Job {
 /// A page drawn small (arranging) or big (viewing).
 type Pages = HashMap<u32, Arc<RenderImage>>;
 
-pub(super) struct ToolsWindow {
-    island: WeakEntity<Island>,
+pub(crate) struct ToolsWindow {
+    /// The island, when it opened this (a job's end is told on it); the Tools page of the main window has none.
+    island: Option<WeakEntity<Island>>,
     tool: Option<Tool>,
     files: Vec<PathBuf>,
     level: Level,
@@ -178,92 +178,90 @@ pub(super) struct ToolsWindow {
 
 const GROUPS: [Group; 4] = [Group::Pdf, Group::Convert, Group::Office, Group::Image];
 
-thread_local! {
-    static OPEN: RefCell<Option<WindowHandle<ToolsWindow>>> = const { RefCell::new(None) };
+/// What the island (or a start with `--tools`) asked the Tools page to open: a tool, the files. The page takes it when it is drawn.
+static PENDING: std::sync::Mutex<Option<(Option<Tool>, Vec<PathBuf>)>> = std::sync::Mutex::new(None);
+
+/// Asks the Tools page to open `tool` with `files` (the page shows it at its next frame: the workspace brings the page up).
+pub(crate) fn request(tool: Option<Tool>, files: Vec<PathBuf>) {
+    *PENDING.lock().unwrap_or_else(|p| p.into_inner()) = Some((tool, files));
 }
 
-/// Opens the Tools window (or brings it up), on `tool` with `files` when given: a tool that does not take them opens the grid with them.
-pub(super) fn open(island: WeakEntity<Island>, tool: Option<Tool>, files: Vec<PathBuf>, cx: &mut App) {
-    let tool = tool.or_else(|| {
-        let fits = Tool::for_files(&files);
-        (fits.len() == 1).then(|| fits[0])
-    });
-    if let Some(h) = OPEN.with(|o| *o.borrow()) {
-        let ok = h
-            .update(cx, |w, window, cx| {
-                if !files.is_empty() || tool.is_some() {
-                    w.show(tool, files.clone(), cx);
-                }
-                window.activate_window();
-            })
-            .is_ok();
-        if ok {
-            super::raise(h.into(), cx);
-            return;
+/// What was asked for and not yet shown.
+pub(crate) fn take_request() -> Option<(Option<Tool>, Vec<PathBuf>)> {
+    PENDING.lock().unwrap_or_else(|p| p.into_inner()).take()
+}
+
+/// The start argument and the message a running rustyfiles gets: `--tools=<tool's number in Tool::ALL, or nothing>`, the files after
+/// it (each an argument of its own; in the message, a line each).
+pub(crate) const ARG: &str = "--tools=";
+
+/// The message for a running rustyfiles: the argument's first line, then a file a line (a path has no line break in it).
+pub(crate) fn message(tool: Option<Tool>, files: &[PathBuf]) -> String {
+    let n = tool.and_then(|t| Tool::ALL.iter().position(|x| *x == t)).map_or(String::new(), |i| i.to_string());
+    std::iter::once(format!("{ARG}{n}")).chain(files.iter().map(|f| f.to_string_lossy().into_owned())).collect::<Vec<_>>().join("\n")
+}
+
+/// The message read back: the tool and the files (`None`: not a Tools message).
+pub(crate) fn parse_message(msg: &str) -> Option<(Option<Tool>, Vec<PathBuf>)> {
+    let mut lines = msg.lines();
+    let n = lines.next()?.trim().strip_prefix(ARG)?;
+    let tool = n.parse::<usize>().ok().and_then(|i| Tool::ALL.get(i).copied());
+    Some((tool, lines.map(str::trim).filter(|l| !l.is_empty()).map(PathBuf::from).collect()))
+}
+
+impl ToolsWindow {
+    /// The Tools page of the main window (`Location::Tools`): every tool in a list at the left, the one chosen at the right.
+    pub(crate) fn page(cx: &mut Context<Self>) -> ToolsWindow {
+        let mut w = ToolsWindow {
+            island: None,
+            tool: None,
+            files: Vec::new(),
+            level: Level::Medium,
+            layout: Layout::default(),
+            format: ImageFormat::Png,
+            dpi: 150,
+            each_page: true,
+            ranges: String::new(),
+            picks: Vec::new(),
+            page_count: 0,
+            pages: Pages::new(),
+            raw: HashMap::new(),
+            turned: HashMap::new(),
+            pages_for: None,
+            pages_gen: 0,
+            img_out: rf_tools::images::Out::Jpg,
+            img_quality: 85,
+            img_size: rf_tools::images::Size::Percent(50),
+            drawn: HashMap::new(),
+            reads_vi: None,
+            jobs: Vec::new(),
+            next_job: 1,
+            said: None,
+            ticking: false,
+            office: [
+                rf_win::office::installed(rf_win::office::App::Word),
+                rf_win::office::installed(rf_win::office::App::Excel),
+                rf_win::office::installed(rf_win::office::App::PowerPoint),
+            ],
+            page_breaks: true,
+            sheets_append: true,
+            sheets_source: true,
+        };
+        if let Some((tool, files)) = take_request() {
+            w.open_with(tool, files, cx);
         }
+        w
     }
-    let (w, h) = (960., 640.);
-    let bounds = match cx.primary_display().map(|d| d.bounds()) {
-        Some(d) => Bounds::new(point(d.origin.x + (d.size.width - px(w)) / 2., d.origin.y + (d.size.height - px(h)) / 2.), size(px(w), px(h))),
-        None => Bounds::new(point(px(100.), px(100.)), size(px(w), px(h))),
-    };
-    let opts = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions { title: Some(t!("Tools").into()), ..Default::default() }),
-        window_min_size: Some(size(px(720.), px(480.))),
-        focus: true,
-        show: true,
-        ..Default::default()
-    };
-    let r = gpui_kit::open_window(opts, cx, move |_, cx| {
-        cx.new(|cx| {
-            let mut w = ToolsWindow {
-                island,
-                tool: None,
-                files: Vec::new(),
-                level: Level::Medium,
-                layout: Layout::default(),
-                format: ImageFormat::Png,
-                dpi: 150,
-                each_page: true,
-                ranges: String::new(),
-                picks: Vec::new(),
-                page_count: 0,
-                pages: Pages::new(),
-                raw: HashMap::new(),
-                turned: HashMap::new(),
-                pages_for: None,
-                pages_gen: 0,
-                img_out: rf_tools::images::Out::Jpg,
-                img_quality: 85,
-                img_size: rf_tools::images::Size::Percent(50),
-                drawn: HashMap::new(),
-                reads_vi: None,
-                jobs: Vec::new(),
-                next_job: 1,
-                said: None,
-                ticking: false,
-                office: [
-                    rf_win::office::installed(rf_win::office::App::Word),
-                    rf_win::office::installed(rf_win::office::App::Excel),
-                    rf_win::office::installed(rf_win::office::App::PowerPoint),
-                ],
-                page_breaks: true,
-                sheets_append: true,
-                sheets_source: true,
-            };
-            w.show(tool, files, cx);
-            w
-        })
-    });
-    match r {
-        Ok((handle, _)) => {
-            if let Some(h) = handle.downcast::<ToolsWindow>() {
-                OPEN.with(|o| *o.borrow_mut() = Some(h));
-            }
-            super::raise(handle, cx);
+
+    /// Opens `tool` with `files` (a tool that does not take them opens the list with them; one tool that fits opens itself).
+    pub(crate) fn open_with(&mut self, tool: Option<Tool>, files: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let tool = tool.or_else(|| {
+            let fits = Tool::for_files(&files);
+            (fits.len() == 1).then(|| fits[0])
+        });
+        if !files.is_empty() || tool.is_some() {
+            self.show(tool, files, cx);
         }
-        Err(e) => log::warn!("islet: the Tools window did not open: {e:#}"),
     }
 }
 
@@ -636,7 +634,19 @@ impl ToolsWindow {
             _ => None,
         };
         if let Some(result) = result {
-            let _ = self.island.update(cx, |me, cx| me.tool_done(title, result, cx));
+            match &self.island {
+                Some(island) => {
+                    let _ = island.update(cx, |me, cx| me.tool_done(title, result, cx));
+                }
+                // the page in the main rustyfiles: the island is another process, told on its pipe (off this thread: the pipe may wait)
+                None => {
+                    std::thread::spawn(move || {
+                        if !super::control::tool_done(&title, &result) {
+                            log::debug!("tools: no island to tell that {title} ended");
+                        }
+                    });
+                }
+            }
         }
         cx.notify();
     }
@@ -735,7 +745,7 @@ fn segmented<T: Copy + PartialEq + 'static>(id: &'static str, p: &Palette, now: 
                 .rounded(theme::RADIUS_SM)
                 .text_size(px(12.))
                 .cursor_pointer()
-                .when(on, |d| d.bg(p.window_bg).text_color(p.text))
+                .when(on, |d| d.bg(p.card_bg).text_color(p.text))
                 .when(!on, |d| d.text_color(p.text_secondary))
                 .child(label)
                 .on_mouse_down(
@@ -755,7 +765,7 @@ fn option_row(p: &Palette, label: &'static str, control: impl IntoElement) -> Di
 }
 
 impl ToolsWindow {
-    fn sidebar(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+    fn sidebar(&self, p: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let item = |id: (&'static str, usize), icon: L, label: &'static str, on: bool, cx: &mut Context<Self>, go: Option<Tool>| {
             h_flex()
                 .id(id)
@@ -766,7 +776,7 @@ impl ToolsWindow {
                 .rounded(theme::RADIUS)
                 .cursor_pointer()
                 .text_size(px(13.))
-                .when(on, |d| d.bg(p.hover).text_color(p.text))
+                .when(on, |d| d.bg(p.selection).text_color(p.text))
                 .when(!on, |d| d.text_color(p.text_secondary).hover(|s| s.bg(p.hover)))
                 .child(Icon::new(icon).size(px(15.)))
                 .child(label)
@@ -778,7 +788,7 @@ impl ToolsWindow {
                     }),
                 )
         };
-        let mut col = v_flex().w(px(220.)).h_full().p(px(10.)).gap(px(2.)).border_r_1().border_color(p.border);
+        let mut col = v_flex().id("tools-list").w(px(220.)).flex_shrink_0().h_full().overflow_y_scroll().p(px(10.)).gap(px(2.)).border_r_1().border_color(p.divider);
         col = col.child(item(("tools-home", 0), L::LayoutDashboard, t!("All tools"), self.tool.is_none(), cx, None));
         for g in GROUPS {
             col = col.child(div().pt(px(12.)).pb(px(4.)).px(px(10.)).text_size(px(11.)).text_color(p.text_tertiary).child(group_name(g).to_uppercase()));
@@ -1149,8 +1159,10 @@ impl ToolsWindow {
     fn ask_ranges(&mut self, cx: &mut Context<Self>) {
         let me = cx.entity().downgrade();
         let current = self.ranges.clone();
-        let Some(h) = OPEN.with(|o| *o.borrow()) else { return };
-        let _ = h.update(cx, move |_, window, cx| {
+        // (the prompt opens over the window the page is in, after this click is done with it)
+        cx.defer(move |cx| {
+            let Some(h) = cx.active_window() else { return };
+            let _ = h.update(cx, move |_, window, cx| {
             let ok = crate::prompt::Button::new(t!("OK"), crate::prompt::Kind::Primary, move |text, _, cx| {
                 let text = text.unwrap_or_default().trim().to_string();
                 let _ = me.update(cx, |w, cx| {
@@ -1160,6 +1172,7 @@ impl ToolsWindow {
                 Ok(())
             });
             crate::prompt::show(t!("Pages"), Some(t!("Write the pages as 1-3, 5, 8-").to_string()), Some((current, "1-3, 5".to_string())), vec![ok, crate::prompt::Button::cancel()], window, cx);
+            });
         });
     }
 
@@ -1279,14 +1292,19 @@ impl ToolsWindow {
 impl Render for ToolsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_window(window);
+        // what the island asked for since the last frame (the page was already open)
+        if let Some((tool, files)) = take_request() {
+            self.open_with(tool, files, cx);
+        }
         let main = match self.tool {
             None => self.grid(&p, cx),
             Some(t) => self.tool_page(t, &p, cx),
         };
         let drop_fill = p.hover;
+        // a page of the main window, as Settings is: the list of tools at the left, the chosen one at the right (the window's title
+        // bar, tabs and the content's card are the window's)
         h_flex()
             .size_full()
-            .bg(p.window_bg)
             .text_color(p.text)
             .child(self.sidebar(&p, cx))
             .child(
@@ -1294,11 +1312,29 @@ impl Render for ToolsWindow {
                     .id("tools-main")
                     .flex_1()
                     .h_full()
+                    .min_w_0()
                     .overflow_y_scroll()
                     .p(px(24.))
                     .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(drop_fill))
                     .on_drop(cx.listener(|w, paths: &ExternalPaths, _, cx| w.add(paths.paths().to_vec(), cx)))
                     .child(main),
             )
+    }
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::{ARG, Tool, message, parse_message};
+    use std::path::PathBuf;
+
+    #[test]
+    fn the_tools_message_carries_the_tool_and_the_files() {
+        let files = vec![PathBuf::from(r"C:\Users\a\b c.pdf"), PathBuf::from(r"D:\x.png")];
+        let msg = message(Some(Tool::ALL[3]), &files);
+        assert_eq!(parse_message(&msg), Some((Some(Tool::ALL[3]), files)));
+        assert_eq!(parse_message(&message(None, &[])), Some((None, vec![])));
+        // a number that is no tool opens the list; anything else is not a tools message
+        assert_eq!(parse_message(&format!("{ARG}99")), Some((None, vec![])));
+        assert_eq!(parse_message(r"C:\Users"), None);
     }
 }

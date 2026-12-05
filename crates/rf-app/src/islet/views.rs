@@ -1452,9 +1452,10 @@ fn share_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> 
             Some(rf_isletlan::SendResult::Failed) => notice_row(k, size, L::TriangleAlert, red, format!("{} {to}", t!("Couldn't send to")), t!("The other device may have closed Islet or left the network").to_string(), look, None),
         };
     }
-    // the devices to send to
-    let pad = 18. * k;
+    // the devices to send to (the island's margin all round, rows 36 high with 10 between: room to breathe)
+    let pad = shape::HOME_PAD * k;
     let iw = size.w - 2. * pad;
+    let row_h = 36. * k;
     let names: Vec<&str> = o.files.iter().chain(o.folders.iter()).filter_map(|p| p.file_name().and_then(|n| n.to_str())).collect();
     let what = match (o.files.len(), o.folders.len()) {
         (f, 0) => format!("{f} · {}", share::size_text(o.total)),
@@ -1463,7 +1464,7 @@ fn share_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> 
     };
     let head = h_flex()
         .w(px(iw))
-        .h(px(32. * k))
+        .h(px(36. * k))
         .items_center()
         .gap(px(10. * k))
         .child(Icon::new(L::File).size(px(18. * k)).text_color(look.dim))
@@ -1475,11 +1476,11 @@ fn share_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> 
                 .child(div().text_size(px(11. * k)).text_color(look.dim).child(what)),
         )
         .children(close(cx));
-    let mut list = v_flex().w(px(iw)).gap(px(4. * k)).mt(px(8. * k));
+    let mut list = v_flex().w(px(iw)).gap(px(10. * k)).mt(px(14. * k));
     // the tools that take these files (Islet's drop on the island: send them, or work on them)
     let fits = if o.folders.is_empty() { rf_tools::Tool::for_files(&o.files) } else { Vec::new() };
     if !fits.is_empty() {
-        let mut row = h_flex().w(px(iw)).gap(px(6. * k)).items_center().child(Icon::new(L::Briefcase).size(px(14. * k)).text_color(look.dim));
+        let mut row = h_flex().w(px(iw)).gap(px(8. * k)).items_center().child(Icon::new(L::Briefcase).size(px(14. * k)).text_color(look.dim));
         for (i, tool) in fits.iter().copied().filter(|t| *t != rf_tools::Tool::ViewPdf).take(3).enumerate() {
             let files = o.files.clone();
             row = row.child(chip(("islet-drop-tool", i), super::tools_window::name(tool).to_string(), look, k, cx, move |me, cx| me.open_tools(Some(tool), files.clone(), cx)));
@@ -1487,16 +1488,43 @@ fn share_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> 
         list = list.child(row);
     }
     let room = if fits.is_empty() { 3 } else { 2 };
+    // every tool, with these files (the three above are only those that fit them best)
+    let all = o.files.clone();
+    list = list.child(
+        h_flex()
+            .id("islet-drop-tools")
+            .w(px(iw))
+            .h(px(row_h))
+            .px(px(12. * k))
+            .gap(px(10. * k))
+            .items_center()
+            .rounded(px(12. * k))
+            .bg(look.hover)
+            .cursor_pointer()
+            .hover(|s| s.bg(look.track))
+            .text_size(px(13. * k))
+            .child(Icon::new(L::Briefcase).size(px(16. * k)))
+            .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().child(t!("Open the office tools")))
+            .child(Icon::new(L::ChevronRight).size(px(14. * k)).text_color(look.dim))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |me, _, _, cx| {
+                    cx.stop_propagation();
+                    me.open_tools(None, all.clone(), cx);
+                    cx.notify();
+                }),
+            ),
+    );
     // a phone without Islet: a QR code its camera opens
     list = list.child(
         h_flex()
             .id("islet-peer-qr")
             .w(px(iw))
-            .h(px(30. * k))
-            .px(px(10. * k))
+            .h(px(row_h))
+            .px(px(12. * k))
             .gap(px(10. * k))
             .items_center()
-            .rounded(px(10. * k))
+            .rounded(px(12. * k))
             .bg(look.hover)
             .cursor_pointer()
             .hover(|s| s.bg(look.track))
@@ -1527,18 +1555,18 @@ fn share_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> 
                 .child(v_flex().child(t!("Looking for devices...")).child(t!("Open Islet on the phone or PC, on the same Wi-Fi."))),
         );
     } else {
-        list = list.child(div().text_size(px(11. * k)).text_color(look.dim).child(t!("Send to")));
+        list = list.child(div().mt(px(2. * k)).mb(px(-4. * k)).text_size(px(11. * k)).text_color(look.dim).child(t!("Send to")));
         for (i, p) in devices.iter().take(room).enumerate() {
             let peer = p.clone();
             list = list.child(
                 h_flex()
                     .id(("islet-peer", i))
                     .w(px(iw))
-                    .h(px(30. * k))
-                    .px(px(10. * k))
+                    .h(px(row_h))
+                    .px(px(12. * k))
                     .gap(px(10. * k))
                     .items_center()
-                    .rounded(px(10. * k))
+                    .rounded(px(12. * k))
                     .bg(look.hover)
                     .cursor_pointer()
                     .hover(|s| s.bg(look.track))
@@ -1578,7 +1606,7 @@ fn share_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> 
             );
         }
     }
-    v_flex().w(px(size.w)).h(px(size.h)).px(px(pad)).py(px(14. * k)).child(head).child(list)
+    v_flex().w(px(size.w)).h(px(size.h)).p(px(pad)).child(head).child(list)
 }
 
 /// An offer from another device: who sends what with Accept / Decline; then its progress and its end.
@@ -1906,15 +1934,20 @@ fn recording_card(me: &Island, size: Size, look: Look, now: u64, cx: &mut Contex
 fn clock_mini(me: &Island, size: Size, look: Look, now: u64, window: &mut Window, cx: &mut Context<Island>) -> Div {
     let k = me.k;
     let b = 44. * k;
-    let (icon, time, running, label) = match me.main_act() {
-        Some(Act::Stopwatch) => {
-            if me.stopwatch.running() {
-                // (tenths)
-                window.request_animation_frame();
-            }
-            (L::Watch, clock::stopwatch_text(me.stopwatch.shown(now)), me.stopwatch.running(), t!("Stopwatch"))
+    let watch = me.main_act() == Some(Act::Stopwatch);
+    let (icon, time, running, label) = if watch {
+        if me.stopwatch.running() {
+            // (tenths)
+            window.request_animation_frame();
         }
-        _ => (L::Timer, clock::countdown_text(me.timer.left(now)), me.timer.running(), t!("Timer")),
+        // (the laps marked so far, under the time: "Stopwatch · Lap 3")
+        let label = match me.laps.len() {
+            0 => t!("Stopwatch").to_string(),
+            n => format!("{} · {} {n}", t!("Stopwatch"), t!("Lap")),
+        };
+        (L::Watch, clock::stopwatch_text(me.stopwatch.shown(now)), me.stopwatch.running(), label)
+    } else {
+        (L::Timer, clock::countdown_text(me.timer.left(now)), me.timer.running(), t!("Timer").to_string())
     };
     h_flex()
         .w(px(size.w))
@@ -1926,9 +1959,11 @@ fn clock_mini(me: &Island, size: Size, look: Look, now: u64, window: &mut Window
         .child(
             v_flex()
                 .child(div().text_size(px(28. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().child(time))
-                .child(div().text_size(px(12. * k)).text_color(look.dim).child(if running { label.to_string() } else { t!("Paused").to_string() })),
+                .child(div().text_size(px(12. * k)).text_color(look.dim).child(if running { label } else { t!("Paused").to_string() })),
         )
         .child(div().flex_1())
+        // the stopwatch's lap, as on the clock card (only while it runs)
+        .when(watch, |d| d.child(round("islet-mini-lap", L::Flag, look.hover, look.text, b, cx, |me, cx| me.stopwatch_lap(cx)).when(!running, |e| e.opacity(0.4))))
         .child(round("islet-mini-toggle", if running { L::Pause } else { L::Play }, look.effect, gpui::white(), b, cx, |me, cx| me.clock_mini_toggle(cx)))
         .child(round("islet-mini-close", L::X, look.hover, look.text, b, cx, |me, cx| me.clock_mini_close(cx)))
 }

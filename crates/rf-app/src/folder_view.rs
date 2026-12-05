@@ -948,6 +948,8 @@ pub struct FolderView {
     disk_usage: Option<Entity<crate::disk_usage::DiskUsageView>>,
     /// HyperDownload's page, while this view shows it.
     downloads: Option<Entity<crate::downloads_view::DownloadsView>>,
+    /// The office tools' page (`Location::Tools`), made when it is first shown.
+    tools: Option<Entity<crate::islet::tools_window::ToolsWindow>>,
     /// Git status of the repository containing this folder (if any).
     pub git: Option<Arc<rf_win::git::GitStatus>>,
     /// Last commit per child of the current folder (commit columns), keyed by name.
@@ -1221,6 +1223,7 @@ impl FolderView {
             recycle: None,
             disk_usage: None,
             downloads: None,
+            tools: None,
             git: None,
             git_commits: None,
             column_cache: Default::default(),
@@ -1301,6 +1304,7 @@ impl FolderView {
             Location::Shell { .. } => L::Usb,
             Location::DiskUsage(_) => L::ChartPie,
             Location::Downloads => L::ArrowDownToLine,
+            Location::Tools => L::Briefcase,
             Location::Path(p) if rf_win::network::server_root(p).is_some() => L::Server,
             // the archive itself or a folder inside it (name check only: no disk access here, not even for a `.001` name)
             Location::Path(p) if crate::archive_view::is_browsable_path_by_name(p) => L::FileArchive,
@@ -5602,7 +5606,7 @@ impl FolderView {
         }
         let handle = match self.location() {
             Location::Settings => self.settings_scroll.clone(),
-            Location::Home | Location::DiskUsage(_) | Location::Downloads | Location::RecycleBin => return,
+            Location::Home | Location::DiskUsage(_) | Location::Downloads | Location::Tools | Location::RecycleBin => return,
             _ if self.view_mode == ViewMode::Columns => return,
             _ => self.scroll.0.borrow().base_handle.clone(),
         };
@@ -8411,6 +8415,17 @@ impl Render for FolderView {
                     }
                 };
                 div().size_full().child(dv).into_any_element()
+            }
+            Location::Tools => {
+                let tv = match &self.tools {
+                    Some(tv) => tv.clone(),
+                    None => {
+                        let tv = cx.new(crate::islet::tools_window::ToolsWindow::page);
+                        self.tools = Some(tv.clone());
+                        tv
+                    }
+                };
+                div().size_full().child(tv).into_any_element()
             }
             Location::Downloads => {
                 let dv = match &self.downloads {

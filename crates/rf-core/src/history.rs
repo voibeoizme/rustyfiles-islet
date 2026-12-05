@@ -21,6 +21,8 @@ pub enum Location {
     DiskUsage(PathBuf),
     /// HyperDownload's page: what is downloading and what was downloaded.
     Downloads,
+    /// The office tools' page (Islet fork: PDF, pictures, Office files), the sidebar's row above Settings.
+    Tools,
 }
 
 impl Location {
@@ -39,6 +41,7 @@ impl Location {
             }
             // (HyperDownload's page, as a saved session names it)
             "rustyfiles:downloads" => Some(Location::Downloads),
+            "rustyfiles:tools" => Some(Location::Tools),
             _ => None,
         }
     }
@@ -100,7 +103,7 @@ impl Location {
             },
             Location::Search { root, .. } => Some(Location::Path(root.clone())),
             Location::DiskUsage(p) => Some(Location::Path(p.clone())),
-            Location::RecycleBin | Location::Settings | Location::Tag(_) | Location::Library { .. } | Location::Downloads => {
+            Location::RecycleBin | Location::Settings | Location::Tag(_) | Location::Library { .. } | Location::Downloads | Location::Tools => {
                 Some(Location::Home)
             }
             Location::Shell { parsing, .. } => Some(shell_parent(parsing)),
@@ -120,6 +123,7 @@ impl Location {
             Location::Shell { name, .. } => name.clone(),
             Location::DiskUsage(p) => format!("Disk kullanımı — {}", display_name(p)),
             Location::Downloads => "HyperDownload".into(),
+            Location::Tools => "Araçlar".into(),
             Location::Path(p) => display_name(p),
         }
     }

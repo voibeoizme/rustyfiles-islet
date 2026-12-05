@@ -375,6 +375,44 @@ fn update_jump_list(places: &crate::places::Places) {
 /// How long the jump list waits after a change of its content before it is written (see `update_jump_list`).
 const JUMP_LIST_SETTLE: std::time::Duration = std::time::Duration::from_millis(400);
 
+/// The office tools' page, asked for from outside a window (the island, a start with `--tools=`): `tool` and `files` go to it, and
+/// the window that has the page open comes forward on it; else the most recent window opens it in a new tab; else a window opens on
+/// it. Says whether the request is taken care of.
+pub fn show_tools(tool: Option<rf_tools::Tool>, files: Vec<PathBuf>, cx: &mut App) -> bool {
+    crate::islet::tools_window::request(tool, files);
+    let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
+    let usable: Vec<_> = list.into_iter().rev().filter_map(|(h, ws)| ws.upgrade().map(|ws| (h, ws))).filter(|(_, ws)| ws.read(cx).picker.is_none()).collect();
+    for (handle, ws) in &usable {
+        let tab = ws.read(cx).tabs.iter().position(|t| matches!(t.view().read(cx).location(), Location::Tools));
+        let Some(tab) = tab else { continue };
+        let shown = handle
+            .update(cx, |_, window, cx| {
+                ws.update(cx, |w, cx| {
+                    w.activate(tab, window, cx);
+                    // (the page takes the request at its next frame)
+                    w.tabs[tab].view().update(cx, |_, cx| cx.notify());
+                });
+                window.activate_window();
+            })
+            .is_ok();
+        if shown {
+            return true;
+        }
+    }
+    if let Some((handle, ws)) = usable.first() {
+        let shown = handle
+            .update(cx, |_, window, cx| {
+                ws.update(cx, |w, cx| w.open_tab(Location::Tools, window, cx));
+                window.activate_window();
+            })
+            .is_ok();
+        if shown {
+            return true;
+        }
+    }
+    crate::open_main_window_made(Some(Location::Tools), None, None, cx)
+}
+
 /// Settings, asked for from outside a window (DirectLook's tray icon, the tray menu, a start with `--settings=<page>`): the window
 /// that has Settings open comes forward, on that tab; a new window is opened only when none has. WHY (issue 33: "... opens the
 /// Settings window multiple times (up to 5)"): every such request opened another window, so the five messages a tray sends for a
@@ -544,6 +582,7 @@ fn session_text(loc: &Location) -> String {
         Location::Search { root, .. } => root.to_string_lossy().into_owned(),
         Location::RecycleBin => "shell:RecycleBinFolder".into(),
         Location::Downloads => "rustyfiles:downloads".into(),
+        Location::Tools => "rustyfiles:tools".into(),
         Location::Shell { parsing, name } => format!("{SHELL_PREFIX}{parsing}\t{name}"),
         _ => String::new(),
     }
@@ -782,6 +821,9 @@ pub fn route_ipc_shown(msg: String, cx: &mut App) -> bool {
     if msg.trim() == crate::downloads_view::LAUNCH_ARG {
         crate::downloads_view::open_window(cx);
         return true;
+    }
+    if let Some((tool, files)) = crate::islet::tools_window::parse_message(&msg) {
+        return show_tools(tool, files, cx);
     }
     if msg.trim() == crate::quick_search::LAUNCH_ARG {
         crate::quick_search::toggle(cx);
@@ -5445,9 +5487,10 @@ impl Workspace {
             ));
         }
         col = col.child(div().h_2().when(explorer_look, |d| d.flex_shrink_0()));
-        // HyperDownload's page, when the add-on is installed (above the Recycle Bin)
-        if self.hd_installed && !hd_top {
-            col = col.child(self.sidebar_item(
+        // HyperDownload's page, when the add-on is installed: a fixed row at the foot of the sidebar, above Tools and Settings, seen
+        // without scrolling (Islet fork; it stood above the Recycle Bin, at the end of a long list)
+        let hd_foot = (self.hd_installed && !hd_top).then(|| {
+            self.sidebar_item(
                 "sb-downloads".into(),
                 L::ArrowDownToLine,
                 // in the accent like the other places' icons (HyperDownload issue 1), not the add-on's own ember
@@ -5460,8 +5503,22 @@ impl Workspace {
                 p,
                 cx,
                 &["folder-downloads", "user-downloads"],
-            ));
-        }
+            )
+        });
+        // the office tools' page (Islet fork): a fixed row above Settings
+        let tools = self.sidebar_item(
+            "sb-tools".into(),
+            L::Briefcase,
+            p.accent,
+            t!("Araçlar").into(),
+            Location::Tools,
+            cur == Location::Tools,
+            false,
+            None,
+            p,
+            cx,
+            &[],
+        );
         // (it can be left out, Settings › Appearance › Sidebar sections: discussion 720)
         col = col.when(shown("recycle"), |col| col.child(self.sidebar_item(
             "sb-recycle".into(),
@@ -5575,20 +5632,20 @@ impl Workspace {
             )
             // (the Explorer look: the line runs the sidebar's whole width, under the scrollbar's track too; inset, it stopped 8 px short
             // of the track's right edge and left a notch in the corner, issue 229)
-            // (not while Settings is the command bar's button: issue 295)
-            .when(!settings_on_bar, |d| {
-                d.child(div().when(!explorer_look, |d| d.mx_2()).h(px(1.)).when(explorer_look, |d| d.flex_shrink_0()).bg(p.divider))
-                    // (in the Explorer look with the list's own insets, so that its row lines up with the places above it: 8 px in at
-                    // the left, it stood 6 px right of them and ran past their right edge; on the rail, 2 px a side like the list there)
-                    .child(
-                        div()
-                            .when(explorer_look && !rail, |d| d.pl(px(2.)).pr(px(8. + SIDEBAR_BAR_ROOM)))
-                            .when(explorer_look && rail, |d| d.px(px(2.)))
-                            .when(!explorer_look, |d| d.px_2())
-                            .py_1()
-                            .child(settings),
-                    )
-            })
+            // (Settings is left out while it is the command bar's button: issue 295; HyperDownload and Tools stay)
+            .child(div().when(!explorer_look, |d| d.mx_2()).h(px(1.)).when(explorer_look, |d| d.flex_shrink_0()).bg(p.divider))
+            // (in the Explorer look with the list's own insets, so that its row lines up with the places above it: 8 px in at the left, it
+            // stood 6 px right of them and ran past their right edge; on the rail, 2 px a side like the list there)
+            .child(
+                div()
+                    .when(explorer_look && !rail, |d| d.pl(px(2.)).pr(px(8. + SIDEBAR_BAR_ROOM)))
+                    .when(explorer_look && rail, |d| d.px(px(2.)))
+                    .when(!explorer_look, |d| d.px_2())
+                    .py_1()
+                    .children(hd_foot)
+                    .child(tools)
+                    .when(!settings_on_bar, |d| d.child(settings)),
+            )
     }
 
     fn render_statusbar(&mut self, p: &Palette, strip_bar_w: Option<f32>, cx: &mut Context<Self>) -> impl IntoElement + use<> {

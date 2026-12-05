@@ -42,6 +42,8 @@ pub const REC_SETUP: Size = Size::new(440.0, 256.0, 34.0);
 pub const SHOT: Size = Size::new(540.0, 76.0, 34.0);
 /// The first click on a running timer's or stopwatch's pill: Islet's small clock card.
 pub const CLOCK_MINI: Size = Size::new(340.0, 84.0, 34.0);
+/// The small clock card of a stopwatch: wider, for its lap button.
+pub const CLOCK_MINI_WATCH: Size = Size::new(400.0, 84.0, 34.0);
 /// The pill while a download runs: the file, its bar, the percent and the size.
 pub const DOWNLOAD_PILL: Size = Size::new(360.0, 36.0, 18.0);
 /// The downloads' card: a head, then a row a download (at most [`DOWNLOAD_ROWS`] shown).
@@ -69,7 +71,8 @@ pub const HEAD_ROW: f32 = 40.0;
 pub const HOME_PAD: f32 = 20.0;
 pub const HOME_GAP: f32 = 16.0;
 /// Files dropped on the island: the devices to send them to.
-pub const SHARE: Size = Size::new(420.0, 244.0, 34.0);
+/// (20 px margins; the files, the tools that fit them, "Open the office tools", the phone's QR, two devices: rows 36 high, 10 apart)
+pub const SHARE: Size = Size::new(420.0, 324.0, 34.0);
 /// An offer that came in: who sends what, Accept / Decline.
 pub const OFFER: Size = Size::new(420.0, 148.0, 34.0);
 /// The QR code for a phone: the code at the left, what to do and what came at the right.

@@ -693,12 +693,11 @@ impl FolderView {
             let shelf_items = items.to_vec();
             v.push(Item::action(t!("Rafa ekle"), icon(L::Inbox), act(me, move |_, _, cx| cx.emit(FolderEvent::AddToShelf(shelf_items.clone())))).hint(crate::keymap_editor::menu_keys("Ctrl+Shift+S", cx)));
         }
-        if !in_archive && cx.global::<crate::settings::Settings>().islet.enabled && !rf_tools::Tool::for_files(items).is_empty() {
+        // (the Tools page of this window, Islet fork: it was the island's window, and the island had to be running)
+        if !in_archive && !rf_tools::Tool::for_files(items).is_empty() {
             let paths = items.to_vec();
-            v.push(Item::action(t!("Islet tools…"), icon(L::Briefcase), move |_, _| {
-                if !crate::islet::control::tools(&paths) {
-                    log::warn!("islet: the island did not take the files for its tools");
-                }
+            v.push(Item::action(t!("Islet tools…"), icon(L::Briefcase), move |_, cx| {
+                crate::workspace::show_tools(None, paths.clone(), cx);
             }));
         }
         if !in_archive && crate::ferry::island_hosts(cx) {

@@ -739,6 +739,12 @@ pub fn main() {
     // `--settings=dock`: straight to Settings → Dock
     let settings_arg = std::env::args().nth(1).and_then(|a| a.strip_prefix("--settings=").map(str::to_string));
     let open_look_settings = settings_arg.is_some();
+    // `--tools=<n> <file>...`: the office tools' page (Islet fork; the island asks for it), with a tool and the files given
+    let tools_msg = std::env::args().nth(1).filter(|a| a.starts_with(islet::tools_window::ARG)).map(|first| {
+        let tool = first.strip_prefix(islet::tools_window::ARG).and_then(|n| n.parse::<usize>().ok()).and_then(|i| rf_tools::Tool::ALL.get(i).copied());
+        let files: Vec<PathBuf> = std::env::args().skip(2).map(PathBuf::from).collect();
+        islet::tools_window::message(tool, &files)
+    });
     // `--pick <pipe>`: an app's Open/Save dialog (rustyfiles_dialog.dll) asks for a file
     let pick = (std::env::args().nth(1).as_deref() == Some("--pick")).then(|| std::env::args().nth(2)).flatten();
     // `--bar-preview`: our taskbar, as an ordinary window (see taskbar_preview)
@@ -776,7 +782,7 @@ pub fn main() {
         shell::note_host_start(&std::env::args().skip(1).collect::<Vec<_>>());
     }
     let arg = std::env::args().nth(1).map(|a| a.trim().trim_matches('"').to_string()).filter(|a| !a.is_empty());
-    let arg = arg.filter(|_| !open_look_settings && pick.is_none() && !bar_preview && !quick_search && !dock && !islet && !no_window && !background_start && !snip_only);
+    let arg = arg.filter(|_| !open_look_settings && tools_msg.is_none() && pick.is_none() && !bar_preview && !quick_search && !dock && !islet && !no_window && !background_start && !snip_only);
     // jump list task "New window"
     let new_window = arg.as_deref() == Some(rf_win::jumplist::NEW_WINDOW_ARG);
     // `--downloads`: HyperDownload's window (a running rustyfiles opens it; a first start opens it beside its own window)
@@ -803,7 +809,7 @@ pub fn main() {
         }
         other => other,
     };
-    let mut start: Option<Location> = None;
+    let mut start: Option<Location> = if tools_msg.is_some() { Some(Location::Tools) } else { None };
     // Explorer's `/select,<file>`: its folder, with the file selected
     // (callers also write `/select, <file>`: the path then comes as the next argument)
     // (and `--select <file>`, issue 848: the same for scripts and agents that do not know Explorer's form)
@@ -956,6 +962,7 @@ pub fn main() {
     // Single instance: a second launch opens its folder as a tab in the running window.
     let message = match &start {
         _ if open_look_settings => look::ipc::ToApp::OpenSettings.encode(),
+        _ if tools_msg.is_some() => tools_msg.clone().unwrap_or_default(),
         _ if pick.is_some() => format!("{}{}", picker::PICK_PREFIX, pick.as_deref().unwrap_or_default()),
         _ if new_window => rf_win::jumplist::NEW_WINDOW_ARG.to_string(),
         _ if downloads_window => downloads_view::LAUNCH_ARG.to_string(),
@@ -1038,6 +1045,10 @@ pub fn main() {
     }
     if downloads_window {
         let _ = ipc_tx.unbounded_send(downloads_view::LAUNCH_ARG.to_string());
+    }
+    // (this process is the first, started for the tools: its window opens on their page; the files and the tool follow the same way)
+    if let Some(msg) = &tools_msg {
+        let _ = ipc_tx.unbounded_send(msg.clone());
     }
     if let Some(rx) = shell_select {
         let tx = ipc_tx.clone();
