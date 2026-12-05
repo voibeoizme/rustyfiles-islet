@@ -421,6 +421,15 @@ fn notice(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island
             if *ok { t!("Downloaded") } else { t!("The download failed") }.to_string(),
             if *ok { gpui_kit::rgb(0x30D158).into() } else { gpui_kit::rgb(0xFF453A).into() },
         ),
+        Some(Notice::Tool { title, result }) => match result {
+            Ok(files) => (
+                L::CircleCheck,
+                files.first().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                if files.len() > 1 { format!("{title} · {} {}", files.len(), t!("files")) } else { format!("{title} · {}", t!("Done")) },
+                gpui_kit::rgb(0x30D158).into(),
+            ),
+            Err(e) => (L::TriangleAlert, title.clone(), e.clone(), gpui_kit::rgb(0xFF453A).into()),
+        },
         Some(Notice::Shot(_) | Notice::Recorded(_)) | None => (L::Bell, String::new(), String::new(), look.text),
     };
     // the timer's bell swings while it rings
@@ -445,6 +454,16 @@ fn notice(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island
             .child(div().flex_1())
             .child(text_button("islet-dl-open", t!("Open").to_string(), false, look, k, cx, move |me, cx| me.open_download(open.clone(), cx)))
             .child(text_button("islet-dl-show", t!("Show").to_string(), true, look, k, cx, move |me, cx| me.show_download(show.clone(), cx)));
+    }
+    if let Some(Notice::Tool { result: Ok(files), .. }) = &me.notice
+        && let Some(first) = files.first()
+    {
+        let (open, show, send) = (first.clone(), first.clone(), files.clone());
+        return out
+            .child(div().flex_1())
+            .child(text_button("islet-tool-open", t!("Open").to_string(), false, look, k, cx, move |me, cx| me.open_download(open.clone(), cx)))
+            .child(text_button("islet-tool-show", t!("Show").to_string(), false, look, k, cx, move |me, cx| me.show_download(show.clone(), cx)))
+            .child(text_button("islet-tool-send", t!("Send").to_string(), true, look, k, cx, move |me, cx| me.dropped(send.clone(), cx)));
     }
     let reminder = matches!(me.notice, Some(Notice::Reminder { .. }));
     if !rings && !reminder {
@@ -546,6 +565,7 @@ fn header(me: &Island, size: Size, look: Look, home: bool, cx: &mut Context<Isla
     if me.s.recording {
         right = right.child(round("islet-record", L::Video, glass, look.text, d, cx, |me, cx| me.record_setup(cx)));
     }
+    right = right.child(round("islet-tools", L::Briefcase, glass, look.text, d, cx, |me, cx| me.open_tools(None, Vec::new(), cx)));
     right = right.child(round("islet-settings", L::Settings, glass, look.text, d, cx, |me, _| me.open_settings()));
     h_flex()
         .w(px(size.w))
@@ -1250,6 +1270,17 @@ fn share_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> 
         )
         .children(close(cx));
     let mut list = v_flex().w(px(iw)).gap(px(4. * k)).mt(px(8. * k));
+    // the tools that take these files (Islet's drop on the island: send them, or work on them)
+    let fits = if o.folders.is_empty() { rf_tools::Tool::for_files(&o.files) } else { Vec::new() };
+    if !fits.is_empty() {
+        let mut row = h_flex().w(px(iw)).gap(px(6. * k)).items_center().child(Icon::new(L::Briefcase).size(px(14. * k)).text_color(look.dim));
+        for (i, tool) in fits.iter().copied().filter(|t| *t != rf_tools::Tool::ViewPdf).take(3).enumerate() {
+            let files = o.files.clone();
+            row = row.child(chip(("islet-drop-tool", i), super::tools_window::name(tool).to_string(), look, k, cx, move |me, cx| me.open_tools(Some(tool), files.clone(), cx)));
+        }
+        list = list.child(row);
+    }
+    let room = if fits.is_empty() { 3 } else { 2 };
     // a phone without Islet: a QR code its camera opens
     list = list.child(
         h_flex()
@@ -1291,7 +1322,7 @@ fn share_card(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -> 
         );
     } else {
         list = list.child(div().text_size(px(11. * k)).text_color(look.dim).child(t!("Send to")));
-        for (i, p) in devices.iter().take(3).enumerate() {
+        for (i, p) in devices.iter().take(room).enumerate() {
             let peer = p.clone();
             list = list.child(
                 h_flex()

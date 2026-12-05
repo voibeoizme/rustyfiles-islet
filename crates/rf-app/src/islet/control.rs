@@ -30,6 +30,8 @@ pub enum Command {
     Reload,
     /// Send these files (rustyfiles' "Send file…" menu): the island lists the devices for them.
     Share(Vec<std::path::PathBuf>),
+    /// Open the Tools window with these files (rustyfiles' "Islet tools…" menu).
+    Tools(Vec<std::path::PathBuf>),
     Nothing,
 }
 
@@ -38,8 +40,19 @@ pub fn share_line(paths: &[std::path::PathBuf]) -> String {
     std::iter::once("share".to_string()).chain(paths.iter().map(|p| p.to_string_lossy().into_owned())).collect::<Vec<_>>().join("\t")
 }
 
+/// The line that asks the island to open the Tools window with `paths`.
+pub fn tools_line(paths: &[std::path::PathBuf]) -> String {
+    std::iter::once("tools".to_string()).chain(paths.iter().map(|p| p.to_string_lossy().into_owned())).collect::<Vec<_>>().join("\t")
+}
+
 pub fn parse_command(line: &str) -> Command {
     let line = line.trim_end_matches(['\r', '\n']);
+    if line == "tools" {
+        return Command::Tools(Vec::new());
+    }
+    if let Some(rest) = line.strip_prefix("tools\t") {
+        return Command::Tools(rest.split('\t').filter(|p| !p.is_empty()).map(std::path::PathBuf::from).collect());
+    }
     if let Some(rest) = line.strip_prefix("share\t") {
         let paths: Vec<std::path::PathBuf> = rest.split('\t').filter(|p| !p.is_empty()).map(std::path::PathBuf::from).collect();
         return if paths.is_empty() { Command::Nothing } else { Command::Share(paths) };
@@ -54,6 +67,11 @@ pub fn parse_command(line: &str) -> Command {
 /// Asks the island to send `paths` (it shows the devices). False when no island answered.
 pub fn share(paths: &[std::path::PathBuf]) -> bool {
     rf_win::single_instance::send_to(APP, &share_line(paths))
+}
+
+/// Asks the island to open the Tools window with `paths`. False when no island answered.
+pub fn tools(paths: &[std::path::PathBuf]) -> bool {
+    rf_win::single_instance::send_to(APP, &tools_line(paths))
 }
 
 /// What the main rustyfiles does about the island.
@@ -315,7 +333,9 @@ mod tests {
         assert_eq!(parse_command("ping"), Command::Nothing);
         assert_eq!(parse_command("hello"), Command::Nothing);
         let paths = vec![std::path::PathBuf::from(r"C:\a b\x.txt"), std::path::PathBuf::from(r"D:\y")];
-        assert_eq!(parse_command(&(share_line(&paths) + "\r\n")), Command::Share(paths));
+        assert_eq!(parse_command(&(share_line(&paths) + "\r\n")), Command::Share(paths.clone()));
+        assert_eq!(parse_command(&(tools_line(&paths) + "\r\n")), Command::Tools(paths));
+        assert_eq!(parse_command("tools"), Command::Tools(Vec::new()));
         assert_eq!(parse_command("share\t"), Command::Nothing);
     }
 

@@ -1,0 +1,981 @@
+//! The Tools window (Islet's ToolsHost): the office tools of `rf_tools`. At the left the tools by group and the jobs; at the right the
+//! tools' grid with a place to drop files, or the open tool: its files, its options, and Run. A job runs on a worker thread; the window
+//! shows how far it is, and when it ends the island says so (Open, Show, Send). Results go beside the files, never over them.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Duration;
+
+use gpui_kit::assets::IconName as L;
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use rf_tools::pdf::{Layout, Level, Orientation, PagePick, Paper};
+use rf_tools::{Group, ImageFormat, Task, Tool};
+
+use super::island::Island;
+use crate::t;
+use crate::theme::{self, Palette};
+
+/// The tool's name.
+pub(super) fn name(tool: Tool) -> &'static str {
+    match tool {
+        Tool::ViewPdf => t!("View PDF"),
+        Tool::ArrangePdf => t!("Arrange pages"),
+        Tool::MergePdf => t!("Merge PDF"),
+        Tool::SplitPdf => t!("Split PDF"),
+        Tool::CompressPdf => t!("Compress PDF"),
+        Tool::ImagesToPdf => t!("Pictures to PDF"),
+        Tool::PdfToImages => t!("PDF to pictures"),
+    }
+}
+
+fn about(tool: Tool) -> &'static str {
+    match tool {
+        Tool::ViewPdf => t!("Read a PDF page by page."),
+        Tool::ArrangePdf => t!("Change the order of the pages, turn them, take some out."),
+        Tool::MergePdf => t!("Two or more PDFs into one, in the order you set."),
+        Tool::SplitPdf => t!("One PDF a page, or one a range of pages."),
+        Tool::CompressPdf => t!("Smaller pictures inside, a smaller file. A PDF of text hardly shrinks."),
+        Tool::ImagesToPdf => t!("JPG, PNG, WebP... one picture a page, on A4 or as big as the picture."),
+        Tool::PdfToImages => t!("Every page as a PNG or JPG picture."),
+    }
+}
+
+pub(super) fn icon(tool: Tool) -> L {
+    match tool {
+        Tool::ViewPdf => L::BookOpen,
+        Tool::ArrangePdf => L::LayoutGrid,
+        Tool::MergePdf => L::Combine,
+        Tool::SplitPdf => L::Scissors,
+        Tool::CompressPdf => L::Minimize2,
+        Tool::ImagesToPdf => L::FileImage,
+        Tool::PdfToImages => L::Image,
+    }
+}
+
+/// What a result is called beside its file: "Report (merged).pdf".
+fn note(tool: Tool) -> String {
+    match tool {
+        Tool::MergePdf => t!("merged"),
+        Tool::SplitPdf => t!("split"),
+        Tool::ArrangePdf => t!("arranged"),
+        Tool::CompressPdf => t!("compressed"),
+        Tool::ImagesToPdf => t!("PDF"),
+        Tool::PdfToImages => t!("pictures"),
+        Tool::ViewPdf => "",
+    }
+    .to_string()
+}
+
+fn group_name(g: Group) -> &'static str {
+    match g {
+        Group::Pdf => t!("PDF"),
+        Group::Convert => t!("Convert"),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum JobState {
+    Running,
+    Done(Vec<PathBuf>),
+    Failed(String),
+    Cancelled,
+}
+
+struct Job {
+    id: u64,
+    tool: Tool,
+    what: String,
+    progress: Arc<AtomicU32>,
+    cancel: Arc<AtomicBool>,
+    state: JobState,
+}
+
+impl Job {
+    fn fraction(&self) -> f32 {
+        f32::from_bits(self.progress.load(Ordering::Relaxed))
+    }
+}
+
+/// A page drawn small (arranging) or big (viewing).
+type Pages = HashMap<u32, Arc<RenderImage>>;
+
+pub(super) struct ToolsWindow {
+    island: WeakEntity<Island>,
+    tool: Option<Tool>,
+    files: Vec<PathBuf>,
+    level: Level,
+    layout: Layout,
+    format: ImageFormat,
+    dpi: u32,
+    /// Split: one file a page (else by `ranges`).
+    each_page: bool,
+    ranges: String,
+    /// Arrange: the pages of the result, in order.
+    picks: Vec<PagePick>,
+    page_count: u32,
+    pages: Pages,
+    /// The pages as drawn, to turn them (arranging), and the turned ones by (page, quarter turns).
+    raw: HashMap<u32, rf_win::thumbs::Bgra>,
+    turned: HashMap<(u32, i32), Arc<RenderImage>>,
+    /// The file and width the pages were drawn for (a new file or tool draws them again).
+    pages_for: Option<(PathBuf, u32)>,
+    pages_gen: u64,
+    jobs: Vec<Job>,
+    next_job: u64,
+    /// A line under the options: why Run cannot go, or what went wrong.
+    said: Option<String>,
+    ticking: bool,
+}
+
+thread_local! {
+    static OPEN: RefCell<Option<WindowHandle<ToolsWindow>>> = const { RefCell::new(None) };
+}
+
+/// Opens the Tools window (or brings it up), on `tool` with `files` when given: a tool that does not take them opens the grid with them.
+pub(super) fn open(island: WeakEntity<Island>, tool: Option<Tool>, files: Vec<PathBuf>, cx: &mut App) {
+    let tool = tool.or_else(|| {
+        let fits = Tool::for_files(&files);
+        (fits.len() == 1).then(|| fits[0])
+    });
+    if let Some(h) = OPEN.with(|o| *o.borrow()) {
+        let ok = h
+            .update(cx, |w, window, cx| {
+                if !files.is_empty() || tool.is_some() {
+                    w.show(tool, files.clone(), cx);
+                }
+                window.activate_window();
+            })
+            .is_ok();
+        if ok {
+            super::raise(h.into(), cx);
+            return;
+        }
+    }
+    let (w, h) = (960., 640.);
+    let bounds = match cx.primary_display().map(|d| d.bounds()) {
+        Some(d) => Bounds::new(point(d.origin.x + (d.size.width - px(w)) / 2., d.origin.y + (d.size.height - px(h)) / 2.), size(px(w), px(h))),
+        None => Bounds::new(point(px(100.), px(100.)), size(px(w), px(h))),
+    };
+    let opts = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions { title: Some(t!("Tools").into()), ..Default::default() }),
+        window_min_size: Some(size(px(720.), px(480.))),
+        focus: true,
+        show: true,
+        ..Default::default()
+    };
+    let r = gpui_kit::open_window(opts, cx, move |_, cx| {
+        cx.new(|cx| {
+            let mut w = ToolsWindow {
+                island,
+                tool: None,
+                files: Vec::new(),
+                level: Level::Medium,
+                layout: Layout::default(),
+                format: ImageFormat::Png,
+                dpi: 150,
+                each_page: true,
+                ranges: String::new(),
+                picks: Vec::new(),
+                page_count: 0,
+                pages: Pages::new(),
+                raw: HashMap::new(),
+                turned: HashMap::new(),
+                pages_for: None,
+                pages_gen: 0,
+                jobs: Vec::new(),
+                next_job: 1,
+                said: None,
+                ticking: false,
+            };
+            w.show(tool, files, cx);
+            w
+        })
+    });
+    match r {
+        Ok((handle, _)) => {
+            if let Some(h) = handle.downcast::<ToolsWindow>() {
+                OPEN.with(|o| *o.borrow_mut() = Some(h));
+            }
+            super::raise(handle, cx);
+        }
+        Err(e) => log::warn!("islet: the Tools window did not open: {e:#}"),
+    }
+}
+
+impl ToolsWindow {
+    fn show(&mut self, tool: Option<Tool>, files: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.tool = tool;
+        self.said = None;
+        self.files = match tool {
+            Some(t) => files.into_iter().filter(|f| rf_tools::kind_of(f) == Some(t.accepts())).collect(),
+            None => files,
+        };
+        if let Some(t) = tool
+            && !t.many()
+        {
+            self.files.truncate(1);
+        }
+        self.load_pages(cx);
+        cx.notify();
+    }
+
+    /// The files added by a drop or the dialog: to the open tool, or to the grid (which then shows the tools that take them).
+    fn add(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
+        match self.tool {
+            Some(t) if t.many() => {
+                let mut all = self.files.clone();
+                for f in files {
+                    if !all.contains(&f) {
+                        all.push(f);
+                    }
+                }
+                self.show(Some(t), all, cx);
+            }
+            Some(t) => self.show(Some(t), files, cx),
+            None => {
+                let fits = Tool::for_files(&files);
+                if fits.len() == 1 {
+                    self.show(Some(fits[0]), files, cx);
+                } else {
+                    self.files = files;
+                    self.said = fits.is_empty().then(|| t!("No tool takes these files.").to_string());
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    fn choose_files(&mut self, cx: &mut Context<Self>) {
+        let kind = self.tool.map(Tool::accepts);
+        let many = self.tool.is_none_or(Tool::many);
+        let (send, receive) = futures::channel::oneshot::channel();
+        let title = t!("Choose files");
+        let (label, pattern) = match kind {
+            Some(rf_tools::Kind::Pdf) => (t!("PDF files"), "*.pdf"),
+            Some(rf_tools::Kind::Image) => (t!("Pictures"), "*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.tif;*.tiff;*.gif"),
+            None => (t!("PDF files and pictures"), "*.pdf;*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.tif;*.tiff;*.gif"),
+        };
+        rf_win::sta::run(move |owner| {
+            let got = if many {
+                rf_win::dialogs::pick_many(owner, title, &[(label, pattern)])
+            } else {
+                rf_win::dialogs::pick(owner, title, rf_win::dialogs::Pick::File { filters: &[(label, pattern)] }).into_iter().collect()
+            };
+            let _ = send.send(got);
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(files) = receive.await
+                && !files.is_empty()
+            {
+                let _ = this.update(cx, |w, cx| w.add(files, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Draws the pages of the open PDF for viewing or arranging (on a worker thread, page by page).
+    fn load_pages(&mut self, cx: &mut Context<Self>) {
+        let width = match self.tool {
+            Some(Tool::ViewPdf) => 900,
+            Some(Tool::ArrangePdf) => 220,
+            _ => return,
+        };
+        let Some(file) = self.files.first().cloned() else { return };
+        if self.pages_for.as_ref() == Some(&(file.clone(), width)) {
+            return;
+        }
+        self.pages_for = Some((file.clone(), width));
+        self.pages.clear();
+        self.raw.clear();
+        self.turned.clear();
+        self.picks.clear();
+        self.page_count = 0;
+        self.pages_gen += 1;
+        let generation = self.pages_gen;
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<Result<(u32, u32, Option<rf_win::thumbs::Bgra>), String>>();
+        std::thread::spawn(move || {
+            let pdf = match rf_tools::render::open(&file, None) {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = tx.unbounded_send(Err(match e {
+                        rf_tools::ToolError::Password(_) => t!("This PDF is protected with a password.").to_string(),
+                        other => other.to_string(),
+                    }));
+                    return;
+                }
+            };
+            let n = pdf.page_count().min(500);
+            for i in 0..n {
+                let page = pdf.render(i, width).ok();
+                if tx.unbounded_send(Ok((n, i + 1, page))).is_err() {
+                    break;
+                }
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt;
+            while let Some(msg) = rx.next().await {
+                let alive = this.update(cx, |w, cx| {
+                    if w.pages_gen != generation {
+                        return false;
+                    }
+                    match msg {
+                        Ok((n, page, bgra)) => {
+                            if w.page_count != n {
+                                w.page_count = n;
+                                w.picks = (1..=n).map(|page| PagePick { page, turns: 0 }).collect();
+                            }
+                            if let Some(bgra) = bgra {
+                                if w.tool == Some(Tool::ArrangePdf) {
+                                    w.raw.insert(page, bgra.clone());
+                                }
+                                if let Some(img) = crate::dock::icons::to_image(bgra) {
+                                    w.pages.insert(page, img);
+                                }
+                            }
+                        }
+                        Err(e) => w.said = Some(e),
+                    }
+                    cx.notify();
+                    true
+                });
+                if !matches!(alive, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The task the open tool would run now, or why it cannot.
+    fn task(&self) -> Result<Task, String> {
+        let tool = self.tool.ok_or_default()?;
+        let need = |ok: bool, why: &str| if ok { Ok(()) } else { Err(why.to_string()) };
+        let note = note(tool);
+        match tool {
+            Tool::ViewPdf => Err(String::new()),
+            Tool::MergePdf => {
+                need(self.files.len() >= 2, t!("Add two PDFs or more."))?;
+                Ok(Task::Merge { files: self.files.clone(), note })
+            }
+            Tool::CompressPdf => {
+                need(!self.files.is_empty(), t!("Add a PDF."))?;
+                Ok(Task::Compress { files: self.files.clone(), level: self.level, note })
+            }
+            Tool::ImagesToPdf => {
+                need(!self.files.is_empty(), t!("Add pictures."))?;
+                Ok(Task::ImagesToPdf { files: self.files.clone(), layout: self.layout, note })
+            }
+            Tool::SplitPdf => {
+                let file = self.files.first().cloned().ok_or_else(|| t!("Add a PDF.").to_string())?;
+                let ranges = if self.each_page {
+                    Vec::new()
+                } else {
+                    let n = rf_tools::pdf::page_count(&file).map_err(|e| e.to_string())?;
+                    rf_tools::parse_ranges(&self.ranges, n).ok_or_else(|| format!("{} (1-{n})", t!("Write the pages as 1-3, 5, 8-")))?
+                };
+                Ok(Task::Split { file, ranges, note })
+            }
+            Tool::ArrangePdf => {
+                let file = self.files.first().cloned().ok_or_else(|| t!("Add a PDF.").to_string())?;
+                need(!self.picks.is_empty(), t!("Keep one page at least."))?;
+                Ok(Task::Arrange { file, pages: self.picks.clone(), note })
+            }
+            Tool::PdfToImages => {
+                let file = self.files.first().cloned().ok_or_else(|| t!("Add a PDF.").to_string())?;
+                Ok(Task::PdfToImages { file, format: self.format, dpi: self.dpi, note })
+            }
+        }
+    }
+
+    fn run(&mut self, cx: &mut Context<Self>) {
+        let task = match self.task() {
+            Ok(t) => t,
+            Err(why) => {
+                self.said = (!why.is_empty()).then_some(why);
+                cx.notify();
+                return;
+            }
+        };
+        let Some(tool) = self.tool else { return };
+        let progress = Arc::new(AtomicU32::new(0f32.to_bits()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let id = self.next_job;
+        self.next_job += 1;
+        let what = match self.files.as_slice() {
+            [one] => one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            many => format!("{} {}", many.len(), t!("files")),
+        };
+        self.jobs.insert(0, Job { id, tool, what, progress: progress.clone(), cancel: cancel.clone(), state: JobState::Running });
+        self.jobs.truncate(12);
+        self.said = None;
+        let (send, receive) = futures::channel::oneshot::channel();
+        std::thread::spawn(move || {
+            let report = |f: f32| progress.store(f.to_bits(), Ordering::Relaxed);
+            let r = rf_tools::run(&task, &rf_tools::Progress { report: &report, cancel: &cancel });
+            let _ = send.send(r);
+        });
+        cx.spawn(async move |this, cx| {
+            let r = receive.await.unwrap_or_else(|_| Err(rf_tools::ToolError::Other("stopped".into())));
+            let _ = this.update(cx, |w, cx| w.finished(id, r, cx));
+        })
+        .detach();
+        self.tick(cx);
+        cx.notify();
+    }
+
+    /// Redraws while a job runs (its bar).
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.ticking {
+            return;
+        }
+        self.ticking = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(150)).await;
+                let more = this.update(cx, |w, cx| {
+                    cx.notify();
+                    let more = w.jobs.iter().any(|j| j.state == JobState::Running);
+                    w.ticking = more;
+                    more
+                });
+                if !matches!(more, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn finished(&mut self, id: u64, r: Result<Vec<PathBuf>, rf_tools::ToolError>, cx: &mut Context<Self>) {
+        let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) else { return };
+        job.state = match r {
+            Ok(files) => JobState::Done(files),
+            Err(rf_tools::ToolError::Cancelled) => JobState::Cancelled,
+            Err(rf_tools::ToolError::Password(p)) => JobState::Failed(format!("{}: {}", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), t!("protected with a password"))),
+            Err(e) => JobState::Failed(e.to_string()),
+        };
+        let title = name(job.tool).to_string();
+        let result = match &job.state {
+            JobState::Done(files) => Some(Ok(files.clone())),
+            JobState::Failed(e) => Some(Err(e.clone())),
+            _ => None,
+        };
+        if let Some(result) = result {
+            let _ = self.island.update(cx, |me, cx| me.tool_done(title, result, cx));
+        }
+        cx.notify();
+    }
+}
+
+impl ToolsWindow {
+    /// Turns page `i` of the result by `by` quarter turns (and makes its turned picture).
+    fn turn(&mut self, i: usize, by: i32) {
+        let Some(pick) = self.picks.get_mut(i) else { return };
+        pick.turns = (pick.turns + by).rem_euclid(4);
+        let (page, q) = (pick.page, pick.turns);
+        if q == 0 || self.turned.contains_key(&(page, q)) {
+            return;
+        }
+        let Some(b) = self.raw.get(&page) else { return };
+        let Some(img) = image::RgbaImage::from_raw(b.width, b.height, b.data.clone()) else { return };
+        let r = match q {
+            1 => image::imageops::rotate90(&img),
+            2 => image::imageops::rotate180(&img),
+            _ => image::imageops::rotate270(&img),
+        };
+        let (width, height) = r.dimensions();
+        if let Some(t) = crate::dock::icons::to_image(rf_win::thumbs::Bgra { width, height, data: r.into_raw() }) {
+            self.turned.insert((page, q), t);
+        }
+    }
+}
+
+/// `Option::ok_or` with an empty reason (no tool open: nothing to run).
+trait OkOrDefault<T> {
+    fn ok_or_default(self) -> Result<T, String>;
+}
+
+impl<T> OkOrDefault<T> for Option<T> {
+    fn ok_or_default(self) -> Result<T, String> {
+        self.ok_or_else(String::new)
+    }
+}
+
+/// A button with words (`main`: the accent).
+fn action(id: impl Into<ElementId>, p: &Palette, icon: Option<L>, label: String, main: bool, on: impl Fn(&mut ToolsWindow, &mut Context<ToolsWindow>) + 'static, cx: &mut Context<ToolsWindow>) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .h(px(32.))
+        .px(px(14.))
+        .gap(px(6.))
+        .items_center()
+        .rounded(theme::RADIUS)
+        .cursor_pointer()
+        .text_size(px(13.))
+        .when(main, |d| d.bg(p.accent).text_color(gpui::white()))
+        .when(!main, |d| d.bg(p.hover).text_color(p.text))
+        .hover(|s| s.opacity(0.85))
+        .when_some(icon, |d, i| d.child(Icon::new(i).size(px(15.))))
+        .child(label)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |w, _, _, cx| {
+                cx.stop_propagation();
+                on(w, cx)
+            }),
+        )
+}
+
+/// A small square icon button.
+fn icon_button(id: impl Into<ElementId>, p: &Palette, icon: L, on: impl Fn(&mut ToolsWindow, &mut Context<ToolsWindow>) + 'static, cx: &mut Context<ToolsWindow>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .p(px(5.))
+        .rounded(theme::RADIUS_SM)
+        .cursor_pointer()
+        .hover(|s| s.bg(p.hover))
+        .child(Icon::new(icon).size(px(15.)).text_color(p.text))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |w, _, _, cx| {
+                cx.stop_propagation();
+                on(w, cx);
+                cx.notify();
+            }),
+        )
+}
+
+/// A row of choices, the chosen one filled.
+fn segmented<T: Copy + PartialEq + 'static>(id: &'static str, p: &Palette, now: T, options: Vec<(T, String)>, set: fn(&mut ToolsWindow, T), cx: &mut Context<ToolsWindow>) -> Div {
+    let mut row = h_flex().gap(px(2.)).p(px(3.)).rounded(theme::RADIUS).bg(p.hover);
+    for (i, (v, label)) in options.into_iter().enumerate() {
+        let on = v == now;
+        row = row.child(
+            div()
+                .id((id, i))
+                .h(px(26.))
+                .px(px(12.))
+                .flex()
+                .items_center()
+                .rounded(theme::RADIUS_SM)
+                .text_size(px(12.))
+                .cursor_pointer()
+                .when(on, |d| d.bg(p.window_bg).text_color(p.text))
+                .when(!on, |d| d.text_color(p.text_secondary))
+                .child(label)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |w, _, _, cx| {
+                        set(w, v);
+                        cx.notify();
+                    }),
+                ),
+        );
+    }
+    row
+}
+
+fn option_row(p: &Palette, label: &'static str, control: impl IntoElement) -> Div {
+    h_flex().gap(px(12.)).items_center().child(div().w(px(130.)).text_size(px(13.)).text_color(p.text_secondary).child(label)).child(control)
+}
+
+impl ToolsWindow {
+    fn sidebar(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let item = |id: (&'static str, usize), icon: L, label: &'static str, on: bool, cx: &mut Context<Self>, go: Option<Tool>| {
+            h_flex()
+                .id(id)
+                .h(px(32.))
+                .px(px(10.))
+                .gap(px(8.))
+                .items_center()
+                .rounded(theme::RADIUS)
+                .cursor_pointer()
+                .text_size(px(13.))
+                .when(on, |d| d.bg(p.hover).text_color(p.text))
+                .when(!on, |d| d.text_color(p.text_secondary).hover(|s| s.bg(p.hover)))
+                .child(Icon::new(icon).size(px(15.)))
+                .child(label)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |w, _, _, cx| {
+                        let files = w.files.clone();
+                        w.show(go, files, cx);
+                    }),
+                )
+        };
+        let mut col = v_flex().w(px(220.)).h_full().p(px(10.)).gap(px(2.)).border_r_1().border_color(p.border);
+        col = col.child(item(("tools-home", 0), L::LayoutDashboard, t!("All tools"), self.tool.is_none(), cx, None));
+        for g in [Group::Pdf, Group::Convert] {
+            col = col.child(div().pt(px(12.)).pb(px(4.)).px(px(10.)).text_size(px(11.)).text_color(p.text_tertiary).child(group_name(g).to_uppercase()));
+            for (i, t) in Tool::ALL.into_iter().filter(|t| t.group() == g).enumerate() {
+                let id = if g == Group::Pdf { ("tools-pdf", i) } else { ("tools-conv", i) };
+                col = col.child(item(id, icon(t), name(t), self.tool == Some(t), cx, Some(t)));
+            }
+        }
+        col = col.child(div().flex_1());
+        if !self.jobs.is_empty() {
+            col = col.child(div().pt(px(12.)).pb(px(4.)).px(px(10.)).text_size(px(11.)).text_color(p.text_tertiary).child(t!("JOBS")));
+            let mut list = v_flex().id("tools-jobs").max_h(px(220.)).overflow_y_scroll().gap(px(6.));
+            for j in &self.jobs {
+                list = list.child(self.job_row(j, p, cx));
+            }
+            col = col.child(list);
+        }
+        col
+    }
+
+    fn job_row(&self, j: &Job, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let id = j.id;
+        let head = h_flex()
+            .gap(px(6.))
+            .items_center()
+            .child(Icon::new(icon(j.tool)).size(px(13.)).text_color(p.text_secondary))
+            .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(p.text).whitespace_nowrap().overflow_hidden().text_ellipsis().child(j.what.clone()));
+        let mut row = v_flex().px(px(10.)).py(px(6.)).gap(px(4.)).rounded(theme::RADIUS).bg(p.hover);
+        match &j.state {
+            JobState::Running => {
+                let cancel = j.cancel.clone();
+                row = row.child(head.child(icon_button(("tools-job-x", id as usize), p, L::X, move |_, _| cancel.store(true, Ordering::Relaxed), cx))).child(
+                    div().h(px(4.)).w_full().rounded_full().bg(p.border).child(div().h(px(4.)).w(relative(j.fraction())).rounded_full().bg(p.accent)),
+                );
+            }
+            JobState::Done(files) => {
+                let first = files.first().cloned();
+                let (open, show) = (first.clone(), first);
+                row = row
+                    .child(head)
+                    .child(
+                        h_flex()
+                            .gap(px(4.))
+                            .child(div().flex_1().text_size(px(11.)).text_color(gpui::rgb(0x30D158)).child(t!("Done")))
+                            .when_some(open, |d, f| d.child(icon_button(("tools-job-open", id as usize), p, L::ExternalLink, move |_, cx| cx.open_with_system(&f), cx)))
+                            .when_some(show, |d, f| d.child(icon_button(("tools-job-show", id as usize), p, L::FolderOpen, move |_, _| super::island::show_in_rustyfiles(f.clone()), cx))),
+                    );
+            }
+            JobState::Failed(e) => {
+                row = row.child(head).child(div().text_size(px(11.)).text_color(gpui::rgb(0xFF453A)).line_clamp(3).child(e.clone()));
+            }
+            JobState::Cancelled => {
+                row = row.child(head).child(div().text_size(px(11.)).text_color(p.text_secondary).child(t!("Stopped")));
+            }
+        }
+        row
+    }
+
+    fn grid(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let fits = Tool::for_files(&self.files);
+        let mut col = v_flex().gap(px(16.)).child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(t!("Tools")));
+        col = col.child(self.drop_zone(p, cx));
+        for g in [Group::Pdf, Group::Convert] {
+            let mut row = h_flex().flex_wrap().gap(px(10.));
+            for (i, t) in Tool::ALL.into_iter().filter(|t| t.group() == g).enumerate() {
+                let dim = !self.files.is_empty() && !fits.contains(&t);
+                let id = if g == Group::Pdf { ("tools-card-pdf", i) } else { ("tools-card-conv", i) };
+                row = row.child(
+                    v_flex()
+                        .id(id)
+                        .w(px(210.))
+                        .p(px(14.))
+                        .gap(px(6.))
+                        .rounded(px(12.))
+                        .border_1()
+                        .border_color(p.border)
+                        .when(dim, |d| d.opacity(0.4))
+                        .when(!dim, |d| d.cursor_pointer().hover(|s| s.bg(p.hover)))
+                        .child(Icon::new(icon(t)).size(px(22.)).text_color(p.accent))
+                        .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(name(t)))
+                        .child(div().text_size(px(12.)).text_color(p.text_secondary).child(about(t)))
+                        .when(!dim, |d| {
+                            d.on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |w, _, _, cx| {
+                                    let files = w.files.clone();
+                                    w.show(Some(t), files, cx);
+                                }),
+                            )
+                        }),
+                );
+            }
+            col = col.child(div().text_size(px(12.)).text_color(p.text_tertiary).child(group_name(g).to_uppercase())).child(row);
+        }
+        col
+    }
+
+    fn drop_zone(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let text = if self.files.is_empty() {
+            t!("Drop files here").to_string()
+        } else {
+            let names: Vec<String> = self.files.iter().take(3).filter_map(|f| f.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
+            let more = self.files.len().saturating_sub(3);
+            if more > 0 { format!("{} +{more}", names.join(", ")) } else { names.join(", ") }
+        };
+        h_flex()
+            .h(px(72.))
+            .px(px(18.))
+            .gap(px(14.))
+            .items_center()
+            .rounded(px(12.))
+            .border_1()
+            .border_dashed()
+            .border_color(p.border)
+            .child(Icon::new(L::Upload).size(px(22.)).text_color(p.text_secondary))
+            .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(p.text_secondary).whitespace_nowrap().overflow_hidden().text_ellipsis().child(text))
+            .child(action("tools-choose", p, Some(L::FolderOpen), t!("Choose files").to_string(), false, |w, cx| w.choose_files(cx), cx))
+    }
+
+    fn file_list(&self, tool: Tool, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let mut col = v_flex().gap(px(4.));
+        let n = self.files.len();
+        for (i, f) in self.files.iter().enumerate() {
+            let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let mut row = h_flex()
+                .h(px(34.))
+                .px(px(10.))
+                .gap(px(8.))
+                .items_center()
+                .rounded(theme::RADIUS)
+                .bg(p.hover)
+                .child(div().w(px(22.)).text_size(px(12.)).text_color(p.text_tertiary).child(format!("{}", i + 1)))
+                .child(Icon::new(if rf_tools::kind_of(f) == Some(rf_tools::Kind::Pdf) { L::FileText } else { L::Image }).size(px(15.)).text_color(p.text_secondary))
+                .child(div().flex_1().min_w_0().text_size(px(13.)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(name));
+            if tool.many() && n > 1 {
+                row = row
+                    .when(i > 0, |d| d.child(icon_button(("tools-file-up", i), p, L::ArrowUp, move |w, _| w.files.swap(i, i - 1), cx)))
+                    .when(i + 1 < n, |d| d.child(icon_button(("tools-file-down", i), p, L::ArrowDown, move |w, _| w.files.swap(i, i + 1), cx)));
+            }
+            row = row.child(icon_button(
+                ("tools-file-x", i),
+                p,
+                L::X,
+                move |w, cx| {
+                    if i < w.files.len() {
+                        w.files.remove(i);
+                    }
+                    w.pages_for = None;
+                    w.load_pages(cx);
+                },
+                cx,
+            ));
+            col = col.child(row);
+        }
+        col
+    }
+
+    fn options(&self, tool: Tool, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let mut col = v_flex().gap(px(10.));
+        match tool {
+            Tool::CompressPdf => {
+                col = col.child(option_row(
+                    p,
+                    t!("Level"),
+                    segmented("tools-level", p, self.level, vec![(Level::Low, t!("Light").to_string()), (Level::Medium, t!("Medium").to_string()), (Level::High, t!("Strong").to_string())], |w, v| w.level = v, cx),
+                ));
+            }
+            Tool::ImagesToPdf => {
+                col = col
+                    .child(option_row(p, t!("Page"), segmented("tools-paper", p, self.layout.paper, vec![(Paper::A4, "A4".to_string()), (Paper::Fit, t!("As the picture").to_string())], |w, v| w.layout.paper = v, cx)))
+                    .when(self.layout.paper == Paper::A4, |d| {
+                        d.child(option_row(
+                            p,
+                            t!("Orientation"),
+                            segmented(
+                                "tools-orient",
+                                p,
+                                self.layout.orientation,
+                                vec![(Orientation::Auto, t!("Auto").to_string()), (Orientation::Portrait, t!("Portrait").to_string()), (Orientation::Landscape, t!("Landscape").to_string())],
+                                |w, v| w.layout.orientation = v,
+                                cx,
+                            ),
+                        ))
+                    })
+                    .child(option_row(
+                        p,
+                        t!("Margin"),
+                        segmented("tools-margin", p, self.layout.margin_mm as u32, vec![(0, t!("None").to_string()), (5, "5 mm".to_string()), (10, "10 mm".to_string()), (20, "20 mm".to_string())], |w, v| w.layout.margin_mm = v as f32, cx),
+                    ));
+            }
+            Tool::PdfToImages => {
+                col = col
+                    .child(option_row(p, t!("Format"), segmented("tools-format", p, self.format, vec![(ImageFormat::Png, "PNG".to_string()), (ImageFormat::Jpg, "JPG".to_string())], |w, v| w.format = v, cx)))
+                    .child(option_row(p, t!("Quality"), segmented("tools-dpi", p, self.dpi, vec![(96, "96 dpi".to_string()), (150, "150 dpi".to_string()), (300, "300 dpi".to_string())], |w, v| w.dpi = v, cx)));
+            }
+            Tool::SplitPdf => {
+                col = col.child(option_row(p, t!("Split"), segmented("tools-split", p, self.each_page, vec![(true, t!("One file a page").to_string()), (false, t!("By page ranges").to_string())], |w, v| w.each_page = v, cx)));
+                if !self.each_page {
+                    let shown = if self.ranges.is_empty() { t!("e.g. 1-3, 5, 8-").to_string() } else { self.ranges.clone() };
+                    col = col.child(option_row(
+                        p,
+                        t!("Pages"),
+                        h_flex()
+                            .gap(px(8.))
+                            .items_center()
+                            .child(div().text_size(px(13.)).text_color(if self.ranges.is_empty() { p.text_tertiary } else { p.text }).child(shown))
+                            .child(action("tools-ranges", p, Some(L::Pencil), t!("Change").to_string(), false, |w, cx| w.ask_ranges(cx), cx)),
+                    ));
+                }
+            }
+            _ => {}
+        }
+        col
+    }
+
+    fn ask_ranges(&mut self, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade();
+        let current = self.ranges.clone();
+        let Some(h) = OPEN.with(|o| *o.borrow()) else { return };
+        let _ = h.update(cx, move |_, window, cx| {
+            let ok = crate::prompt::Button::new(t!("OK"), crate::prompt::Kind::Primary, move |text, _, cx| {
+                let text = text.unwrap_or_default().trim().to_string();
+                let _ = me.update(cx, |w, cx| {
+                    w.ranges = text;
+                    cx.notify();
+                });
+                Ok(())
+            });
+            crate::prompt::show(t!("Pages"), Some(t!("Write the pages as 1-3, 5, 8-").to_string()), Some((current, "1-3, 5".to_string())), vec![ok, crate::prompt::Button::cancel()], window, cx);
+        });
+    }
+
+    /// The pages to arrange: each with its turn, ← → to move it, ⟲ ⟳ to turn it, × to take it out.
+    fn arrange_view(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let mut grid = h_flex().flex_wrap().gap(px(12.));
+        let n = self.picks.len();
+        for (i, pick) in self.picks.iter().enumerate() {
+            let q = pick.turns.rem_euclid(4);
+            let shown = if q == 0 { self.pages.get(&pick.page) } else { self.turned.get(&(pick.page, q)) };
+            let face = match shown {
+                Some(img) => div().w(px(110.)).h(px(150.)).flex().items_center().justify_center().child(gpui_kit::img(img.clone()).max_w(px(110.)).max_h(px(150.)).object_fit(ObjectFit::Contain)),
+                None => div().w(px(110.)).h(px(150.)).rounded(theme::RADIUS_SM).bg(p.hover),
+            };
+            let tools = h_flex()
+                .gap(px(0.))
+                .when(i > 0, |d| d.child(icon_button(("pg-left", i), p, L::ChevronLeft, move |w, _| w.picks.swap(i, i - 1), cx)))
+                .child(icon_button(("pg-ccw", i), p, L::RotateCcw, move |w, _| w.turn(i, -1), cx))
+                .child(icon_button(("pg-cw", i), p, L::RotateCw, move |w, _| w.turn(i, 1), cx))
+                .child(icon_button(
+                    ("pg-x", i),
+                    p,
+                    L::Trash,
+                    move |w, _| {
+                        if i < w.picks.len() {
+                            w.picks.remove(i);
+                        }
+                    },
+                    cx,
+                ))
+                .when(i + 1 < n, |d| d.child(icon_button(("pg-right", i), p, L::ChevronRight, move |w, _| w.picks.swap(i, i + 1), cx)));
+            grid = grid.child(
+                v_flex()
+                    .p(px(8.))
+                    .gap(px(4.))
+                    .items_center()
+                    .rounded(theme::RADIUS)
+                    .border_1()
+                    .border_color(p.border)
+                    .child(face)
+                    .child(div().text_size(px(11.)).text_color(p.text_secondary).child(format!("{} {}", t!("Page"), pick.page)))
+                    .child(tools),
+            );
+        }
+        let reset = action(
+            "tools-arrange-reset",
+            p,
+            Some(L::Undo2),
+            t!("Start over").to_string(),
+            false,
+            |w, cx| {
+                w.picks = (1..=w.page_count).map(|page| PagePick { page, turns: 0 }).collect();
+                cx.notify();
+            },
+            cx,
+        );
+        v_flex().gap(px(10.)).child(h_flex().gap(px(10.)).items_center().child(div().text_size(px(12.)).text_color(p.text_secondary).child(format!("{} / {} {}", n, self.page_count, t!("pages kept")))).child(reset)).child(grid)
+    }
+
+    fn viewer(&self, p: &Palette) -> Div {
+        let mut col = v_flex().gap(px(14.)).items_center();
+        for page in 1..=self.page_count {
+            col = col.child(match self.pages.get(&page) {
+                Some(img) => div().shadow_md().child(gpui_kit::img(img.clone()).w(px(680.)).object_fit(ObjectFit::Contain)),
+                None => div().w(px(680.)).h(px(880.)).bg(p.hover),
+            });
+        }
+        col
+    }
+
+    fn tool_page(&self, tool: Tool, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let head = h_flex()
+            .gap(px(12.))
+            .items_center()
+            .child(Icon::new(icon(tool)).size(px(26.)).text_color(p.accent))
+            .child(v_flex().child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child(name(tool))).child(div().text_size(px(12.)).text_color(p.text_secondary).child(about(tool))));
+        let mut col = v_flex().gap(px(16.)).child(head);
+        if self.files.is_empty() || tool.many() {
+            col = col.child(self.drop_zone(p, cx));
+        } else {
+            col = col.child(
+                h_flex()
+                    .gap(px(10.))
+                    .items_center()
+                    .child(div().flex_1().child(self.file_list(tool, p, cx)))
+                    .child(action("tools-other", p, Some(L::FolderOpen), t!("Another file").to_string(), false, |w, cx| w.choose_files(cx), cx)),
+            );
+        }
+        if tool.many() && !self.files.is_empty() {
+            col = col.child(self.file_list(tool, p, cx));
+        }
+        if tool == Tool::ViewPdf {
+            if let Some(s) = &self.said {
+                col = col.child(div().text_size(px(13.)).text_color(gpui::rgb(0xFF453A)).child(s.clone()));
+            }
+            return col.child(self.viewer(p));
+        }
+        if tool == Tool::ArrangePdf && !self.files.is_empty() {
+            col = col.child(self.arrange_view(p, cx));
+        }
+        col = col.child(self.options(tool, p, cx));
+        let ready = self.task().is_ok();
+        col.child(
+            h_flex()
+                .gap(px(12.))
+                .items_center()
+                .child(action("tools-run", p, Some(L::Play), t!("Run").to_string(), true, |w, cx| w.run(cx), cx).when(!ready, |d| d.opacity(0.5)))
+                .when_some(self.said.clone(), |d, s| d.child(div().text_size(px(13.)).text_color(gpui::rgb(0xFF453A)).child(s)))
+                .child(div().text_size(px(12.)).text_color(p.text_tertiary).child(t!("The result goes beside the file; the file itself is never changed."))),
+        )
+    }
+}
+
+impl Render for ToolsWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::for_window(window);
+        let main = match self.tool {
+            None => self.grid(&p, cx),
+            Some(t) => self.tool_page(t, &p, cx),
+        };
+        let drop_fill = p.hover;
+        h_flex()
+            .size_full()
+            .bg(p.window_bg)
+            .text_color(p.text)
+            .child(self.sidebar(&p, cx))
+            .child(
+                div()
+                    .id("tools-main")
+                    .flex_1()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .p(px(24.))
+                    .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(drop_fill))
+                    .on_drop(cx.listener(|w, paths: &ExternalPaths, _, cx| w.add(paths.paths().to_vec(), cx)))
+                    .child(main),
+            )
+    }
+}

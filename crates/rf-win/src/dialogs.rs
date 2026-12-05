@@ -69,6 +69,46 @@ pub fn pick(owner: HWND, title: &str, kind: Pick<'_>) -> Option<PathBuf> {
     }
 }
 
+/// Open several files at once (Islet's tools); an empty list when cancelled.
+pub fn pick_many(owner: HWND, title: &str, filters: &[(&str, &str)]) -> Vec<PathBuf> {
+    use windows::Win32::UI::Shell::FOS_ALLOWMULTISELECT;
+    unsafe {
+        let Some(dialog) = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok() else { return Vec::new() };
+        let mut keep: Vec<Vec<u16>> = Vec::new();
+        let mut specs: Vec<COMDLG_FILTERSPEC> = Vec::new();
+        for (label, pattern) in filters {
+            keep.push(wide(label));
+            let l = PCWSTR(keep.last().unwrap().as_ptr());
+            keep.push(wide(pattern));
+            let p = PCWSTR(keep.last().unwrap().as_ptr());
+            specs.push(COMDLG_FILTERSPEC { pszName: l, pszSpec: p });
+        }
+        if !specs.is_empty() {
+            let _ = dialog.SetFileTypes(&specs);
+        }
+        if let Ok(o) = dialog.GetOptions() {
+            let _ = dialog.SetOptions(o | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT);
+        }
+        let t = wide(title);
+        let _ = dialog.SetTitle(PCWSTR(t.as_ptr()));
+        if dialog.Show(Some(owner)).is_err() {
+            return Vec::new();
+        }
+        let Ok(items) = dialog.GetResults() else { return Vec::new() };
+        let n = items.GetCount().unwrap_or(0);
+        let mut out = Vec::new();
+        for i in 0..n {
+            let Ok(item) = items.GetItemAt(i) else { continue };
+            let Ok(p) = item.GetDisplayName(SIGDN_FILESYSPATH) else { continue };
+            if let Ok(s) = p.to_string() {
+                out.push(PathBuf::from(s));
+            }
+            CoTaskMemFree(Some(p.0 as *const _));
+        }
+        out
+    }
+}
+
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "rustyfiles";
 

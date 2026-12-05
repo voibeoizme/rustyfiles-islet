@@ -155,6 +155,8 @@ pub(super) enum Notice {
     Shot(std::path::PathBuf),
     /// A recording ended: its file, or why it failed.
     Recorded(Result<std::path::PathBuf, String>),
+    /// A tool's job ended (the Tools window): the tool, and the files made or why it failed.
+    Tool { title: String, result: Result<Vec<std::path::PathBuf>, String> },
 }
 
 impl Notice {
@@ -1224,10 +1226,27 @@ impl Island {
         cx.notify();
     }
 
+    /// Opens the Tools window (on `tool` with `files` when given).
+    pub(super) fn open_tools(&mut self, tool: Option<rf_tools::Tool>, files: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade();
+        if self.outgoing.is_some() && !files.is_empty() {
+            self.cancel_share(cx);
+        }
+        cx.defer(move |cx| super::tools_window::open(me, tool, files, cx));
+    }
+
+    /// A tool's job ended: the island says so (Open, Show, Send).
+    pub(super) fn tool_done(&mut self, title: String, result: Result<Vec<std::path::PathBuf>, String>, cx: &mut Context<Self>) {
+        if self.hidden {
+            return;
+        }
+        self.show_notice(Notice::Tool { title, result }, cx);
+    }
+
     /// Shows a downloaded file in rustyfiles (and the notice goes).
     pub(super) fn show_download(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         show_in_rustyfiles(path);
-        if matches!(self.notice, Some(Notice::Download { .. })) {
+        if matches!(self.notice, Some(Notice::Download { .. } | Notice::Tool { .. })) {
             self.dismiss_notice(cx);
         }
     }
@@ -1235,7 +1254,7 @@ impl Island {
     /// Opens a downloaded file with its program (and the notice goes).
     pub(super) fn open_download(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         cx.open_with_system(&path);
-        if matches!(self.notice, Some(Notice::Download { .. })) {
+        if matches!(self.notice, Some(Notice::Download { .. } | Notice::Tool { .. })) {
             self.dismiss_notice(cx);
         }
     }
@@ -2423,7 +2442,7 @@ impl Island {
             }
             Some(Notice::LowBattery(..)) if now.saturating_sub(self.notice_since) > 8000 && self.view == View::Notice => self.dismiss_notice(cx),
             Some(Notice::Link { .. }) if now.saturating_sub(self.notice_since) > 3000 && self.view == View::Notice => self.dismiss_notice(cx),
-            Some(Notice::Download { .. }) if now.saturating_sub(self.notice_since) > 7000 && self.view == View::Notice => self.dismiss_notice(cx),
+            Some(Notice::Download { .. } | Notice::Tool { .. }) if now.saturating_sub(self.notice_since) > 7000 && self.view == View::Notice => self.dismiss_notice(cx),
             Some(Notice::Shot(_) | Notice::Recorded(_)) if now.saturating_sub(self.notice_since) > 12000 && self.view == View::Notice && !self.pointer_on_island(now) => self.dismiss_notice(cx),
             _ => {}
         }
@@ -2871,7 +2890,7 @@ fn watch_downloads(feed: Arc<std::sync::Mutex<DlFeed>>, on: Arc<std::sync::atomi
         .ok();
 }
 
-fn show_in_rustyfiles(path: std::path::PathBuf) {
+pub(super) fn show_in_rustyfiles(path: std::path::PathBuf) {
     std::thread::spawn(move || {
         let p = path.display().to_string();
         rf_win::look::win::allow_any_foreground();
@@ -3319,6 +3338,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                         }
                     }
                     Command::Share(paths) => cx.update(|cx| view.update(cx, |me, cx| me.dropped(paths, cx))),
+                    Command::Tools(paths) => cx.update(|cx| view.update(cx, |me, cx| me.open_tools(None, paths, cx))),
                     Command::Nothing => {}
                 }
             }

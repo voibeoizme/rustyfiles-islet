@@ -27,6 +27,7 @@ rf-archive.workspace = true
 rf-nearby.workspace = true
 rf-isletlan.workspace = true
 rf-send.workspace = true
+rf-tools.workspace = true
 rf-player.workspace = true
 rustdecoder.workspace = true
 gpui-kit.workspace = true

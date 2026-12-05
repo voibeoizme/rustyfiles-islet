@@ -1,0 +1,333 @@
+//! Islet's office tools (Islet 1.0.8's Office/ToolsCatalog.cs, plus text from pictures): what there is, which files each one takes,
+//! where its result goes, and the work itself. Everything runs on this PC; nothing is uploaded.
+//!
+//! - [`pdf`]: merge, split, arrange pages (order, turn, remove), compress, pictures to PDF (lopdf + image, pure Rust).
+//! - [`render`]: a PDF's pages as pictures, through Windows' own PDF engine (Windows only).
+//!
+//! The work runs on a worker thread: [`run`] takes a [`Task`], reports how far it is, and stops early when asked.
+
+pub mod pdf;
+#[cfg(windows)]
+pub mod render;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// A tool of the Tools window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tool {
+    ViewPdf,
+    ArrangePdf,
+    MergePdf,
+    SplitPdf,
+    CompressPdf,
+    ImagesToPdf,
+    PdfToImages,
+}
+
+/// The groups the tools are shown in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    Pdf,
+    Convert,
+}
+
+impl Tool {
+    /// Every tool, in the order of the Tools window.
+    pub const ALL: [Tool; 7] = [Tool::ViewPdf, Tool::ArrangePdf, Tool::MergePdf, Tool::SplitPdf, Tool::CompressPdf, Tool::ImagesToPdf, Tool::PdfToImages];
+
+    pub fn group(self) -> Group {
+        match self {
+            Tool::ViewPdf | Tool::ArrangePdf | Tool::MergePdf | Tool::SplitPdf | Tool::CompressPdf => Group::Pdf,
+            Tool::ImagesToPdf | Tool::PdfToImages => Group::Convert,
+        }
+    }
+
+    /// The tool's id in a command line and in saved settings.
+    pub fn id(self) -> &'static str {
+        match self {
+            Tool::ViewPdf => "view-pdf",
+            Tool::ArrangePdf => "arrange-pdf",
+            Tool::MergePdf => "merge-pdf",
+            Tool::SplitPdf => "split-pdf",
+            Tool::CompressPdf => "compress-pdf",
+            Tool::ImagesToPdf => "images-to-pdf",
+            Tool::PdfToImages => "pdf-to-images",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Tool> {
+        Tool::ALL.into_iter().find(|t| t.id() == id)
+    }
+
+    /// Whether the tool takes these files (all of them; at least one, two for a merge).
+    pub fn fits(self, files: &[PathBuf]) -> bool {
+        let all = |kind: Kind| !files.is_empty() && files.iter().all(|f| kind_of(f) == Some(kind));
+        match self {
+            Tool::ViewPdf | Tool::ArrangePdf | Tool::SplitPdf | Tool::PdfToImages => files.len() == 1 && all(Kind::Pdf),
+            Tool::CompressPdf => all(Kind::Pdf),
+            Tool::MergePdf => files.len() >= 2 && all(Kind::Pdf),
+            Tool::ImagesToPdf => all(Kind::Image),
+        }
+    }
+
+    /// The tools that take these files, in the window's order.
+    pub fn for_files(files: &[PathBuf]) -> Vec<Tool> {
+        Tool::ALL.into_iter().filter(|t| t.fits(files)).collect()
+    }
+
+    /// Which files the tool's "Choose files" dialog shows.
+    pub fn accepts(self) -> Kind {
+        match self {
+            Tool::ImagesToPdf => Kind::Image,
+            _ => Kind::Pdf,
+        }
+    }
+
+    /// Whether the tool takes more than one file.
+    pub fn many(self) -> bool {
+        matches!(self, Tool::MergePdf | Tool::CompressPdf | Tool::ImagesToPdf)
+    }
+}
+
+/// What a file is, by its extension.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Pdf,
+    Image,
+}
+
+/// The pictures a tool reads (the `image` crate's formats this build has).
+pub const IMAGE_EXTS: [&str; 8] = ["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff", "gif"];
+
+pub fn kind_of(path: &Path) -> Option<Kind> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if ext == "pdf" {
+        Some(Kind::Pdf)
+    } else if IMAGE_EXTS.contains(&ext.as_str()) {
+        Some(Kind::Image)
+    } else {
+        None
+    }
+}
+
+/// Where a result goes: beside `input`, its name with ` (<note>)` added, never over a file that is there (then ` (<note> 2)`, ...).
+pub fn output_path(input: &Path, note: &str, ext: &str) -> PathBuf {
+    let dir = input.parent().unwrap_or(Path::new("."));
+    let stem = input.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+    free_path(dir, &stem, note, ext, |p| p.exists())
+}
+
+/// The first of `<stem> (<note>).<ext>`, `<stem> (<note> 2).<ext>`... that `taken` says is free.
+pub fn free_path(dir: &Path, stem: &str, note: &str, ext: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
+    for n in 1.. {
+        let name = match (note.is_empty(), n) {
+            (true, 1) => format!("{stem}.{ext}"),
+            (true, n) => format!("{stem} ({n}).{ext}"),
+            (false, 1) => format!("{stem} ({note}).{ext}"),
+            (false, n) => format!("{stem} ({note} {n}).{ext}"),
+        };
+        let p = dir.join(name);
+        if !taken(&p) {
+            return p;
+        }
+    }
+    unreachable!()
+}
+
+/// A folder for many results, as [`output_path`] names a file.
+pub fn output_dir(input: &Path, note: &str) -> PathBuf {
+    let dir = input.parent().unwrap_or(Path::new("."));
+    let stem = input.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+    for n in 1.. {
+        let p = if n == 1 { dir.join(format!("{stem} ({note})")) } else { dir.join(format!("{stem} ({note} {n})")) };
+        if !p.exists() {
+            return p;
+        }
+    }
+    unreachable!()
+}
+
+/// Why a tool could not do its work.
+#[derive(Debug)]
+pub enum ToolError {
+    /// The PDF needs a password (lopdf cannot open it; Windows' engine can, for pictures).
+    Password(PathBuf),
+    /// Not readable as what it should be.
+    Unreadable(PathBuf, String),
+    /// The user stopped it.
+    Cancelled,
+    /// Writing the result failed (a full disk, no permission...).
+    Write(PathBuf, String),
+    Other(String),
+}
+
+impl std::fmt::Display for ToolError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ToolError::Password(p) => write!(f, "{} is protected with a password", p.display()),
+            ToolError::Unreadable(p, why) => write!(f, "{} can't be read: {why}", p.display()),
+            ToolError::Cancelled => f.write_str("stopped"),
+            ToolError::Write(p, why) => write!(f, "{} can't be written: {why}", p.display()),
+            ToolError::Other(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for ToolError {}
+
+/// The work to do, with its options.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Task {
+    /// The pages of `files`, one after another, in this order.
+    Merge { files: Vec<PathBuf>, note: String },
+    /// One PDF a range (`ranges`), or one a page when `ranges` is empty.
+    Split { file: PathBuf, ranges: Vec<(u32, u32)>, note: String },
+    /// The PDF with its pages in this order, each turned by quarter turns (pages left out are removed).
+    Arrange { file: PathBuf, pages: Vec<pdf::PagePick>, note: String },
+    Compress { files: Vec<PathBuf>, level: pdf::Level, note: String },
+    ImagesToPdf { files: Vec<PathBuf>, layout: pdf::Layout, note: String },
+    /// Every page as a picture, `dpi` dots an inch.
+    PdfToImages { file: PathBuf, format: ImageFormat, dpi: u32, note: String },
+}
+
+/// A picture format to write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageFormat {
+    Png,
+    Jpg,
+}
+
+impl ImageFormat {
+    pub fn ext(self) -> &'static str {
+        match self {
+            ImageFormat::Png => "png",
+            ImageFormat::Jpg => "jpg",
+        }
+    }
+}
+
+/// How far the work is (0 to 1), and whether to stop.
+pub struct Progress<'a> {
+    pub report: &'a dyn Fn(f32),
+    pub cancel: &'a AtomicBool,
+}
+
+impl Progress<'_> {
+    pub fn step(&self, done: usize, of: usize) -> Result<(), ToolError> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(ToolError::Cancelled);
+        }
+        (self.report)(if of == 0 { 1.0 } else { (done as f32 / of as f32).clamp(0.0, 1.0) });
+        Ok(())
+    }
+}
+
+/// Does the work. Blocks: a worker thread only. The result: the files (or the folder) made.
+pub fn run(task: &Task, progress: &Progress) -> Result<Vec<PathBuf>, ToolError> {
+    match task {
+        Task::Merge { files, note } => {
+            let first = files.first().ok_or_else(|| ToolError::Other("no files".into()))?;
+            let out = output_path(first, note, "pdf");
+            pdf::merge(files, &out, progress)?;
+            Ok(vec![out])
+        }
+        Task::Split { file, ranges, note } => {
+            let dir = output_dir(file, note);
+            pdf::split(file, ranges, &dir, progress)
+        }
+        Task::Arrange { file, pages, note } => {
+            let out = output_path(file, note, "pdf");
+            pdf::arrange(file, pages, &out, progress)?;
+            Ok(vec![out])
+        }
+        Task::Compress { files, level, note } => {
+            let mut made = Vec::new();
+            for (i, f) in files.iter().enumerate() {
+                let out = output_path(f, note, "pdf");
+                let sub = |x: f32| (progress.report)((i as f32 + x) / files.len() as f32);
+                pdf::compress(f, *level, &out, &Progress { report: &sub, cancel: progress.cancel })?;
+                made.push(out);
+            }
+            Ok(made)
+        }
+        Task::ImagesToPdf { files, layout, note } => {
+            let first = files.first().ok_or_else(|| ToolError::Other("no files".into()))?;
+            let out = output_path(first, note, "pdf");
+            pdf::images_to_pdf(files, *layout, &out, progress)?;
+            Ok(vec![out])
+        }
+        #[cfg(windows)]
+        Task::PdfToImages { file, format, dpi, note } => {
+            let dir = output_dir(file, note);
+            render::pdf_to_images(file, *format, *dpi, &dir, progress)
+        }
+        #[cfg(not(windows))]
+        Task::PdfToImages { .. } => Err(ToolError::Other("needs Windows".into())),
+    }
+}
+
+/// Reads page ranges as people write them: "1-3, 5, 8-" (an open end is the last page). Pages count from 1; `None` for text that
+/// does not read or a page past `pages`.
+pub fn parse_ranges(text: &str, pages: u32) -> Option<Vec<(u32, u32)>> {
+    let mut out = Vec::new();
+    for part in text.split([',', ';']).map(str::trim).filter(|p| !p.is_empty()) {
+        let (a, b) = match part.split_once('-') {
+            Some((a, b)) => {
+                let a: u32 = if a.trim().is_empty() { 1 } else { a.trim().parse().ok()? };
+                let b: u32 = if b.trim().is_empty() { pages } else { b.trim().parse().ok()? };
+                (a, b)
+            }
+            None => {
+                let n: u32 = part.parse().ok()?;
+                (n, n)
+            }
+        };
+        if a == 0 || b < a || b > pages {
+            return None;
+        }
+        out.push((a, b));
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pb(v: &[&str]) -> Vec<PathBuf> {
+        v.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn tools_take_the_files_they_are_for() {
+        assert_eq!(Tool::for_files(&pb(&["a.pdf"])), vec![Tool::ViewPdf, Tool::ArrangePdf, Tool::SplitPdf, Tool::CompressPdf, Tool::PdfToImages]);
+        assert_eq!(Tool::for_files(&pb(&["a.pdf", "b.PDF"])), vec![Tool::MergePdf, Tool::CompressPdf]);
+        assert_eq!(Tool::for_files(&pb(&["a.jpg", "b.png"])), vec![Tool::ImagesToPdf]);
+        assert!(Tool::for_files(&pb(&["a.pdf", "b.png"])).is_empty());
+        assert!(Tool::for_files(&pb(&["a.docx"])).is_empty());
+        assert!(Tool::for_files(&[]).is_empty());
+        for t in Tool::ALL {
+            assert_eq!(Tool::from_id(t.id()), Some(t));
+        }
+    }
+
+    #[test]
+    fn results_never_take_the_place_of_a_file() {
+        let taken = |p: &Path| p.ends_with("a (merged).pdf") || p.ends_with("a (merged 2).pdf");
+        assert_eq!(free_path(Path::new("d"), "a", "merged", "pdf", taken), Path::new("d").join("a (merged 3).pdf"));
+        assert_eq!(free_path(Path::new("d"), "a", "merged", "pdf", |_| false), Path::new("d").join("a (merged).pdf"));
+        assert_eq!(free_path(Path::new("d"), "a", "", "png", |p: &Path| p.ends_with("a.png")), Path::new("d").join("a (2).png"));
+    }
+
+    #[test]
+    fn ranges_read_as_people_write_them() {
+        assert_eq!(parse_ranges("1-3, 5, 8-", 10), Some(vec![(1, 3), (5, 5), (8, 10)]));
+        assert_eq!(parse_ranges("-2", 4), Some(vec![(1, 2)]));
+        assert_eq!(parse_ranges("", 4), None);
+        assert_eq!(parse_ranges("0", 4), None);
+        assert_eq!(parse_ranges("3-2", 4), None);
+        assert_eq!(parse_ranges("5", 4), None);
+        assert_eq!(parse_ranges("a", 4), None);
+    }
+}

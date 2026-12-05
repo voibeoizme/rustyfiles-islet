@@ -2,6 +2,18 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.10.0 (05/12/2026), trên rustyfiles 1.1.0
+
+Công cụ văn phòng, đợt 7a (PDF):
+- Cửa sổ Công cụ mới, mở từ nút cái cặp trên tab Trang chủ. Bên trái là danh sách công cụ theo nhóm PDF và Chuyển đổi, cùng ngăn Việc. Bên phải là lưới công cụ và ô thả file, hoặc trang của công cụ đang mở.
+- Các công cụ: Xem PDF, Sắp xếp trang (đổi thứ tự, xoay, bỏ trang), Gộp PDF, Tách PDF (mỗi trang 1 file hoặc theo khoảng như 1-3, 5, 8-), Nén PDF (3 mức), Ảnh sang PDF (A4 hoặc theo cỡ ảnh, chiều giấy, lề), PDF sang ảnh (PNG/JPG, 96 đến 300 dpi).
+- Việc chạy nền, có thanh tiến độ và nút dừng trong ngăn Việc. Xong thì đảo hiện thẻ "Đã xong" với Mở, Xem, Gửi.
+- File kết quả nằm cạnh file gốc, tên thêm "(đã gộp)", "(đã nén)"..., không bao giờ ghi đè file gốc.
+- Kéo file thả lên đảo: ngoài danh sách máy để gửi, có thêm hàng công cụ hợp với file đó.
+- Chuột phải trong Rustyfiles có mục "Công cụ Islet…" cho PDF và ảnh.
+- PDF có mật khẩu mở để xem được, nhưng chưa gộp, tách, nén được (sẽ báo rõ).
+- Phần công cụ nằm trong gói riêng rf-tools, để sau này đi cùng Islet độc lập.
+
 ## Islet 0.9.4 (05/12/2026), trên rustyfiles 1.1.0
 
 Tab Trang chủ giống Islet (không có Phiên AI):
