@@ -1,7 +1,7 @@
 # Bàn giao: Rustyfiles + Islet
 
 Tài liệu này để bất kỳ ai (người hay công cụ AI khác như Cursor, Codex, Copilot...) mở repo là làm tiếp được.
-Cập nhật: 05/12/2026, Islet 0.10.6, nền rustyfiles 1.1.2.
+Cập nhật: 05/12/2026, Islet 0.11.2, nền rustyfiles 1.1.2.
 
 ## 1. Đây là gì
 
@@ -96,7 +96,7 @@ Script in ra các chuỗi còn thiếu bản dịch (bỏ qua các chuỗi chỉ
 
 - **Gộp giờ, điều khiển, thông báo của Dock lên đảo:** mới là kế hoạch, chưa duyệt. Chủ repo hoãn lại (05/12/2026) để kiểm tra và dọn dẹp trước. Tài liệu: https://claude.ai/artifact/Nbj2xxCkuZXb234YhhLYuL (4 bước, 4 câu hỏi chờ chủ repo).
 - Gửi file: chưa có "quên thiết bị tin cậy" và đo tốc độ khi đảo đang giữ phần nhận.
-- Quay màn hình chưa được xác nhận trên màn hình thật.
+- Quay màn hình chưa được xác nhận trên màn hình thật. 0.10.9 làm lại theo cách của Islet 1.0.8 (chụp khi có bộ đệm trống, NV12 trên mọi nhân, khung cách đều, đồng hồ 1 ms khi quay).
 - Sau này: tách Islet thành app độc lập (không cần Rustyfiles). Phần đã tách sẵn: `rf-tools`, `rf-isletlan`, `rf-send`.
 - App Android đồng hành (gửi file LAN) là dự án riêng, cùng giao thức `rf-isletlan`.
 - Repo đang ở rustyfiles gốc **1.1.2** (gộp ở 0.10.6, thêm crate `rf-convert` của bản gốc). Bản gốc mới hơn thì gộp theo cách ở mục 1 khi chủ repo muốn.

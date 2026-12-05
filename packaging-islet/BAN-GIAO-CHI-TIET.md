@@ -1,6 +1,6 @@
 # Tài liệu bàn giao: Rustyfiles + Islet
 
-Cập nhật: 05/12/2026, Islet 0.10.6 trên rustyfiles 1.1.2. Bản tóm tắt ngắn hơn là `packaging-islet/BAN-GIAO.md`; file này là bản chi tiết (nguyên tắc giao diện, việc đã bỏ, việc còn mở).
+Cập nhật: 05/12/2026, Islet 0.11.2 trên rustyfiles 1.1.2. Bản tóm tắt ngắn hơn là `packaging-islet/BAN-GIAO.md`; file này là bản chi tiết (nguyên tắc giao diện, việc đã bỏ, việc còn mở).
 
 Tài liệu này để bất kỳ ai (người hoặc một công cụ AI khác: Cursor, Copilot, Codex, Claude khác…) tiếp tục phát triển mà không cần đọc lại lịch sử trò chuyện.
 
@@ -89,7 +89,7 @@ cargo run -p rf-app --bin rustyfiles
 
 1. **Số phiên bản**: sửa `VERSION` trong `crates/rf-app/src/islet/mod.rs`. Dạng 0.x.y.
 2. **Changelog**: thêm mục mới trên cùng `packaging-islet/CHANGELOG.md`, **viết tiếng Việt**, cho người dùng đọc (mô tả hành vi, không mô tả code).
-3. **Commit**: tiêu đề dạng `Islet 0.10.6: <việc đã làm>` (tiếng Anh).
+3. **Commit**: tiêu đề dạng `Islet 0.11.2: <việc đã làm>` (tiếng Anh).
 4. **Chữ trên giao diện**: luôn bọc bằng `t!("…")`. Khoá gốc là **chuỗi tiếng Thổ Nhĩ Kỳ** (theo Rustyfiles gốc), tiếng Anh nằm trong `crates/rf-app/src/i18n_en.rs`. Chuỗi mới của Islet thường dùng tiếng Anh làm khoá. Bản dịch nằm ở `crates/rf-app/locales/<mã>.json` (khoá là mã băm FNV-1a). Thêm chữ mới thì chạy `python scripts/i18n_source.py` rồi **thêm bản tiếng Việt vào `locales/vi.json`** (thiếu thì giao diện hiện tiếng Anh). Kiểm tra bằng `scripts/i18n_check.py`.
 5. **Không đọc entity `Island` trong lúc nó đang được cập nhật** (GPUI panic "already being updated"). Mở cửa sổ mới từ trong `Island` thì dùng `cx.defer(...)`. Cửa sổ con nhận dữ liệu khi tạo, không đọc `Island` trong `render`. Đây là lỗi văng đảo ở 0.9.0.
 6. **Cửa sổ mở từ đảo** phải gọi `rf_win::window::bring_to_front(hwnd)` (đảo không nhận tiêu điểm, Windows sẽ chặn đưa cửa sổ lên trên).
