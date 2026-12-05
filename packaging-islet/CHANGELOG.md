@@ -2,6 +2,12 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.10.5 (05/12/2026), trên rustyfiles 1.1.1
+
+- **Lên rustyfiles 1.1.1** (bản cập nhật mới của rustyfiles gốc): sắp xếp tên file theo đúng thứ tự chữ cái của ngôn ngữ, menu chuột phải kiểu cũ của Windows có thêm mục gửi file, Status Center và bảng Bố cục dùng đúng phông chữ đã chọn, kéo thả file ổn định hơn, tháo ổ USB không còn bị từ chối, bấm vào thư mục trên thanh địa chỉ giữ nguyên chỗ đang xem, cửa sổ Mở/Lưu tự đóng khi cửa sổ gọi nó đã tắt, cùng nhiều sửa nhỏ khác.
+- **Thẻ thời tiết:** hàng Biên độ, Độ ẩm, Gió nhỏ gọn hơn và nằm hẳn trong thẻ, không còn sát hay bị cắt ở đáy.
+- **Tab Pin thiết bị trở lại** trên đảo to: pin máy này và các thiết bị Bluetooth (tai nghe, chuột...), mỗi thiết bị một dòng có %. Thẻ Đồng hồ giờ chỉ còn giờ, ngày, hẹn giờ, bấm giờ và báo thức.
+- Đảo to (các tab ngoài Trang chủ) rộng hơn một chút để hàng tab đủ chỗ cho 5 tab.
 ## Islet 0.10.4 (05/12/2026), trên rustyfiles 1.1.0
 
 - Thẻ thời tiết: bỏ 3 khung quanh Biên độ, Độ ẩm, Gió. Giờ chỉ còn hàng chữ (nhãn nhỏ, số to hơn), ngăn với dự báo 7 ngày bằng một vạch mảnh.

@@ -918,11 +918,6 @@ pub(crate) fn open_settings(cx: &mut App) {
     crate::workspace::show_settings(cx);
 }
 
-/// The devices seen nearby right now, for the classic menu's second menu (`FolderView::ferry_menu`).
-pub(crate) fn peers(cx: &App) -> Vec<Peer> {
-    cx.try_global::<Ferry>().map(|f| f.peers.clone()).unwrap_or_default()
-}
-
 pub(crate) fn send(peer: &Peer, paths: Vec<PathBuf>, cx: &mut App) {
     let Some(n) = cx.global::<Ferry>().nearby.clone() else { return };
     match n.send(peer.id.clone(), paths.iter().map(|p| p.to_string_lossy().into_owned()).collect()) {

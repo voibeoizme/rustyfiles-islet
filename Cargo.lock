@@ -6875,7 +6875,7 @@ dependencies = [
 
 [[package]]
 name = "rf-isletlan"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "log",
@@ -6936,7 +6936,7 @@ dependencies = [
 
 [[package]]
 name = "rf-send"
-version = "1.1.0"
+version = "1.1.1"
 
 [[package]]
 name = "rf-shellguard"
@@ -6948,7 +6948,7 @@ dependencies = [
 
 [[package]]
 name = "rf-tools"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "calamine",
