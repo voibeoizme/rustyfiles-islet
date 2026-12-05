@@ -11,3 +11,4 @@
 /crates/rf-mac/target/
 /.agent-screenshots/
 /dist/
+puretarget/
