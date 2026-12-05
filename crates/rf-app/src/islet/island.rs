@@ -123,11 +123,18 @@ impl Drop for PhoneCard {
 /// The clock card's tabs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tab {
-    /// The music and its lyrics (the big island only).
-    Music,
+    /// Islet's "Trang chủ": the music card, the weather and the lyrics, the app shortcuts.
+    Home,
     Clock,
     Clipboard,
     Notes,
+}
+
+/// The Home tab's right card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Side {
+    Weather,
+    Lyrics,
 }
 
 /// What a notice says.
@@ -267,6 +274,17 @@ pub struct Island {
     /// Which weather task is the current one (a settings change starts another; the old one stops at its next turn).
     weather_gen: u64,
     weather_src: (String, bool),
+    /// The city and the location switch the weather was last asked to follow (the Home tab's refresh asks again with them).
+    pub(super) weather_args: (String, bool),
+    /// The forecast's details (the Home tab) and whether it is for the PC's position (else the city).
+    pub(super) weather_more: Option<rf_win::weather::Details>,
+    pub(super) weather_here: bool,
+    /// The weather is being asked for (the refresh button turns).
+    pub(super) weather_busy: bool,
+    /// The Home tab's right card.
+    pub(super) side: Side,
+    /// The Home tab's app icons, by path (`None`: asked for, none came).
+    pub(super) app_icons: std::collections::HashMap<String, Option<Arc<RenderImage>>>,
     power_sub: Option<Subscription>,
     net_sub: Option<Subscription>,
     /// The Wi-Fi network and the Bluetooth devices connected, told when they change (`links.rs`).
@@ -362,7 +380,8 @@ impl Island {
             // (as wide as what it shows: measured as it is drawn, `views::time_pill_width`)
             View::Rest if self.rest_extras() => Size::new(if self.rest_w > 0. { self.rest_w } else { shape::WIDE_PILL.w }, shape::WIDE_PILL.h, shape::WIDE_PILL.r),
             View::Rest => shape::PILL,
-            // (with music the card has the music's tab: the big island's size)
+            View::Clock | View::Big if self.tab == Tab::Home => shape::home(!self.s.home_apps.is_empty()),
+            // (with music the card is the big island's size)
             View::Clock if self.has_music() => shape::BIG,
             View::Clock => shape::CLOCK_CARD,
             View::Paste => shape::PASTE,
@@ -504,14 +523,13 @@ impl Island {
         if !matches!(view, View::Clock | View::Big) && self.editing.is_some() {
             self.close_note(cx);
         }
-        // the big island opens on the music; the clock card has no music tab
+        // the big island opens on Home (as Islet); the card opened from a timer or a stopwatch on the pill, on the clock
         if view == View::Big && self.view == View::Player {
-            self.tab = Tab::Music;
-        } else if view == View::Clock && matches!(self.view, View::Rest | View::ClockMini) && self.main_act() != Some(Act::Music) {
-            // (opened from a pill that shows the time, a timer or a stopwatch: the clock's tab, even with music in a bubble)
+            self.tab = Tab::Home;
+        } else if view == View::Clock && self.view == View::ClockMini {
             self.tab = Tab::Clock;
-        } else if view == View::Clock && self.tab == Tab::Music && !self.has_music() {
-            self.tab = Tab::Clock;
+        } else if view == View::Clock && self.view == View::Rest {
+            self.tab = if matches!(self.main_act(), Some(Act::Timer | Act::Stopwatch)) { Tab::Clock } else { Tab::Home };
         }
         if view != View::Paste {
             self.paste_at = None;
@@ -1277,6 +1295,10 @@ impl Island {
         }
         self.tab = tab;
         self.away_since = None;
+        if tab == Tab::Home {
+            self.want_app_icons(cx);
+        }
+        self.retarget(cx);
         cx.notify();
     }
 
@@ -2095,19 +2117,104 @@ impl Island {
         }
     }
 
+    /// The Home tab's refresh button: the weather is asked for again now.
+    pub(super) fn refresh_weather(&mut self, cx: &mut Context<Self>) {
+        if self.weather_busy {
+            return;
+        }
+        let (city, location) = self.weather_args.clone();
+        // (a place no follow can have: the next follow starts a new task)
+        self.weather_src = ("\u{0}".to_string(), false);
+        let (old, more, here) = (self.weather, self.weather_more.clone(), self.weather_here);
+        self.follow_weather(city, location, cx);
+        // (what was shown stays until the new answer comes)
+        if self.weather_busy {
+            (self.weather, self.weather_more, self.weather_here) = (old, more, here);
+        }
+        cx.notify();
+    }
+
+    /// The Home tab's city: Settings › Dock, where the weather's city is set.
+    pub(super) fn open_weather_settings(&mut self) {
+        rf_win::look::win::allow_any_foreground();
+        crate::dock::actions::run_rustyfiles(vec!["--settings=dock".to_string()]);
+    }
+
+    /// The gear on the big island: Settings › Islet.
+    pub(super) fn open_settings(&mut self) {
+        rf_win::look::win::allow_any_foreground();
+        crate::dock::actions::run_rustyfiles(vec!["--settings=islet".to_string()]);
+    }
+
+    /// The Home tab's play button: the session's play / pause, or with none the Play key (Windows gives it to the program that played
+    /// last, which goes on with its song).
+    pub(super) fn home_play(&mut self) {
+        if self.snap.session.is_some() {
+            self.transport(Transport::PlayPause);
+        } else {
+            rf_win::dock::triggers::media_play_pause();
+        }
+    }
+
+    /// Starts a Home tab shortcut.
+    pub(super) fn launch_app(&mut self, path: String) {
+        rf_win::look::win::allow_any_foreground();
+        std::thread::spawn(move || {
+            if let Err(e) = rf_win::shell::open(std::path::Path::new(&path)) {
+                log::warn!("islet: could not start {path}: {e:#}");
+            }
+        });
+    }
+
+    /// Loads the icons of the Home tab's shortcuts not loaded yet (on a worker thread).
+    pub(super) fn want_app_icons(&mut self, cx: &mut Context<Self>) {
+        let want: Vec<String> = self.s.home_apps.iter().filter(|p| !self.app_icons.contains_key(*p)).cloned().collect();
+        if want.is_empty() {
+            return;
+        }
+        for p in &want {
+            self.app_icons.insert(p.clone(), None);
+        }
+        let px = (44.0 * self.k * self.dev).round().max(16.0) as u32;
+        cx.spawn(async move |this, cx| {
+            let got = cx
+                .background_executor()
+                .spawn(async move {
+                    want.into_iter()
+                        .map(|p| {
+                            let bgra = crate::dock::icons::load_bgra(&[rf_win::dock::IconSource::File(std::path::PathBuf::from(&p))], px);
+                            (p, bgra)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update(cx, |me, cx| {
+                for (p, bgra) in got {
+                    me.app_icons.insert(p, bgra.and_then(crate::dock::icons::to_image));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Follows the weather of the city set for the Dock (Settings › Dock), or of the PC's position when that is on there, every 30
     /// minutes (sooner after a failure). A change of the place starts a new task; the old one ends at its next turn.
     fn follow_weather(&mut self, city: String, location: bool, cx: &mut Context<Self>) {
         // no city set on the Dock page: where the computer is
+        self.weather_args = (city.clone(), location);
         let location = location || city.trim().is_empty();
-        let want = self.s.rest_weather && (!city.trim().is_empty() || location);
-        let src = (city.trim().to_string(), location && self.s.rest_weather);
+        let shown = self.s.rest_weather || self.s.home_weather;
+        let want = shown && (!city.trim().is_empty() || location);
+        let src = (city.trim().to_string(), location && shown);
         if want && src == self.weather_src && self.weather_gen != 0 {
             return;
         }
         self.weather_gen += 1;
         self.weather_src = src;
         self.weather = None;
+        self.weather_more = None;
+        self.weather_busy = want;
         if !want {
             self.retarget(cx);
             return;
@@ -2123,16 +2230,22 @@ impl Island {
                     .background_executor()
                     .spawn(async move {
                         let o = feed.poll();
-                        (feed, o)
+                        let more = feed.details();
+                        let here = feed.by_position();
+                        (feed, (o, more, here))
                     })
                     .await;
+                let (outcome, more, here) = outcome;
                 feed = back;
                 let alive = this.update(cx, |me, cx| {
                     if me.weather_gen != generation {
                         return false;
                     }
+                    me.weather_busy = false;
                     if let Some(o) = outcome.observation() {
                         me.weather = Some(o);
+                        me.weather_more = more;
+                        me.weather_here = here;
                         me.retarget(cx);
                         cx.notify();
                     }
@@ -2237,11 +2350,8 @@ impl Island {
                 }
                 self.snap = snap;
                 self.want_lyrics(cx);
-                if !self.has_music() && self.tab == Tab::Music && self.view == View::Clock {
-                    self.tab = Tab::Clock;
-                }
-                if !self.has_music() && self.view == View::Big && self.tab != Tab::Music {
-                    // (the music stopped while another tab is open: that tab stays, on the clock card)
+                if !self.has_music() && self.view == View::Big {
+                    // (the music stopped while the big island is open: its tab stays, on the clock card)
                     self.go(View::Clock, cx);
                 } else if !self.has_music() && matches!(self.view, View::Player | View::Big) {
                     self.go(View::Rest, cx);
@@ -2550,6 +2660,9 @@ impl Island {
             lan.set_name(self.device_name());
         }
         self.follow_weather(city, location, cx);
+        let apps = self.s.home_apps.clone();
+        self.app_icons.retain(|p, _| apps.contains(p));
+        self.want_app_icons(cx);
         self.place();
         // the shapes are in the new size: start from there
         self.from = self.size_of(self.view);
@@ -2949,6 +3062,12 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         weather: None,
         weather_gen: 0,
         weather_src: (String::new(), false),
+        weather_args: (String::new(), false),
+        weather_more: None,
+        weather_here: false,
+        weather_busy: false,
+        side: Side::Weather,
+        app_icons: Default::default(),
         power_sub: None,
         net_sub: None,
         wifi_edges: Default::default(),
@@ -2964,7 +3083,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         outgoing: None,
         incoming: Vec::new(),
         drag_at: 0,
-        tab: Tab::Clock,
+        tab: Tab::Home,
         clips: History::default(),
         pictures: Default::default(),
         clip_seq: rf_win::clipboard::sequence(),
@@ -3061,7 +3180,10 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
             let _ = tx.unbounded_send(Event::Send(news));
         }, cx);
     }
-    view.update(cx, |me, cx| me.follow_weather(city, location, cx));
+    view.update(cx, |me, cx| {
+        me.follow_weather(city, location, cx);
+        me.want_app_icons(cx);
+    });
     let g = shape::in_window(pill, k);
     let first_shape = [g[0] * dev, g[1] * dev, g[2] * dev, g[3] * dev];
     // style, place and region first, then the glass (as the Dock's `start_windows`), from the message loop

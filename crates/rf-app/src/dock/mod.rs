@@ -59,7 +59,7 @@ pub(crate) use host::dock_edge;
 mod hover_preview;
 mod island_menu;
 mod icon_levels;
-mod icons;
+pub(crate) mod icons;
 mod jump_source;
 mod left;
 pub(crate) mod look;
@@ -95,7 +95,7 @@ mod tray_strip;
 mod tray_tip;
 // the weather's condition in words, and Settings' card for the weather from the PC's position
 pub(crate) mod weather_card;
-mod weather_text;
+pub(crate) mod weather_text;
 
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::App;

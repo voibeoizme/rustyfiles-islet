@@ -143,7 +143,7 @@ pub fn geocode_url(city: &str) -> String {
 
 /// The forecast request for a place: only the current values we show.
 pub fn forecast_url(latitude: f64, longitude: f64) -> String {
-    format!("{FORECAST}?latitude={latitude:.4}&longitude={longitude:.4}&current=temperature_2m,weather_code,is_day&timezone=auto")
+    format!("{FORECAST}?latitude={latitude:.4}&longitude={longitude:.4}&current=temperature_2m,weather_code,is_day,apparent_temperature,relative_humidity_2m,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=7&timezone=auto")
 }
 
 #[derive(Deserialize)]
@@ -161,6 +161,87 @@ struct GeoHit {
 #[derive(Deserialize)]
 struct ForecastResponse {
     current: Option<Current>,
+    #[serde(default)]
+    daily: Option<Daily>,
+}
+
+#[derive(Deserialize, Default)]
+struct Daily {
+    #[serde(default)]
+    time: Vec<String>,
+    #[serde(default)]
+    weather_code: Vec<Option<i64>>,
+    #[serde(default)]
+    temperature_2m_max: Vec<Option<f64>>,
+    #[serde(default)]
+    temperature_2m_min: Vec<Option<f64>>,
+}
+
+/// One day of the forecast (Islet's home tab).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Day {
+    /// `yyyy-mm-dd`, in the place's own time zone.
+    pub date: String,
+    pub code: u8,
+    pub max_c: f32,
+    pub min_c: f32,
+}
+
+impl Day {
+    /// The day of the week: 0 is Sunday. `None` for a date that does not read.
+    pub fn weekday(&self) -> Option<u8> {
+        weekday_of(&self.date)
+    }
+}
+
+/// The day of the week of a `yyyy-mm-dd` date (0 is Sunday), by Sakamoto's method.
+pub fn weekday_of(date: &str) -> Option<u8> {
+    let mut it = date.split('-');
+    let y: i64 = it.next()?.parse().ok()?;
+    let m: i64 = it.next()?.parse().ok()?;
+    let d: i64 = it.next()?.parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    const T: [i64; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let y = if m < 3 { y - 1 } else { y };
+    Some(((y + y / 4 - y / 100 + y / 400 + T[(m - 1) as usize] + d).rem_euclid(7)) as u8)
+}
+
+/// What the forecast says beyond the weather right now: how it feels, the humidity, the wind and the coming days.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Details {
+    pub feels_c: Option<f32>,
+    /// Relative humidity, %.
+    pub humidity: Option<u8>,
+    /// km/h (Open-Meteo's default unit).
+    pub wind_kmh: Option<f32>,
+    /// Today first; days with a missing value are left out.
+    pub days: Vec<Day>,
+}
+
+/// The details of a forecast answer (the same answer [`parse_current`] reads). Missing values are `None`; only JSON that does not read
+/// is an error.
+pub fn parse_details(json: &str) -> anyhow::Result<Details> {
+    let r: ForecastResponse = serde_json::from_str(json)?;
+    let fine = |v: Option<f64>| v.filter(|t| t.is_finite() && (-100.0..=150.0).contains(t)).map(|t| t as f32);
+    let mut out = Details::default();
+    if let Some(c) = &r.current {
+        out.feels_c = fine(c.apparent_temperature);
+        out.humidity = c.relative_humidity_2m.filter(|h| h.is_finite() && (0.0..=100.0).contains(h)).map(|h| h.round() as u8);
+        out.wind_kmh = c.wind_speed_10m.filter(|w| w.is_finite() && (0.0..=500.0).contains(w)).map(|w| w as f32);
+    }
+    if let Some(d) = r.daily {
+        for (i, date) in d.time.iter().enumerate() {
+            let code = d.weather_code.get(i).copied().flatten();
+            let max = fine(d.temperature_2m_max.get(i).copied().flatten());
+            let min = fine(d.temperature_2m_min.get(i).copied().flatten());
+            if let (Some(code), Some(max_c), Some(min_c)) = (code, max, min) {
+                out.days.push(Day { date: date.clone(), code: u8::try_from(code).unwrap_or(u8::MAX), max_c, min_c });
+            }
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Deserialize)]
@@ -168,6 +249,12 @@ struct Current {
     temperature_2m: Option<f64>,
     weather_code: Option<i64>,
     is_day: Option<i64>,
+    #[serde(default)]
+    apparent_temperature: Option<f64>,
+    #[serde(default)]
+    relative_humidity_2m: Option<f64>,
+    #[serde(default)]
+    wind_speed_10m: Option<f64>,
 }
 
 /// The geocoder's answer: the first hit, `None` when the city is unknown (the answer then has no `results`).
@@ -282,15 +369,21 @@ pub fn http_get(url: &str, timeout_ms: u32) -> anyhow::Result<String> {
 pub struct WeatherFeed {
     city: String,
     place: Option<Place>,
+    details: Option<Details>,
 }
 
 impl WeatherFeed {
     pub fn new(city: &str) -> WeatherFeed {
-        WeatherFeed { city: city.trim().to_string(), place: None }
+        WeatherFeed { city: city.trim().to_string(), place: None, details: None }
     }
 
     pub fn city(&self) -> &str {
         &self.city
+    }
+
+    /// The details of the last forecast that came (`None` before one, or when they did not read).
+    pub fn details(&self) -> Option<&Details> {
+        self.details.as_ref()
     }
 
     /// The user changed the city: the old place is forgotten.
@@ -320,7 +413,9 @@ impl WeatherFeed {
             }
         }
         let Some(p) = &self.place else { return Ok(None) };
-        let obs = parse_current(&get(&forecast_url(p.latitude, p.longitude))?)?;
+        let body = get(&forecast_url(p.latitude, p.longitude))?;
+        let obs = parse_current(&body)?;
+        self.details = parse_details(&body).ok();
         Ok(Some(obs))
     }
 
@@ -470,7 +565,7 @@ mod tests {
         assert_eq!(geocode_url("  Şanlıurfa "), "https://geocoding-api.open-meteo.com/v1/search?name=%C5%9Eanl%C4%B1urfa&count=1&language=en&format=json");
         assert_eq!(
             forecast_url(39.75, 39.5),
-            "https://api.open-meteo.com/v1/forecast?latitude=39.7500&longitude=39.5000&current=temperature_2m,weather_code,is_day&timezone=auto"
+            "https://api.open-meteo.com/v1/forecast?latitude=39.7500&longitude=39.5000&current=temperature_2m,weather_code,is_day,apparent_temperature,relative_humidity_2m,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=7&timezone=auto"
         );
         assert_eq!(split_https("https://api.open-meteo.com/v1/forecast?x=1"), Some(("api.open-meteo.com", "/v1/forecast?x=1")));
         assert_eq!(split_https("http://api.open-meteo.com/v1"), None);
@@ -557,4 +652,31 @@ mod tests {
         assert!(http_get("ftp://x/y", 100).is_err());
         assert!(http_get("https://", 100).is_err());
     }
+
+    #[test]
+    fn the_details_and_the_days_are_read_and_bad_values_left_out() {
+        let json = r#"{"current":{"temperature_2m":24.0,"weather_code":3,"is_day":1,"apparent_temperature":27.2,"relative_humidity_2m":88,"wind_speed_10m":11.3},
+            "daily":{"time":["2026-12-05","2026-12-06","2026-12-07"],"weather_code":[3,61,null],"temperature_2m_max":[30.1,31.0,29.0],"temperature_2m_min":[22.0,23.4,21.0]}}"#;
+        let d = parse_details(json).unwrap();
+        assert_eq!(d.feels_c, Some(27.2));
+        assert_eq!(d.humidity, Some(88));
+        assert_eq!(d.wind_kmh, Some(11.3));
+        assert_eq!(d.days.len(), 2, "the day with no code is left out");
+        assert_eq!(d.days[1], Day { date: "2026-12-06".into(), code: 61, max_c: 31.0, min_c: 23.4 });
+        assert_eq!(parse_current(json).unwrap().code, 3);
+        let bare = parse_details(r#"{"current":{"temperature_2m":5.0,"weather_code":0}}"#).unwrap();
+        assert_eq!(bare, Details::default());
+        assert!(parse_details("nope").is_err());
+    }
+
+    #[test]
+    fn weekdays_are_counted_from_sunday() {
+        assert_eq!(weekday_of("2026-12-05"), Some(6), "a Saturday");
+        assert_eq!(weekday_of("2026-12-06"), Some(0));
+        assert_eq!(weekday_of("2024-02-29"), Some(4));
+        assert_eq!(weekday_of("2000-01-01"), Some(6));
+        assert_eq!(weekday_of("2026-13-01"), None);
+        assert_eq!(weekday_of("x"), None);
+    }
+
 }

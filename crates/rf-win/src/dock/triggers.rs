@@ -84,6 +84,15 @@ pub fn send(steps: &[KeyStep]) -> bool {
     unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) as usize == inputs.len() }
 }
 
+/// The media Play/Pause key.
+pub const VK_MEDIA_PLAY_PAUSE: u16 = 0xB3;
+
+/// The user clicked Islet's play button with no media session: the Play/Pause key, which Windows gives to the program that played last
+/// (it resumes its last song).
+pub fn media_play_pause() -> bool {
+    send(&[KeyStep { vk: VK_MEDIA_PLAY_PAUSE, up: false }, KeyStep { vk: VK_MEDIA_PLAY_PAUSE, up: true }])
+}
+
 /// The user clicked the Windows logo: open the Start menu.
 pub fn start_menu() -> bool {
     send(&start_menu_steps())

@@ -7,7 +7,7 @@
 use gpui_kit::assets::IconName as L;
 use gpui_kit::*;
 
-use super::settings::{FPS, IsletScreen, MusicColors, RecordArea, SCALES, SPEEDS};
+use super::settings::{FPS, HOME_APPS, IsletScreen, MusicColors, RecordArea, SCALES, SPEEDS};
 use crate::settings::Settings;
 use crate::settings_view::{card_body, dropdown, section, shell, sw};
 use crate::t;
@@ -17,6 +17,7 @@ use crate::theme::Palette;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Section {
     Island,
+    Home,
     Music,
     Clock,
     Battery,
@@ -26,11 +27,12 @@ pub(crate) enum Section {
 }
 
 impl Section {
-    pub(crate) const ALL: [Section; 7] = [Section::Island, Section::Music, Section::Clock, Section::Battery, Section::Clipboard, Section::Sharing, Section::Capture];
+    pub(crate) const ALL: [Section; 8] = [Section::Island, Section::Home, Section::Music, Section::Clock, Section::Battery, Section::Clipboard, Section::Sharing, Section::Capture];
 
     pub(crate) fn title(self) -> &'static str {
         match self {
             Section::Island => t!("ISLAND"),
+            Section::Home => t!("HOME TAB"),
             Section::Music => t!("MUSIC"),
             Section::Clock => t!("CLOCK AND WEATHER"),
             Section::Battery => t!("BATTERY AND BLUETOOTH"),
@@ -44,6 +46,7 @@ impl Section {
     pub(crate) fn arrives(self) -> &'static str {
         match self {
             Section::Island => t!("Size, screen, speed and the light island work now; a full-screen program always hides the island. The other switches here work as their parts arrive."),
+            Section::Home => t!("Works now: the big island opens on Home, as Islet's. The music card (play goes on with the last song even when nothing plays), the weather with seven days or the lyrics, and your app shortcuts."),
             Section::Music => t!("Works now. The bars and the progress bar bounce to the music's beat."),
             Section::Clock => t!("Works now. The weather is that of the city set in Settings › Dock (or of this PC's position when that is on there). Right-click the island for the clock card: timer and stopwatch."),
             Section::Battery => t!("Works now: the clock card shows the batteries, and a card comes up once when one goes down to 15 %."),
@@ -115,6 +118,47 @@ fn fps_choice(id: &'static str, p: &Palette, s: &Settings) -> AnyElement {
     dropdown(id, p, s.islet.record_fps, labels, |s, v| s.islet.record_fps = v)
 }
 
+/// The Home tab's shortcuts: one chip each (× takes it away), then "Add…" (a program, a shortcut or a link).
+fn apps_choice(_id: &'static str, p: &Palette, s: &Settings) -> AnyElement {
+    use crate::settings_view::button;
+    let mut row = div().flex().flex_wrap().items_center().gap_2().max_w(px(420.));
+    for (i, path) in s.islet.home_apps.iter().enumerate() {
+        let name = std::path::Path::new(path).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
+        let gone = path.clone();
+        row = row.child(button(("islet-home-app-remove", i), p, format!("{name}  ×"), move |_, cx| {
+            let gone = gone.clone();
+            crate::settings::update(cx, move |s| s.islet.home_apps.retain(|a| *a != gone));
+        }));
+    }
+    if s.islet.home_apps.len() < HOME_APPS {
+        row = row.child(button("islet-home-app-add", p, t!("Add…"), |window, cx| add_app(window, cx)));
+    }
+    row.into_any_element()
+}
+
+/// Asks for a program, a shortcut or a link, and adds it to the Home tab.
+fn add_app(_window: &mut Window, cx: &mut App) {
+    let (send, receive) = futures::channel::oneshot::channel();
+    let title = t!("Choose an app");
+    let files = t!("Apps and shortcuts");
+    rf_win::sta::run(move |owner| {
+        let _ = send.send(rf_win::dialogs::pick(owner, title, rf_win::dialogs::Pick::File { filters: &[(files, "*.exe;*.lnk;*.url;*.appref-ms")] }));
+    });
+    cx.spawn(async move |cx| {
+        if let Ok(Some(path)) = receive.await {
+            let path = path.to_string_lossy().into_owned();
+            cx.update(|cx| {
+                crate::settings::update(cx, move |s| {
+                    if s.islet.home_apps.len() < HOME_APPS && !s.islet.home_apps.contains(&path) {
+                        s.islet.home_apps.push(path);
+                    }
+                })
+            });
+        }
+    })
+    .detach();
+}
+
 /// Every setting of the page, in the order of the page.
 pub(crate) fn entries() -> Vec<Entry> {
     use Control::{Choice, Switch};
@@ -159,6 +203,15 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("A short notice on the island when the clipboard changes (never what was copied), and when Wi-Fi or a Bluetooth device connects or disconnects."),
             Switch(|s| s.islet.notifications, |s, v| s.islet.notifications = v),
         ),
+        e(
+            "islet-home-weather",
+            Home,
+            L::CloudSun,
+            t!("Weather on the Home tab"),
+            t!("The weather of the city set on the Dock page (or of where you are), with how it feels, seven days, the humidity and the wind, from Open-Meteo (free). Only the city or the position is sent."),
+            Switch(|s| s.islet.home_weather, |s, v| s.islet.home_weather = v),
+        ),
+        e("islet-home-apps", Home, L::LayoutGrid, t!("App shortcuts"), t!("Up to six apps under the music card; a click starts one."), Choice(apps_choice)),
         e(
             "islet-music",
             Music,

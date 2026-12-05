@@ -2,6 +2,15 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.9.4 (05/12/2026), trên rustyfiles 1.1.0
+
+Tab Trang chủ giống Islet (không có Phiên AI):
+- Đảo to và thẻ đồng hồ mở ở tab Trang chủ. Thanh tab bên trái gồm Trang chủ, Clipboard, Ghi chú, Đồng hồ; tab đang mở hiện cả chữ. Bên phải là các nút tròn: nhận file từ điện thoại (QR), chụp màn hình, quay màn hình, cài đặt Islet. Tab Nhạc cũ gộp vào Trang chủ.
+- Thẻ nhạc: ảnh bìa, tên bài chạy chữ khi dài, thanh tiến độ kéo được, các nút -10s, bài trước, nút Phát to, bài sau, +10s. Khi chưa có nhạc vẫn hiện "Chưa có nhạc", bấm Phát sẽ phát tiếp bài trước đó.
+- Thẻ bên phải có 2 tab Thời tiết và Lời nhạc. Thời tiết gồm thành phố (nút Đổi mở Cài đặt › Dock), nút làm mới, tình trạng, cảm giác như, nhiệt độ to, dự báo 7 ngày (Nay, CN, T2...) và 3 ô Biên độ, Độ ẩm, Gió. Dữ liệu vẫn từ Open-Meteo miễn phí.
+- Lối tắt app dưới thẻ nhạc, tối đa 6 app, thêm ở Settings › Islet › Trang chủ (chọn file .exe, .lnk hoặc .url).
+- Settings › Islet có mục mới "Trang chủ" với công tắc Thời tiết ở Trang chủ và Lối tắt app.
+
 ## Islet 0.9.3 (05/12/2026), trên rustyfiles 1.1.0
 
 Bước 1 của "Gửi file" hợp nhất:

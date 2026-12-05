@@ -11,7 +11,7 @@ use rf_win::sysstatus::media::{self, Transport};
 use super::acts::Act;
 use super::clock;
 use super::clips::{self, Content};
-use super::island::{Island, Notice, Tab, View};
+use super::island::{Island, Notice, Side, Tab, View};
 use super::lyrics;
 use super::settings::MusicColors;
 use super::shape::{self, Size};
@@ -127,12 +127,12 @@ fn content(me: &mut Island, view: View, f: Size, g: [f32; 4], a: f32, current: b
             }
             time_pill(me, size, look, now)
         }
-        View::Clock => {
-            let pad = 20. * k;
-            if current && me.tab == Tab::Music {
-                me.bar = Some((g[0] + left + pad, size.w - 2. * pad));
+        View::Clock | View::Big => {
+            if current && me.tab == Tab::Home {
+                // (the music card's bar: the island's padding, then the card's)
+                me.bar = Some((g[0] + left + (HOME_PAD + CARD_PAD) * k, (MUSIC_W - 2. * CARD_PAD) * k));
             }
-            hub(me, View::Clock, size, look, now, window, cx)
+            hub(me, view, size, look, now, window, cx)
         }
         View::Paste => paste_card(me, size, look, cx),
         View::Notice => notice(me, size, look, now, cx),
@@ -149,13 +149,6 @@ fn content(me: &mut Island, view: View, f: Size, g: [f32; 4], a: f32, current: b
                 me.bar = Some((g[0] + left + pad, size.w - 2. * pad));
             }
             player(me, size, pad, look, now, window, cx)
-        }
-        View::Big => {
-            let pad = 20. * k;
-            if current && me.tab == Tab::Music {
-                me.bar = Some((g[0] + left + pad, size.w - 2. * pad));
-            }
-            hub(me, View::Big, size, look, now, window, cx)
         }
     };
     div().absolute().left(px(left)).top(px(0.)).w(px(size.w)).h(px(size.h)).opacity(a).child(inner)
@@ -481,32 +474,59 @@ fn copied_pill(me: &Island, look: Look) -> Div {
 
 /// The clock card with its tabs: the clock, the clipboard's history, the notes.
 #[allow(clippy::too_many_arguments)]
+/// The Home tab's measures (logical px at 100 %): the island's padding, the music card's width, a card's padding.
+const HOME_PAD: f32 = 16.;
+const MUSIC_W: f32 = 248.;
+const CARD_PAD: f32 = 18.;
+
+/// The clock card and the big island: the row of tabs and buttons, then the open tab.
+#[allow(clippy::too_many_arguments)]
 fn hub(me: &Island, view: View, size: Size, look: Look, now: u64, window: &mut Window, cx: &mut Context<Island>) -> Div {
     let k = me.k;
-    let tabs_h = 40. * k;
-    let mut tabs = h_flex().w(px(size.w)).h(px(tabs_h)).pt(px(12. * k)).px(px(20. * k)).gap(px(6. * k)).items_center();
-    let mut list = vec![(Tab::Clock, t!("Clock"), L::AlarmClock), (Tab::Clipboard, t!("Clipboard"), L::ClipboardList), (Tab::Notes, t!("Notes"), L::StickyNote)];
-    // (the music's tab whenever music plays: the card opened from a timer on the pill has it too)
-    if view == View::Big || me.has_music() {
-        list.insert(0, (Tab::Music, t!("Music"), L::Music));
-    }
-    let crowded = list.len() > 3 && (me.s.screenshot || me.s.recording);
+    let home = me.tab == Tab::Home;
+    let head = header(me, size, look, home, cx);
+    let head_h = if home { 14. + 40. + 12. } else { 44. } * k;
+    let body = Size { h: size.h - head_h, ..size };
+    let inner = match me.tab {
+        Tab::Home => home_tab(me, body, look, now, window, cx),
+        Tab::Clock => clock_card(me, body, look, now, cx),
+        Tab::Clipboard => clipboard_tab(me, body, look, cx),
+        Tab::Notes => notes_tab(me, body, look, cx),
+    };
+    let _ = view;
+    v_flex().w(px(size.w)).h(px(size.h)).child(head).child(inner)
+}
+
+/// The row at the top, as Islet's: the tabs in a capsule at the left (the open one with its name), round buttons at the right (a
+/// phone's QR code, a screenshot, a recording, Settings › Islet).
+fn header(me: &Island, size: Size, look: Look, home: bool, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let (top, row, chip, button) = if home { (14., 40., 32., 36.) } else { (10., 30., 26., 28.) };
+    let glass = alpha(look.text, 0.07);
+    let mut tabs = h_flex().h(px(row * k)).p(px(3. * k)).gap(px(2. * k)).items_center().rounded_full().bg(glass);
+    let list = [
+        (Tab::Home, t!("Home"), L::House),
+        (Tab::Clipboard, t!("Clipboard"), L::ClipboardList),
+        (Tab::Notes, t!("Notes"), L::StickyNote),
+        (Tab::Clock, t!("Clock"), L::AlarmClock),
+    ];
     for (i, (tab, label, icon)) in list.into_iter().enumerate() {
         let on = me.tab == tab;
         tabs = tabs.child(
             h_flex()
                 .id(("islet-tab", i))
-                .h(px(26. * k))
-                .px(px(10. * k))
-                .gap(px(5. * k))
+                .h(px(chip * k))
+                .min_w(px(chip * k))
+                .px(px(if on { 12. } else { 0. } * k))
+                .gap(px(6. * k))
                 .items_center()
+                .justify_center()
                 .rounded_full()
-                .text_size(px(12. * k))
-                .when(on, |d| d.bg(look.hover).text_color(look.text))
+                .text_size(px(if home { 14. } else { 12. } * k))
+                .when(on, |d| d.bg(alpha(look.text, 0.12)).text_color(look.text).font_weight(gpui::FontWeight::SEMIBOLD))
                 .when(!on, |d| d.text_color(look.dim).cursor_pointer().hover(|s| s.bg(look.hover)))
-                .child(Icon::new(icon).size(px(13. * k)))
-                // (with four tabs and the buttons, only the open tab says its name)
-                .when(on || !crowded, |d| d.child(label))
+                .child(Icon::new(icon).size(px(if home { 17. } else { 14. } * k)))
+                .when(on, |d| d.child(label))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |me, _, _, cx| {
@@ -516,23 +536,348 @@ fn hub(me: &Island, view: View, size: Size, look: Look, now: u64, window: &mut W
                 ),
         );
     }
-    // screenshots and recording; (a phone without Islet sends files here through its browser: the QR code)
-    tabs = tabs.child(div().flex_1());
+    let d = button * k;
+    let mut right = h_flex().gap(px(if home { 10. } else { 6. } * k)).items_center();
+    // (a phone without Islet sends files here through its browser: the QR code)
+    right = right.child(round("islet-phone-receive", L::Smartphone, glass, look.text, d, cx, |me, cx| me.phone_receive(cx)));
     if me.s.screenshot {
-        tabs = tabs.child(row_button(("islet-shoot", 0), L::Camera, look.dim, look, k, cx, |me, cx| me.shoot(cx)));
+        right = right.child(round("islet-shoot", L::Camera, glass, look.text, d, cx, |me, cx| me.shoot(cx)));
     }
     if me.s.recording {
-        tabs = tabs.child(row_button(("islet-record", 0), L::Video, look.dim, look, k, cx, |me, cx| me.record_setup(cx)));
+        right = right.child(round("islet-record", L::Video, glass, look.text, d, cx, |me, cx| me.record_setup(cx)));
     }
-    tabs = tabs.child(row_button(("islet-phone-receive", 0), L::Smartphone, look.dim, look, k, cx, |me, cx| me.phone_receive(cx)));
-    let body = Size { h: size.h - tabs_h, ..size };
-    let inner = match me.tab {
-        Tab::Music if me.has_music() => big(me, body, 20. * k, look, now, window, cx),
-        Tab::Music | Tab::Clock => clock_card(me, body, look, now, cx),
-        Tab::Clipboard => clipboard_tab(me, body, look, cx),
-        Tab::Notes => notes_tab(me, body, look, cx),
+    right = right.child(round("islet-settings", L::Settings, glass, look.text, d, cx, |me, _| me.open_settings()));
+    h_flex()
+        .w(px(size.w))
+        .pt(px(top * k))
+        .px(px(if home { HOME_PAD } else { 16. } * k))
+        .items_center()
+        .child(tabs)
+        .child(div().flex_1())
+        .child(right)
+}
+
+/// Islet's "Trang chủ": the music card at the left (the app shortcuts under it), the weather or the lyrics at the right.
+fn home_tab(me: &Island, size: Size, look: Look, now: u64, window: &mut Window, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let card_h = shape::HOME_CARD_H * k;
+    let music_w = MUSIC_W * k;
+    let side_w = size.w - 2. * HOME_PAD * k - music_w - 14. * k;
+    let mut left = v_flex().w(px(music_w)).gap(px(12. * k)).child(music_card(me, music_w, card_h, look, now, window, cx));
+    if !me.s.home_apps.is_empty() {
+        left = left.child(app_row(me, look, cx));
+    }
+    h_flex()
+        .w(px(size.w))
+        .px(px(HOME_PAD * k))
+        .gap(px(14. * k))
+        .items_start()
+        .child(left)
+        .child(side_card(me, side_w, card_h, look, window, cx))
+}
+
+/// A card's fill on the island.
+fn card_fill(look: Look) -> Hsla {
+    alpha(look.text, 0.06)
+}
+
+/// The music card: the cover, the song, its bar, and −10 s, previous, a big play button, next, +10 s. With nothing playing it still
+/// shows, and play goes on with the last song.
+#[allow(clippy::too_many_arguments)]
+fn music_card(me: &Island, w: f32, h: f32, look: Look, now: u64, window: &mut Window, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let pad = CARD_PAD * k;
+    let iw = w - 2. * pad;
+    let art = 88. * k;
+    let text_w = iw - art - 14. * k;
+    let since = now.saturating_sub(me.track_since);
+    let m = me.snap.session.clone().filter(|_| me.has_music());
+    let (title, artist) = match &m {
+        Some(m) => (m.title.clone(), m.artist.clone()),
+        None => (t!("No music").to_string(), t!("Press play to go on with the last song").to_string()),
     };
-    v_flex().w(px(size.w)).h(px(size.h)).child(tabs).child(inner)
+    let head = h_flex()
+        .w(px(iw))
+        .gap(px(14. * k))
+        .items_center()
+        .child(art_box(me, art, 18. * k, look, now, true))
+        .child(
+            v_flex()
+                .w(px(text_w))
+                .gap(px(4. * k))
+                .child(marquee(window, &title, text_w, 17. * k, true, look.text, since))
+                .child(marquee(window, &artist, text_w, 13. * k, false, look.dim, since)),
+        );
+    let playing = m.as_ref().is_some_and(|m| m.playing);
+    let can = |f: fn(&media::MediaSession) -> bool| m.as_ref().is_some_and(f);
+    let seek = me.position().is_some();
+    let small = 34. * k;
+    let jump = |id: &'static str, text: &'static str, by: i64, cx: &mut Context<Island>| {
+        div()
+            .id(id)
+            .flex_shrink_0()
+            .size(px(small))
+            .rounded_full()
+            .bg(alpha(look.text, 0.08))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(11. * k))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(if seek { look.text } else { look.dim })
+            .when(seek, |d| d.cursor_pointer().hover(|s| s.bg(look.hover)))
+            .child(text)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |me, _, _, cx| {
+                    cx.stop_propagation();
+                    me.jump(by);
+                    cx.notify();
+                }),
+            )
+    };
+    let play_d = 56. * k;
+    let controls = h_flex()
+        .w(px(iw))
+        .justify_between()
+        .items_center()
+        .child(jump("islet-home-back10", "-10s", -10_000, cx))
+        .child(button("islet-home-prev", L::SkipBack, 30. * k, can(|m| m.can_previous), look, cx, |me, _| me.transport(Transport::Previous)))
+        .child(round("islet-home-play", if playing { L::Pause } else { L::Play }, look.text, alpha(look.panel, 1.0), play_d, cx, |me, _| me.home_play()))
+        .child(button("islet-home-next", L::SkipForward, 30. * k, can(|m| m.can_next), look, cx, |me, _| me.transport(Transport::Next)))
+        .child(jump("islet-home-fwd10", "+10s", 10_000, cx));
+    let mut col = v_flex().w(px(w)).h(px(h)).p(px(pad)).rounded(px(24. * k)).bg(card_fill(look)).child(head).child(div().flex_1());
+    if me.position().is_some_and(|(_, len)| len > 0) {
+        col = col.child(progress(me, iw, look, cx)).child(div().h(px(6. * k)));
+    }
+    col.child(controls)
+}
+
+/// The shortcuts under the music card (Settings › Islet › Home): a click starts the app.
+fn app_row(me: &Island, look: Look, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let d = 44. * k;
+    let mut row = h_flex().h(px(60. * k)).px(px(8. * k)).gap(px(10. * k)).items_center().rounded(px(22. * k)).bg(card_fill(look));
+    for (i, path) in me.s.home_apps.iter().enumerate() {
+        let name = std::path::Path::new(path).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let face = match me.app_icons.get(path).cloned().flatten() {
+            Some(icon) => gpui_kit::img(icon).size(px(d)).rounded(px(12. * k)).into_any_element(),
+            None => div()
+                .size(px(d))
+                .rounded(px(12. * k))
+                .bg(alpha(look.text, 0.12))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(18. * k))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(look.text)
+                .child(name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default())
+                .into_any_element(),
+        };
+        let path = path.clone();
+        row = row.child(
+            div()
+                .id(("islet-home-app", i))
+                .flex_shrink_0()
+                .cursor_pointer()
+                .hover(|s| s.opacity(0.85))
+                .child(face)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |me, _, _, cx| {
+                        cx.stop_propagation();
+                        me.launch_app(path.clone());
+                    }),
+                ),
+        );
+    }
+    row
+}
+
+/// The right card: its title, the switch between the weather and the lyrics, then the one chosen.
+fn side_card(me: &Island, w: f32, h: f32, look: Look, window: &mut Window, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    let pad = CARD_PAD * k;
+    let iw = w - 2. * pad;
+    let weather = me.side == Side::Weather;
+    let (title, icon) = if weather { (t!("Weather"), L::CloudSun) } else { (t!("Lyrics"), L::ScrollText) };
+    let mut seg = h_flex().h(px(30. * k)).p(px(3. * k)).gap(px(2. * k)).rounded_full().bg(alpha(look.text, 0.07));
+    for (i, (side, label)) in [(Side::Weather, t!("Weather")), (Side::Lyrics, t!("Lyrics"))].into_iter().enumerate() {
+        let on = me.side == side;
+        seg = seg.child(
+            div()
+                .id(("islet-side", i))
+                .h(px(24. * k))
+                .px(px(12. * k))
+                .flex()
+                .items_center()
+                .rounded_full()
+                .text_size(px(12. * k))
+                .when(on, |d| d.bg(alpha(look.text, 0.14)).text_color(look.text).font_weight(gpui::FontWeight::SEMIBOLD))
+                .when(!on, |d| d.text_color(look.dim).cursor_pointer().hover(|s| s.bg(look.hover)))
+                .child(label)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |me, _, _, cx| {
+                        cx.stop_propagation();
+                        me.side = side;
+                        cx.notify();
+                    }),
+                ),
+        );
+    }
+    let head = h_flex()
+        .w(px(iw))
+        .h(px(30. * k))
+        .items_center()
+        .gap(px(8. * k))
+        .child(Icon::new(icon).size(px(17. * k)).text_color(look.text))
+        .child(div().text_size(px(15. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(look.text).child(title))
+        .child(div().flex_1())
+        .child(seg);
+    let rest_h = h - 2. * pad - 30. * k - 10. * k;
+    let body = if weather {
+        weather_body(me, iw, rest_h, look, cx)
+    } else if me.has_music() {
+        lyrics_view(me, iw, rest_h, look)
+    } else {
+        quiet(k, iw, rest_h, look, t!("The lyrics show here while a song plays."))
+    };
+    let _ = window;
+    v_flex().w(px(w)).h(px(h)).p(px(pad)).gap(px(10. * k)).rounded(px(24. * k)).bg(card_fill(look)).child(head).child(body)
+}
+
+/// A line in the middle of an empty part.
+fn quiet(k: f32, w: f32, h: f32, look: Look, text: &str) -> Div {
+    v_flex().w(px(w)).h(px(h)).items_center().justify_center().text_size(px(13. * k)).text_color(look.dim).child(text.to_string())
+}
+
+/// The day's short name in the forecast: today, then the day of the week.
+fn day_label(i: usize, day: &rf_win::weather::Day) -> &'static str {
+    if i == 0 {
+        return t!("Today");
+    }
+    match day.weekday() {
+        Some(0) => t!("Sun"),
+        Some(1) => t!("Mon"),
+        Some(2) => t!("Tue"),
+        Some(3) => t!("Wed"),
+        Some(4) => t!("Thu"),
+        Some(5) => t!("Fri"),
+        Some(6) => t!("Sat"),
+        _ => "",
+    }
+}
+
+/// The weather as Islet's home shows it: the place (a click changes the city) and a refresh, the condition and how it feels, the
+/// temperature big, seven days, then the day's range, the humidity and the wind.
+fn weather_body(me: &Island, w: f32, h: f32, look: Look, cx: &mut Context<Island>) -> Div {
+    let k = me.k;
+    if !me.s.home_weather {
+        return quiet(k, w, h, look, t!("The weather is off (Settings › Islet › Home tab)."));
+    }
+    let refresh = {
+        let busy = me.weather_busy;
+        div()
+            .id("islet-weather-refresh")
+            .flex_shrink_0()
+            .size(px(26. * k))
+            .rounded_full()
+            .bg(alpha(look.text, 0.08))
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(!busy, |d| d.cursor_pointer().hover(|s| s.bg(look.hover)))
+            .child(Icon::new(L::RotateCw).size(px(13. * k)).text_color(if busy { look.dim } else { look.text }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|me, _, _, cx| {
+                    cx.stop_propagation();
+                    me.refresh_weather(cx);
+                }),
+            )
+    };
+    let Some(o) = me.weather else {
+        let text = if me.weather_busy { t!("Getting the weather…") } else { t!("No weather yet: set a city in Settings › Dock, or let Windows share the location.") };
+        return v_flex()
+            .w(px(w))
+            .h(px(h))
+            .items_center()
+            .justify_center()
+            .gap(px(10. * k))
+            .child(div().text_size(px(13. * k)).text_color(look.dim).text_center().child(text))
+            .child(h_flex().gap(px(8. * k)).child(chip(("islet-weather-city", 0), t!("Choose a city").to_string(), look, k, cx, |me, _| me.open_weather_settings())).child(refresh));
+    };
+    let more = me.weather_more.clone().unwrap_or_default();
+    let city = me.weather_args.0.trim().to_string();
+    let place = if me.weather_here || city.is_empty() { t!("Where you are").to_string() } else { city };
+    let place_row = h_flex()
+        .h(px(26. * k))
+        .gap(px(8. * k))
+        .items_center()
+        .child(Icon::new(L::MapPin).size(px(15. * k)).text_color(gpui_kit::rgb(0x4aa3ff)))
+        .child(div().max_w(px(110. * k)).whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(15. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(look.text).child(place))
+        .child(chip(("islet-weather-city", 1), t!("Change").to_string(), look, k, cx, |me, _| me.open_weather_settings()))
+        .child(refresh);
+    let condition = crate::dock::weather_text::code_label(o.code).unwrap_or_default();
+    let feels = more.feels_c.map(|f| format!("{} {}C", t!("Feels like"), rf_win::weather::temperature_text(f))).unwrap_or_default();
+    let top = h_flex()
+        .w(px(w))
+        .items_center()
+        .child(
+            v_flex()
+                .flex_1()
+                .gap(px(2. * k))
+                .child(place_row)
+                .child(div().h(px(2. * k)))
+                .child(div().text_size(px(16. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(look.text).child(condition))
+                .child(div().text_size(px(12. * k)).text_color(look.dim).child(feels)),
+        )
+        .child(
+            h_flex()
+                .gap(px(8. * k))
+                .items_center()
+                .child(Icon::new(weather_icon(o.code, o.is_day)).size(px(40. * k)).text_color(look.text))
+                .child(div().text_size(px(36. * k)).font_weight(gpui::FontWeight::BOLD).text_color(look.text).child(o.text())),
+        );
+    let mut days = h_flex().w(px(w)).justify_between();
+    let col_w = w / 7.;
+    for (i, d) in more.days.iter().take(7).enumerate() {
+        days = days.child(
+            v_flex()
+                .w(px(col_w))
+                .items_center()
+                .gap(px(3. * k))
+                .child(div().text_size(px(12. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(look.text).child(day_label(i, d)))
+                .child(Icon::new(weather_icon(d.code, true)).size(px(16. * k)).text_color(look.text))
+                .child(
+                    h_flex()
+                        .gap(px(3. * k))
+                        .text_size(px(11. * k))
+                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(look.text).child(rf_win::weather::temperature_text(d.max_c)))
+                        .child(div().text_color(look.dim).child(rf_win::weather::temperature_text(d.min_c))),
+                ),
+        );
+    }
+    let tile_w = (w - 16. * k) / 3.;
+    let tile = |label: &'static str, value: String| {
+        v_flex()
+            .w(px(tile_w))
+            .h(px(44. * k))
+            .px(px(12. * k))
+            .justify_center()
+            .rounded(px(12. * k))
+            .bg(alpha(look.text, 0.06))
+            .child(div().text_size(px(11. * k)).text_color(look.dim).child(label))
+            .child(div().text_size(px(14. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(look.text).child(value))
+    };
+    let dash = || "–".to_string();
+    let range = more.days.first().map(|d| format!("{} / {}", rf_win::weather::temperature_text(d.min_c), rf_win::weather::temperature_text(d.max_c))).unwrap_or_else(dash);
+    let humidity = more.humidity.map(|h| format!("{h}%")).unwrap_or_else(dash);
+    let wind = more.wind_kmh.map(|v| format!("{} km/h", v.round() as i32)).unwrap_or_else(dash);
+    let tiles = h_flex().w(px(w)).gap(px(8. * k)).child(tile(t!("Range"), range)).child(tile(t!("Humidity"), humidity)).child(tile(t!("Wind"), wind));
+    v_flex().w(px(w)).h(px(h)).gap(px(8. * k)).child(top).when(!more.days.is_empty(), |d| d.child(days)).child(div().flex_1()).child(tiles)
 }
 
 /// A small icon button in a row.
@@ -1723,45 +2068,6 @@ fn player(me: &Island, size: Size, pad: f32, look: Look, now: u64, window: &mut 
         col = col.child(devices(me, pad, look, cx));
     }
     col
-}
-
-#[allow(clippy::too_many_arguments)]
-fn big(me: &Island, size: Size, pad: f32, look: Look, now: u64, window: &mut Window, cx: &mut Context<Island>) -> Div {
-    let k = me.k;
-    let Some(m) = me.snap.session.clone() else { return div() };
-    let iw = size.w - 2. * pad;
-    let art = 48. * k;
-    let b = 30. * k;
-    let since = now.saturating_sub(me.track_since);
-    let text_w = iw - art - 2. * 12. * k - (3. * b + 2. * 4. * k) - 4. * k;
-    let head = h_flex()
-        .w(px(iw))
-        .h(px(art))
-        .gap(px(12. * k))
-        .items_center()
-        .child(art_box(me, art, 11. * k, look, now, true))
-        .child(
-            v_flex()
-                .w(px(text_w))
-                .child(marquee(window, &m.title, text_w, 15. * k, true, look.text, since))
-                .child(marquee(window, &m.artist, text_w, 12. * k, false, look.dim, since)),
-        )
-        .child(
-            h_flex()
-                .gap(px(4. * k))
-                .child(button("islet-big-prev", L::SkipBack, b, m.can_previous, look, cx, |me, _| me.transport(Transport::Previous)))
-                .child(button("islet-big-play", if m.playing { L::Pause } else { L::Play }, b, m.can_toggle, look, cx, |me, _| me.transport(Transport::PlayPause)))
-                .child(button("islet-big-next", L::SkipForward, b, m.can_next, look, cx, |me, _| me.transport(Transport::Next))),
-        );
-    // (under the tabs: half the padding on top)
-    let lyric_h = size.h - 1.5 * pad - art - 12. * k - 34. * k;
-    v_flex()
-        .size_full()
-        .px(px(pad))
-        .pt(px(pad * 0.5))
-        .child(head)
-        .child(lyrics_view(me, iw, lyric_h, look))
-        .child(progress(me, iw, look, cx))
 }
 
 /// The lyrics around the line being sung: the one before, the line itself (bigger, may take two lines), two after.

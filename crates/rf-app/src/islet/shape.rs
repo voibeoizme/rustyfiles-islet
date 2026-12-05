@@ -63,8 +63,19 @@ pub const SHARE: Size = Size::new(420.0, 244.0, 34.0);
 pub const OFFER: Size = Size::new(420.0, 148.0, 34.0);
 /// The QR code for a phone: the code at the left, what to do and what came at the right.
 pub const PHONE: Size = Size::new(440.0, 236.0, 36.0);
+/// The Home tab (Islet's "Trang chủ"): the music card and the weather side by side, the app shortcuts under the music when there are
+/// any.
+pub const fn home(apps: bool) -> Size {
+    Size::new(HOME_W, if apps { HOME_H + HOME_APPS_H } else { HOME_H }, 38.0)
+}
+pub const HOME_W: f32 = 680.0;
+/// Padding, the row of tabs and buttons, the two cards.
+pub const HOME_H: f32 = 14.0 + 40.0 + 12.0 + HOME_CARD_H + 16.0;
+pub const HOME_CARD_H: f32 = 246.0;
+/// The shortcuts' row under the music card, and the gap above it.
+pub const HOME_APPS_H: f32 = 12.0 + 60.0;
 /// The biggest of them: the window is made for it.
-pub const LARGEST: Size = BIG;
+pub const LARGEST: Size = home(true);
 
 /// Between the top of the screen and the island.
 pub const TOP_GAP: f32 = 8.0;
@@ -324,4 +335,13 @@ mod tests {
         }
         assert!(marquee_offset(w, gap, v, turn_ms + 200) < 1e-3, "rests again at the start");
     }
+
+    #[test]
+    fn the_home_tab_is_the_largest_shape() {
+        for s in [PILL, NOTICE, CLOCK_CARD, PASTE, PLAYER, BIG, SHARE, OFFER, PHONE, REC_SETUP, home(false)] {
+            assert!(s.w <= LARGEST.w && s.h <= LARGEST.h, "{s:?}");
+        }
+        assert!(home(true).h > home(false).h);
+    }
+
 }

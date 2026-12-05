@@ -49,6 +49,9 @@ pub const SPEEDS: [u8; 3] = [10, 14, 18];
 /// The frame rates offered for a recording.
 pub const FPS: [u8; 3] = [24, 30, 60];
 
+/// How many app shortcuts the Home tab holds.
+pub const HOME_APPS: usize = 6;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IsletSettings {
@@ -81,6 +84,10 @@ pub struct IsletSettings {
     pub rest_date: bool,
     /// The time as 24 hours ("07:40") and the date as day/month/year, as Islet; off: as Windows writes them.
     pub clock_24h: bool,
+    /// The weather card on the big island's Home tab (Islet's "Trang chủ").
+    pub home_weather: bool,
+    /// The app shortcuts under the Home tab's music card (programs, shortcuts or links on disk), at most [`HOME_APPS`].
+    pub home_apps: Vec<String>,
     // ---- battery and Bluetooth
     /// Batteries of Bluetooth devices (headphones, mouse...).
     pub device_batteries: bool,
@@ -125,6 +132,8 @@ impl Default for IsletSettings {
             rest_weather: true,
             rest_date: true,
             clock_24h: true,
+            home_weather: true,
+            home_apps: Vec::new(),
             device_batteries: true,
             low_battery: true,
             clipboard: true,

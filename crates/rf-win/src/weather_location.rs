@@ -228,11 +228,15 @@ pub struct LocatedWeather {
     switch: bool,
     /// The place the last forecast was for (rounded), to tell a move from a repeat. Cleared when the city was used.
     held: Option<Position>,
+    /// The details of the last forecast by position.
+    details: Option<weather::Details>,
+    /// The last forecast was by position (else by the city).
+    by_position: bool,
 }
 
 impl LocatedWeather {
     pub fn new(city: &str, use_location: bool) -> LocatedWeather {
-        LocatedWeather { feed: WeatherFeed::new(city), switch: use_location, held: None }
+        LocatedWeather { feed: WeatherFeed::new(city), switch: use_location, held: None, details: None, by_position: false }
     }
 
     /// Whether a refresh could ask anything at all. With neither the switch nor a city it cannot, and makes no request.
@@ -256,7 +260,11 @@ impl LocatedWeather {
                     log::debug!("weather: the place of the forecast changed");
                 }
                 self.held = Some(p);
-                let result = get(&forecast_url_for(p)).and_then(|body| weather::parse_current(&body));
+                self.by_position = true;
+                let result = get(&forecast_url_for(p)).and_then(|body| {
+                    self.details = weather::parse_details(&body).ok();
+                    weather::parse_current(&body)
+                });
                 match result {
                     Ok(o) => Outcome::Weather(o),
                     Err(e) => {
@@ -267,6 +275,7 @@ impl LocatedWeather {
             }
             Route::City => {
                 self.held = None;
+                self.by_position = false;
                 let result = self.feed.refresh_with(get);
                 match &result {
                     Ok(None) => log::info!("weather: no place named {:?}", self.feed.city()),
@@ -285,6 +294,16 @@ impl LocatedWeather {
                 Outcome::Failed
             }
         }
+    }
+
+    /// The details of the last forecast (Islet's home tab).
+    pub fn details(&self) -> Option<weather::Details> {
+        if self.by_position { self.details.clone() } else { self.feed.details().cloned() }
+    }
+
+    /// The last forecast was for the PC's position (not the city).
+    pub fn by_position(&self) -> bool {
+        self.by_position
     }
 
     /// One refresh over the network and Windows' location service. Blocks.
