@@ -2,6 +2,11 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.10.4 (05/12/2026), trên rustyfiles 1.1.0
+
+- Thẻ thời tiết: bỏ 3 khung quanh Biên độ, Độ ẩm, Gió. Giờ chỉ còn hàng chữ (nhãn nhỏ, số to hơn), ngăn với dự báo 7 ngày bằng một vạch mảnh.
+- Thẻ Trang chủ cao thêm 14 px, nên hàng chữ đó nằm cách đáy thẻ đúng bằng lề 20 px như các phía khác.
+
 ## Islet 0.10.3 (05/12/2026), trên rustyfiles 1.1.0
 
 Đảo to liền mạch hơn:

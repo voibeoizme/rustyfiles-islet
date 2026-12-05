@@ -890,23 +890,20 @@ fn weather_body(me: &Island, w: f32, h: f32, look: Look, cx: &mut Context<Island
                 ),
         );
     }
-    let tile_w = (w - 16. * k) / 3.;
+    // (no frames: the words are what is read; a thin line above sets them off from the days)
+    let tile_w = w / 3.;
     let tile = |label: &'static str, value: String| {
         v_flex()
             .w(px(tile_w))
-            .h(px(48. * k))
-            .px(px(12. * k))
-            .justify_center()
-            .rounded(px(12. * k))
-            .bg(alpha(look.text, 0.06))
-            .child(div().text_size(px(11. * k)).text_color(look.dim).child(label))
-            .child(div().text_size(px(14. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(look.text).child(value))
+            .gap(px(2. * k))
+            .child(div().text_size(px(12. * k)).text_color(look.dim).child(label))
+            .child(div().text_size(px(17. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(look.text).whitespace_nowrap().child(value))
     };
     let dash = || "–".to_string();
     let range = more.days.first().map(|d| format!("{} / {}", rf_win::weather::temperature_text(d.min_c), rf_win::weather::temperature_text(d.max_c))).unwrap_or_else(dash);
     let humidity = more.humidity.map(|h| format!("{h}%")).unwrap_or_else(dash);
     let wind = more.wind_kmh.map(|v| format!("{} km/h", v.round() as i32)).unwrap_or_else(dash);
-    let tiles = h_flex().w(px(w)).gap(px(8. * k)).child(tile(t!("Range"), range)).child(tile(t!("Humidity"), humidity)).child(tile(t!("Wind"), wind));
+    let tiles = h_flex().w(px(w)).pt(px(10. * k)).border_t_1().border_color(alpha(look.text, 0.10)).child(tile(t!("Range"), range)).child(tile(t!("Humidity"), humidity)).child(tile(t!("Wind"), wind));
     v_flex().w(px(w)).h(px(h)).gap(px(10. * k)).child(top).when(!more.days.is_empty(), |d| d.child(days)).child(div().flex_1()).child(tiles)
 }
 

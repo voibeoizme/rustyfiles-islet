@@ -81,7 +81,7 @@ pub const fn home(apps: bool) -> Size {
 pub const HOME_W: f32 = 740.0;
 /// Padding, the row of tabs and buttons, the two cards.
 pub const HOME_H: f32 = HEAD_H + HOME_CARD_H + HOME_PAD;
-pub const HOME_CARD_H: f32 = 276.0;
+pub const HOME_CARD_H: f32 = 290.0;
 /// The shortcuts' row under the music card, and the gap above it.
 pub const HOME_APPS_H: f32 = HOME_GAP + 64.0;
 /// The biggest of them: the window is made for it.
