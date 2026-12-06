@@ -1,11 +1,13 @@
 # Local build of Rustyfiles + Islet (the same steps as .github/workflows/build.yml, without the GitHub upload/release).
 # Run it from anywhere; by default it builds this repository and writes the packages to <repo>\dist (not in git).
-# Usage: powershell -ExecutionPolicy Bypass -File packaging-islet\build.ps1 [-SkipTests] [-NoPull] [-Repo <path>] [-OutDir <path>]
+# Usage: powershell -ExecutionPolicy Bypass -File packaging-islet\build.ps1 [-SkipTests] [-NoPull] [-Release] [-Repo <path>] [-OutDir <path>]
 param(
     [string]$Repo = (Split-Path -Parent $PSScriptRoot),
     [string]$OutDir = '',
     [switch]$SkipTests,
-    [switch]$NoPull
+    [switch]$NoPull,
+    # the installer and the zip go up as a GitHub release (see the end)
+    [switch]$Release
 )
 $ErrorActionPreference = 'Stop'
 if (-not $OutDir) { $OutDir = Join-Path $Repo 'dist' }
@@ -56,4 +58,38 @@ if (Get-Command vpk -ErrorAction SilentlyContinue) {
     "INSTALLER $setup"
 } else {
     "no vpk: the installer was not made (dotnet tool install -g vpk --version 1.2.161)"
+}
+
+# -Release: the installer and the portable zip go up as a GitHub release of this repository (tag islet-v<version>, the version's
+# CHANGELOG entry as its notes), so they can be downloaded from GitHub. Only a build of a commit that is on GitHub and has nothing
+# left uncommitted is released: what is downloaded is then exactly what the repository holds. The same version again replaces its
+# files. Needs the GitHub CLI (gh), signed in.
+if ($Release) {
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw 'release: the GitHub CLI (gh) is not installed' }
+    if (git status --porcelain) { throw 'release: there are uncommitted changes; commit and push first' }
+    $head = (git rev-parse HEAD)
+    git fetch --quiet origin
+    if (-not (git branch -r --contains $head)) { throw 'release: this commit is not on GitHub yet; push first' }
+    $tag = "islet-v$ver"
+    # the version's entry of the CHANGELOG: from its heading to the next one
+    $lines = Get-Content packaging-islet/CHANGELOG.md -Encoding UTF8
+    $start = ($lines | Select-String -Pattern "^## Islet $([regex]::Escape($ver)) " | Select-Object -First 1).LineNumber
+    $notes = if ($start) {
+        $rest = $lines[$start..($lines.Count - 1)]
+        $end = ($rest | Select-String -Pattern '^## ' | Select-Object -First 1).LineNumber
+        if ($end) { $rest[0..($end - 2)] } else { $rest }
+    } else { @("Rustyfiles + Islet $ver") }
+    $notesFile = Join-Path $OutDir "$name-release-notes.md"
+    ($notes -join "`n").Trim() | Out-File -FilePath $notesFile -Encoding utf8
+    $assets = @($zip)
+    if ($setup -and (Test-Path $setup)) { $assets = @($setup) + $assets }
+    gh release view $tag *> $null
+    if ($LASTEXITCODE -eq 0) {
+        gh release upload $tag @assets --clobber
+    } else {
+        gh release create $tag @assets --target $head --title "Rustyfiles + Islet $ver" --notes-file $notesFile
+    }
+    if ($LASTEXITCODE) { throw 'release: gh failed' }
+    Remove-Item $notesFile -Force
+    "RELEASED $tag"
 }
