@@ -192,21 +192,23 @@ pub(crate) fn take_request() -> Option<(Option<Tool>, Vec<PathBuf>)> {
 }
 
 /// The start argument and the message a running rustyfiles gets: `--tools=<tool's number in Tool::ALL, or nothing>`, the files after
-/// it (each an argument of its own; in the message, a line each).
+/// it (each an argument of its own; in the message, tab-separated).
 pub(crate) const ARG: &str = "--tools=";
 
-/// The message for a running rustyfiles: the argument's first line, then a file a line (a path has no line break in it).
+/// The message for a running rustyfiles: the argument, then the files, all on ONE line, tabs apart (a path has no tab). The pipe that
+/// carries it to the running window reads a message a line (`rf_win::single_instance`): with a file a line, each file came as a
+/// launch of its own and the window tried to open it as a folder ("not available"), while the page opened with no file.
 pub(crate) fn message(tool: Option<Tool>, files: &[PathBuf]) -> String {
     let n = tool.and_then(|t| Tool::ALL.iter().position(|x| *x == t)).map_or(String::new(), |i| i.to_string());
-    std::iter::once(format!("{ARG}{n}")).chain(files.iter().map(|f| f.to_string_lossy().into_owned())).collect::<Vec<_>>().join("\n")
+    std::iter::once(format!("{ARG}{n}")).chain(files.iter().map(|f| f.to_string_lossy().into_owned())).collect::<Vec<_>>().join("\t")
 }
 
 /// The message read back: the tool and the files (`None`: not a Tools message).
 pub(crate) fn parse_message(msg: &str) -> Option<(Option<Tool>, Vec<PathBuf>)> {
-    let mut lines = msg.lines();
-    let n = lines.next()?.trim().strip_prefix(ARG)?;
+    let mut parts = msg.trim_end_matches(['\r', '\n']).split('\t');
+    let n = parts.next()?.trim().strip_prefix(ARG)?;
     let tool = n.parse::<usize>().ok().and_then(|i| Tool::ALL.get(i).copied());
-    Some((tool, lines.map(str::trim).filter(|l| !l.is_empty()).map(PathBuf::from).collect()))
+    Some((tool, parts.map(str::trim).filter(|l| !l.is_empty()).map(PathBuf::from).collect()))
 }
 
 impl ToolsWindow {
@@ -1336,5 +1338,7 @@ mod page_tests {
         // a number that is no tool opens the list; anything else is not a tools message
         assert_eq!(parse_message(&format!("{ARG}99")), Some((None, vec![])));
         assert_eq!(parse_message(r"C:\Users"), None);
+        // one line: the pipe to a running window carries a message a line
+        assert!(!message(Some(Tool::ALL[3]), &[PathBuf::from(r"C:\a.pdf"), PathBuf::from(r"C:\b.pdf")]).contains('\n'));
     }
 }

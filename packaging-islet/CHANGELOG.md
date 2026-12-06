@@ -2,6 +2,10 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.12.2 (06/12/2026), trên rustyfiles 1.1.2
+
+- **Sửa lỗi thả file lên đảo rồi bấm công cụ lại hiện "không khả dụng"** khi Rustyfiles đang mở: trang Công cụ giờ mở đúng công cụ đã chọn với sẵn file đó. Trước đây đường dẫn file bị gửi sang cửa sổ Rustyfiles như một thư mục cần mở, còn trang Công cụ mở ra trống.
+
 ## Islet 0.12.1 (06/12/2026), trên rustyfiles 1.1.2
 
 - **Sửa lỗi kéo đảo sang màn hình thứ hai làm đảo giật rồi văng** (đảo mở lại ở giữa màn chính). Đảo giờ dời cửa sổ sau mỗi lần cập nhật chứ không dời ngay giữa chừng, và chỉ đọc danh sách màn hình khi chuột đã ra khỏi màn đang đứng.
