@@ -65,6 +65,9 @@ if (Get-Command vpk -ErrorAction SilentlyContinue) {
 # left uncommitted is released: what is downloaded is then exactly what the repository holds. The same version again replaces its
 # files. Needs the GitHub CLI (gh), signed in.
 if ($Release) {
+    # (gh writes to stderr when a release is not there yet, and Windows PowerShell under 'Stop' took that line for an error and
+    # ended the script: here each step's exit code is checked instead)
+    $ErrorActionPreference = 'Continue'
     if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw 'release: the GitHub CLI (gh) is not installed' }
     if (git status --porcelain) { throw 'release: there are uncommitted changes; commit and push first' }
     $head = (git rev-parse HEAD)
@@ -83,7 +86,7 @@ if ($Release) {
     ($notes -join "`n").Trim() | Out-File -FilePath $notesFile -Encoding utf8
     $assets = @($zip)
     if ($setup -and (Test-Path $setup)) { $assets = @($setup) + $assets }
-    gh release view $tag *> $null
+    gh release view $tag 2>&1 | Out-Null
     if ($LASTEXITCODE -eq 0) {
         gh release upload $tag @assets --clobber
     } else {
