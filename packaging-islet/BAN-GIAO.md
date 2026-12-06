@@ -1,12 +1,12 @@
 # Bàn giao: Rustyfiles + Islet
 
 Tài liệu này để bất kỳ ai (người hay công cụ AI khác như Cursor, Codex, Copilot...) mở repo là làm tiếp được.
-Cập nhật: 05/12/2026, Islet 0.11.6, nền rustyfiles 1.1.2.
+Cập nhật: 06/12/2026, Islet 0.12.2, nền rustyfiles 1.1.2. Bản mới nhất trên GitHub Releases: `islet-v0.12.2`.
 
 ## 1. Đây là gì
 
-- Repo riêng `voibeoizme/rustyfiles-islet`, nhánh `main`. Là bản fork của [rustyfiles](https://github.com/gelenmedya/rustyfiles) (Özer Güzel, MIT), không tự cập nhật từ bản gốc (đã tắt: `installer::UPDATES_FROM_UPSTREAM = false`). Bản mới của rustyfiles gốc được gộp tay: `git fetch https://github.com/gelenmedya/rustyfiles.git refs/tags/vX.Y.Z:refs/tags/upstream-vX.Y.Z` rồi `git merge upstream-vX.Y.Z`; khi xung đột thì giữ việc đã xoá các workflow CI/release/sign của bản gốc, và giữ `AGENTS.md` của fork ở đầu.
-- Dùng cá nhân, không thương mại, không phát hành công khai.
+- Repo `voibeoizme/rustyfiles-islet` (đang để **công khai** trên GitHub), nhánh `main`. Là bản fork của [rustyfiles](https://github.com/gelenmedya/rustyfiles) (Özer Güzel, MIT), không tự cập nhật từ bản gốc (đã tắt: `installer::UPDATES_FROM_UPSTREAM = false`). Bản mới của rustyfiles gốc được gộp tay: `git fetch https://github.com/gelenmedya/rustyfiles.git refs/tags/vX.Y.Z:refs/tags/upstream-vX.Y.Z` rồi `git merge upstream-vX.Y.Z`; khi xung đột thì giữ việc đã xoá các workflow CI/release/sign của bản gốc, và giữ `AGENTS.md` của fork ở đầu.
+- Dùng cá nhân, không thương mại. Bộ cài và bản zip được đăng lên GitHub Releases của repo (chủ repo đồng ý 06/12/2026).
 - Islet là một "đảo" kiểu Dynamic Island ở mép trên màn hình, gộp vào Rustyfiles: trang cài đặt ở **Settings › Islet** (ngay dưới Dock), còn đảo chạy thành tiến trình riêng `rustyfiles.exe --islet`.
 - Hướng sản phẩm: chỉ chạy trên máy, không cloud, không tài khoản. Chỉ phần gửi file qua mạng LAN dùng mạng. Nguồn ngoài (lời bài hát, thời tiết) phải miễn phí.
 
@@ -25,9 +25,10 @@ Cập nhật: 05/12/2026, Islet 0.11.6, nền rustyfiles 1.1.2.
 | `islet/island.rs` | Trạng thái và hành vi của đảo (View, Tab, Act, thông báo, chuyển cảnh) |
 | `islet/views.rs` | Vẽ mọi thứ trên đảo (viên đảo, thẻ, Trang chủ, hàng tab) |
 | `islet/shape.rs` | Kích thước, hiệu ứng co giãn (thuần, có test) |
-| `islet/control.rs` | Lệnh gửi tới đảo qua pipe (từ app chính, menu chuột phải) |
+| `islet/control.rs` | Lệnh gửi tới đảo qua pipe `rustyfiles-islet` (từ app chính, menu chuột phải): `stop`, `reload`, `share`, `tools`, `tool-done`. **Mỗi tin nhắn một dòng**: pipe tách theo dòng, các phần trong tin nhắn ngăn bằng tab |
+| `islet/picker.rs` | Khung chọn vùng quay màn hình, mở trên mọi màn hình |
 | `islet/clock.rs`, `clips.rs`, `notes.rs`, `lyrics.rs`, `downloads.rs`, `share.rs`, `phone.rs` | Hẹn giờ/báo thức, clipboard, ghi chú, lời bài hát, tải xuống, gửi file, nhận từ điện thoại |
-| `islet/tools_window.rs` | Cửa sổ Công cụ văn phòng |
+| `islet/tools_window.rs` | Trang **Công cụ** văn phòng: từ 0.11.10 là một trang của cửa sổ Rustyfiles (`Location::Tools`, mục ở chân thanh bên trên Cài đặt), không còn là cửa sổ riêng. Đảo mở nó bằng `rustyfiles.exe --tools=<số công cụ> <file...>`; xong việc thì báo đảo qua pipe (`control::tool_done`) |
 | `islet/shot_window.rs` | Cửa sổ vẽ lên ảnh chụp màn hình và lên trang PDF |
 | `crates/rf-tools/` | Công cụ văn phòng (PDF, ảnh, gộp Excel, Office qua COM). Tách riêng để sau này đi cùng Islet độc lập |
 | `crates/rf-isletlan/` | Giao thức gửi file LAN của Islet (UDP 47293, TLS TCP 47294) |
@@ -92,8 +93,22 @@ Script in ra các chuỗi còn thiếu bản dịch (bỏ qua các chuỗi chỉ
 5. Lời gọi Windows đặt trong `rf-win`, logic thuần đặt chỗ test được.
 6. Dịch, tăng `VERSION`, ghi CHANGELOG, commit, push.
 
-## 8. Đang dở và việc tiếp theo
+## 8. Lưu ý khi làm tiếp (bài học 05–06/12/2026)
 
+1. **Không dời cửa sổ hay mở cửa sổ ngay trong lúc đang cập nhật một entity GPUI.** Dời qua `cx.foreground_executor().spawn(...)`, mở qua `cx.defer(...)`. Dời cửa sổ sang màn khác khi đang cập nhật làm đảo văng ("RefCell already borrowed", sửa ở 0.12.1).
+2. **Tin nhắn giữa hai tiến trình (pipe) là một dòng.** `rf_win::single_instance` tách theo dòng; nhiều file thì ngăn bằng tab (lỗi "không khả dụng" ở 0.12.2).
+3. **Kiểm tra bằng `cargo build -p rf-app`, không chỉ `cargo test`.** Đánh dấu `#[cfg(test)]` một hàm vẫn được code thật dùng thì test vẫn qua mà build hỏng (đã gặp với `Timer::add`).
+4. **Sửa file bằng script Python trong heredoc của bash dễ làm hỏng `\t`, `\r`, `\n`.** Ưu tiên công cụ sửa trực tiếp; sửa xong thì build lại.
+5. **Code của Rustyfiles gốc** (`workspace.rs`, `folder_view.rs`, `lib.rs`, `dock/thin.rs`, `rf-core`): fork đã sửa ở đây (trang Công cụ, chân thanh bên, Dock luôn mỏng). Gộp bản gốc mới sẽ có xung đột ở các file này; giữ phần của fork.
+6. **Test của bản gốc có lý do.** Ví dụ Dock mỏng giữ icon tại chỗ để icon đang trỏ không trượt khi Dock to ra; vì vậy chỉ dồn icon khi bật "Luôn giữ Dock mỏng".
+7. **Tiến trình:** đảo là `rustyfiles.exe --islet`, app chính và đảo nói chuyện qua pipe; dữ liệu bản cài ở `%APPDATA%\rustyfiles` (có `crash.log`, `rustyfiles.log`), bản portable ở `data\`.
+8. **Quy trình mỗi lần build:** tăng `VERSION`, ghi CHANGELOG, commit, push, rồi `build.ps1 -NoPull -Release` (test, build, zip, bộ cài, đăng release `islet-v<ver>`).
+
+## 9. Đang dở và việc tiếp theo
+
+- **Chưa thử trên máy thật (chỉ biên dịch và test):** quay màn hình (0.10.9), cuộn lăn của thẻ Đồng hồ (0.11.6), Dock luôn mỏng (0.11.5), kéo đảo sang màn 2 sau bản sửa (0.12.1), trang Công cụ nhận file từ đảo (0.12.2), đảo báo khi Công cụ xong (0.12.0).
+- **Islet Next (app độc lập):** đã có lộ trình 6 bước (tách phần dịch và kính `IslandGlass` ra crate riêng → crate `rf-islet` với giao diện `Host` → `islet.exe` có cài đặt, công cụ, chụp màn hình riêng → hai app cùng tồn tại → bộ cài `islet-next` → thử), ước 5–8 phiên. Chủ repo **gác lại** (06/12/2026), còn một câu hỏi: máy có cả hai thì Rustyfiles bỏ đảo của mình hay tự tắt khi có Islet Next.
+- Trên log có lỗi lặp "hit-testing window controls ... RefCell already borrowed" (06/12 02:50 UTC), chưa rõ cửa sổ nào; xem lại nếu còn thấy.
 - **Gộp giờ, điều khiển, thông báo của Dock lên đảo:** mới là kế hoạch, chưa duyệt. Chủ repo hoãn lại (05/12/2026) để kiểm tra và dọn dẹp trước. Tài liệu: https://claude.ai/artifact/Nbj2xxCkuZXb234YhhLYuL (4 bước, 4 câu hỏi chờ chủ repo).
 - Gửi file: chưa có "quên thiết bị tin cậy" và đo tốc độ khi đảo đang giữ phần nhận.
 - Quay màn hình chưa được xác nhận trên màn hình thật. 0.10.9 làm lại theo cách của Islet 1.0.8 (chụp khi có bộ đệm trống, NV12 trên mọi nhân, khung cách đều, đồng hồ 1 ms khi quay).

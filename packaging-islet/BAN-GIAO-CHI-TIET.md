@@ -1,6 +1,6 @@
 # Tài liệu bàn giao: Rustyfiles + Islet
 
-Cập nhật: 05/12/2026, Islet 0.11.6 trên rustyfiles 1.1.2. Bản tóm tắt ngắn hơn là `packaging-islet/BAN-GIAO.md`; file này là bản chi tiết (nguyên tắc giao diện, việc đã bỏ, việc còn mở).
+Cập nhật: 06/12/2026, Islet 0.12.2 trên rustyfiles 1.1.2. Bản tóm tắt ngắn hơn là `packaging-islet/BAN-GIAO.md`; file này là bản chi tiết (nguyên tắc giao diện, việc đã bỏ, việc còn mở).
 
 Tài liệu này để bất kỳ ai (người hoặc một công cụ AI khác: Cursor, Copilot, Codex, Claude khác…) tiếp tục phát triển mà không cần đọc lại lịch sử trò chuyện.
 
@@ -89,7 +89,7 @@ cargo run -p rf-app --bin rustyfiles
 
 1. **Số phiên bản**: sửa `VERSION` trong `crates/rf-app/src/islet/mod.rs`. Dạng 0.x.y.
 2. **Changelog**: thêm mục mới trên cùng `packaging-islet/CHANGELOG.md`, **viết tiếng Việt**, cho người dùng đọc (mô tả hành vi, không mô tả code).
-3. **Commit**: tiêu đề dạng `Islet 0.11.6: <việc đã làm>` (tiếng Anh).
+3. **Commit**: tiêu đề dạng `Islet 0.12.2: <việc đã làm>` (tiếng Anh).
 4. **Chữ trên giao diện**: luôn bọc bằng `t!("…")`. Khoá gốc là **chuỗi tiếng Thổ Nhĩ Kỳ** (theo Rustyfiles gốc), tiếng Anh nằm trong `crates/rf-app/src/i18n_en.rs`. Chuỗi mới của Islet thường dùng tiếng Anh làm khoá. Bản dịch nằm ở `crates/rf-app/locales/<mã>.json` (khoá là mã băm FNV-1a). Thêm chữ mới thì chạy `python scripts/i18n_source.py` rồi **thêm bản tiếng Việt vào `locales/vi.json`** (thiếu thì giao diện hiện tiếng Anh). Kiểm tra bằng `scripts/i18n_check.py`.
 5. **Không đọc entity `Island` trong lúc nó đang được cập nhật** (GPUI panic "already being updated"). Mở cửa sổ mới từ trong `Island` thì dùng `cx.defer(...)`. Cửa sổ con nhận dữ liệu khi tạo, không đọc `Island` trong `render`. Đây là lỗi văng đảo ở 0.9.0.
 6. **Cửa sổ mở từ đảo** phải gọi `rf_win::window::bring_to_front(hwnd)` (đảo không nhận tiêu điểm, Windows sẽ chặn đưa cửa sổ lên trên).
@@ -118,13 +118,16 @@ Theme/skin đảo (kể cả nền ảnh), các hiệu ứng thẻ nhạc (chỉ
 
 Khung đảo + kính HyperGlass, nhạc + lời bài hát + chọn loa, đồng hồ/hẹn giờ/bấm giờ (có vòng)/báo thức (báo lại), thời tiết (thành phố hoặc vị trí, dự báo 7 ngày trên tab Trang chủ), pin + thông báo Wi-Fi/Bluetooth, clipboard + dán nhanh + thư mục, ghi chú (cửa sổ riêng, định dạng, việc cần làm, nhắc nhở, ảnh), gửi file hợp nhất (LAN Islet, Rustyfiles, điện thoại QR, gửi thư mục dạng zip), tiến trình HyperDownload, chụp màn hình có chú thích + OCR, quay màn hình, bong bóng giọt nước, thẻ đồng hồ nhỏ, đảo trượt vào khi sát mép, nhớ vị trí, Esc, nhường chỗ cửa sổ, ẩn khi chụp/quay, icon khay, theo nền đơn màu của Dock, tab Trang chủ, công cụ văn phòng 3 đợt. Ngoài đảo: chuột phải thùng rác trên Dock (Mở / Dọn sạch), bấm đúp thanh độ sáng để về mặc định.
 
+**Từ 0.10.7 đến 0.12.2 (05–06/12/2026):** nút nhạc đảo to giống thẻ nhạc; đảo thu lại theo cách của Islet 1.0.8 (`cubic-bezier(0.22, 1.05, 0.32, 1)`, nội dung cũ biến mất ngay, nội dung mới hiện dần); quay màn hình làm lại (bộ đệm xoay vòng, NV12 trên mọi nhân, khung cách đều, đồng hồ 1 ms); X của thẻ mã QR quay về trang trước hoặc thẻ gửi file; chữ chạy không bị cắt chân; cửa sổ ghi chú theo theme app; đảo kéo được sang màn khác và nhớ màn đó, khung chọn vùng quay phủ mọi màn; bấm ra ngoài đảo là thu; Dock "Luôn giữ Dock mỏng" (icon dồn lại); thẻ Đồng hồ kiểu điện thoại (Hẹn giờ · Bấm giờ · Báo thức, cuộn lăn, mốc hay dùng, tối đa 12 báo thức); nút đặt cờ trên thẻ bấm giờ nhỏ; thẻ gửi file thoáng hơn và có "Mở bộ công cụ văn phòng"; Công cụ thành trang của Rustyfiles (chân thanh bên, trên Cài đặt), HyperDownload là mục cố định ở chân thanh bên; đảo vẫn báo khi Công cụ xong; bộ cài Velopack và đăng GitHub Releases; hướng dẫn `HUONG-DAN-ISLET.html` trong gói portable (bản xem: https://claude.ai/artifact/QMAtPLqnnZ6SfL4wtao86G).
+
 ## 9. Việc còn mở
 
 1. **Kiểm tra lại giao diện đảo to trên máy** (khoảng đệm, hàng tab liền mạch, chữ tiếng Việt cho tab Trang chủ). 0.10.3–0.10.5 đã sửa (0.10.5 lấy cách sửa hàng Biên độ/Độ ẩm/Gió từ bản Codex của chủ repo). Lưu ý: tab **Pin thiết bị đã được đưa trở lại** ở 0.10.5 (theo bản Codex), dù trước đó từng quyết bỏ.
 1b. **Đã lên rustyfiles gốc 1.1.2** ở 0.10.6. Bản gốc mới hơn thì gộp theo cách ở `BAN-GIAO.md` khi chủ repo muốn.
 2. **Gộp phần phải của Dock vào đảo** (CHƯA DUYỆT, chỉ là kế hoạch; chủ repo hoãn lại để kiểm tra, dọn dẹp trước): giờ/lịch, control centre (`dock/cc_model.rs`, `dock/control_centre.rs`), thông báo (`rf_win::toasts`, `dock/notif_view.rs`) lên đảo; Dock chỉ giữ icon khay. Kế hoạch 4 bước: (1) tách phần dùng chung ra crate, (2) điều khiển + lịch trên đảo, (3) thông báo trên đảo, (4) công tắc làm gọn Dock, tự hiện lại khi đảo tắt/ẩn. Người dùng còn cần trả lời: giữ chuông dự phòng trên Dock? thanh âm lượng khi bấm phím cứng? thông báo hiện nội dung hay chỉ tên app? làm lúc nào?
 3. **Giữ dữ liệu khi lên bản mới**: mỗi bản portable có thư mục `data\` riêng nên cài đặt bị về mặc định. Người dùng để sau, khi gần hoàn thiện.
-4. **Tách Islet thành app độc lập**: crate `rf-islet` + `islet.exe`. Các chỗ đảo đang dùng của `rf-app`: settings, prompt, dock (kính), t!, look, background, theme, hyperdownload, snip, workspace. Đưa phần dùng chung ra crate, Settings rút gọn, có đường lui khi không có Rustyfiles.
+4. **Tách Islet thành app độc lập (Islet Next)**: crate `rf-islet` + `islet.exe`. Các chỗ đảo đang dùng của `rf-app`: settings, prompt, dock (kính), t!, look, background, theme, ferry, hyperdownload, snip, workspace, và trang Công cụ (nay nằm trong Rustyfiles: Islet Next cần lại cửa sổ Công cụ riêng). Lộ trình 6 bước và câu hỏi còn treo: xem `BAN-GIAO.md` mục 9. Chủ repo gác lại (06/12/2026).
+5. **Chưa thử trên máy thật** các thay đổi 0.10.9–0.12.2 liệt kê ở `BAN-GIAO.md` mục 9. Lưu ý khi làm tiếp (GPUI, pipe, kiểm tra build): `BAN-GIAO.md` mục 8.
 
 ## 10. Dữ liệu và log khi gỡ lỗi
 
