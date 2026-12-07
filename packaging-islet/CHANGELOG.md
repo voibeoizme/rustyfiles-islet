@@ -2,6 +2,16 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.12.4 (07/12/2026), trên rustyfiles 1.1.4
+
+Đảo không đổi (chỉ chuyển mục **Islet** sang **Cài đặt › Dock và vỏ hệ thống** theo bố cục Cài đặt mới). Phần Rustyfiles lên bản **1.1.4** (gồm cả **1.1.3**) của bản gốc:
+- **Cài đặt chia 12 nhóm và trang con** kiểu Windows 11, tìm kiếm nhảy thẳng tới trang con, mô tả dài thu gọn và bấm để mở rộng, mỗi trang có phần cài đặt liên quan.
+- **Trang chủ có Thiết lập nhanh** và gợi ý nhỏ khi hữu ích; bản cài mới mở thư mục bằng rustyfiles ngay từ lần đầu; bản portable chạy độc lập song song với bản cài đặt.
+- **Tăng tốc ảnh thu nhỏ và Dung lượng đĩa:** lưu bộ đệm ảnh thu nhỏ xuống đĩa, tạo ảnh thu nhỏ video bằng tiến trình riêng ở độ ưu tiên nền, hỗ trợ ảnh Ultra HDR và ảnh/video trên điện thoại; công tắc **Tính năng cần quyền quản trị viên** giúp Dung lượng đĩa đọc bảng file NTFS nhanh hơn nhiều.
+- **Tương tác file, cột và chuyển đổi:** `Ctrl+Shift+click` chọn thêm dãy thứ hai; đổi tên hàng loạt tự đánh số kiểu Explorer; chuyển đổi qua lại Text / Markdown / HTML, chuyển ảnh Camera RAW, chuyển file nén sang `zip` / `7z` / `tar.zst` ngay trong menu chuột phải; menu Thùng rác ở thanh bên; chọn mục cùng loại; đóng các tab trùng lặp; âm thanh khi sao chép/di chuyển dài xong.
+- **Dock, DirectLook và HyperSearch:** Dock tự ẩn trượt mượt lên xuống kèm tuỳ chọn thời gian chờ, hiển thị % pin trên Dock, lịch Dock hỗ trợ lịch iCal công khai, nút Start chỉ hiện ở màn chính; DirectLook bấm được liên kết web trong chế độ chữ và vừa khung hơn; HyperSearch giữ tiêu điểm ổn định hơn và xoá được lịch sử gần đây.
+- Cùng nhiều sửa lỗi khác cho chế độ Cột, Alt+Tab, thay đổi hình nền khi làm Windows shell và độ ổn định chung.
+
 ## Islet 0.12.3 (07/12/2026), trên rustyfiles 1.1.2
 
 - **Sửa lỗi giữ Ctrl chọn nhiều file lại tự bung thẻ Dán nhanh và nuốt cú bấm:** trước đây mỗi cú bấm nhanh có thể để sót hẹn giờ cũ của Dán nhanh khiến cú bấm tiếp theo bị nhận nhầm là đang giữ chuột. Ngoài ra, cử chỉ `Ctrl + chuột trái` của Dán nhanh giờ chỉ kích hoạt khi con trỏ nằm trên ô nhập chữ (vạch dọc), không còn can thiệp khi chọn nhiều file; giữ chuột giữa nửa giây vẫn dùng được ở mọi nơi.
