@@ -225,7 +225,7 @@ pub fn one_line(text: &str, max: usize) -> String {
 
 /// Where the pinned ones are kept.
 pub fn file() -> Option<PathBuf> {
-    crate::settings::app_dir().map(|d| d.join("islet-clips.json"))
+    crate::storage::app_dir().map(|d| d.join("islet-clips.json"))
 }
 
 #[cfg(test)]

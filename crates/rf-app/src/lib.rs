@@ -1105,6 +1105,7 @@ pub fn main() {
         ui_stall::start(cx);
         // (always on and cheap: a line in the log when the window stops answering for a second or more, issue 748)
         rf_win::ui_watch::start(if dock { "dock" } else { "file manager" });
+        islet::init_host();
         cx.set_global({
             let mut s = settings::Settings::load();
             // (the shell's own dock runs with the Dock's switch on: issue 1085)
@@ -1169,7 +1170,7 @@ pub fn main() {
             // the dock: three islands, no main window
             None if dock => dock::run(dock_messages.take(), cx),
             // Islet's island: one window, no main window
-            None if islet => islet::island::run(islet_messages.take(), cx),
+            None if islet => islet::run(islet_messages.take(), cx),
             // the screen snip alone: it ends by itself when it is over
             None if snip_only => snip::run_standalone(cx),
             // started for the quick search only: no main window (it quits when that closes,

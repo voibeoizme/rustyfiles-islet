@@ -235,12 +235,12 @@ impl Notebook {
 }
 
 pub fn file() -> Option<PathBuf> {
-    crate::settings::app_dir().map(|d| d.join("islet-notes.json"))
+    crate::storage::app_dir().map(|d| d.join("islet-notes.json"))
 }
 
 /// Where a note's pictures are kept (`islet-notes/<id>/`).
 pub fn images_dir(id: u64) -> Option<PathBuf> {
-    crate::settings::app_dir().map(|d| d.join("islet-notes").join(id.to_string()))
+    crate::storage::app_dir().map(|d| d.join("islet-notes").join(id.to_string()))
 }
 
 /// The next time of day `hour:minute` after `now` (local time): today when it is still to come, else tomorrow.

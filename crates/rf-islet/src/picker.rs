@@ -18,7 +18,7 @@ struct Shared {
     windows: Vec<(WindowHandle<Picker>, isize)>,
 }
 
-pub(super) struct Picker {
+pub struct Picker {
     /// The monitor (device px) and device px per logical px.
     mon: Rect,
     dev: f32,
@@ -30,7 +30,7 @@ pub(super) struct Picker {
 
 /// Opens the picker over every monitor (device px, and device px per logical px); `done` gets the rectangle (device px of the
 /// virtual screen), `None` when it was given up.
-pub(super) fn open(monitors: Vec<(Rect, f32)>, done: impl FnOnce(Option<Rect>, &mut App) + 'static, cx: &mut App) {
+pub fn open(monitors: Vec<(Rect, f32)>, done: impl FnOnce(Option<Rect>, &mut App) + 'static, cx: &mut App) {
     let shared = std::rc::Rc::new(std::cell::RefCell::new(Shared { done: Some(Box::new(done)), windows: Vec::new() }));
     for (mon, dev) in monitors {
         open_on(mon, dev, shared.clone(), cx);
@@ -61,7 +61,7 @@ fn open_on(mon: Rect, dev: f32, shared: std::rc::Rc<std::cell::RefCell<Shared>>,
     };
     let mine = shared.clone();
     let made = cx.open_window(opts, move |window, cx| {
-        let hwnd = crate::look::window::hwnd_of(window);
+        let hwnd = crate::ui::hwnd_of(window);
         cx.new(|_| Picker { mon, dev, from: None, to: None, shared: mine, hwnd })
     });
     let Ok(handle) = made else {

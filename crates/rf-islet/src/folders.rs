@@ -72,7 +72,7 @@ impl Folders {
 }
 
 pub fn file() -> Option<PathBuf> {
-    crate::settings::app_dir().map(|d| d.join("islet-folders.json"))
+    crate::storage::app_dir().map(|d| d.join("islet-folders.json"))
 }
 
 #[cfg(test)]

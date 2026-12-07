@@ -17,10 +17,10 @@ use rf_tools::{Group, ImageFormat, Task, Tool};
 
 use super::island::Island;
 use crate::t;
-use crate::theme::{self, Palette};
+use crate::ui::theme::{self, WindowPalette as Palette};
 
 /// The tool's name.
-pub(super) fn name(tool: Tool) -> &'static str {
+pub fn name(tool: Tool) -> &'static str {
     match tool {
         Tool::ViewPdf => t!("View PDF"),
         Tool::ArrangePdf => t!("Arrange pages"),
@@ -133,7 +133,7 @@ impl Job {
 /// A page drawn small (arranging) or big (viewing).
 type Pages = HashMap<u32, Arc<RenderImage>>;
 
-pub(crate) struct ToolsWindow {
+pub struct ToolsWindow {
     /// The island, when it opened this (a job's end is told on it); the Tools page of the main window has none.
     island: Option<WeakEntity<Island>>,
     tool: Option<Tool>,
@@ -182,29 +182,29 @@ const GROUPS: [Group; 4] = [Group::Pdf, Group::Convert, Group::Office, Group::Im
 static PENDING: std::sync::Mutex<Option<(Option<Tool>, Vec<PathBuf>)>> = std::sync::Mutex::new(None);
 
 /// Asks the Tools page to open `tool` with `files` (the page shows it at its next frame: the workspace brings the page up).
-pub(crate) fn request(tool: Option<Tool>, files: Vec<PathBuf>) {
+pub fn request(tool: Option<Tool>, files: Vec<PathBuf>) {
     *PENDING.lock().unwrap_or_else(|p| p.into_inner()) = Some((tool, files));
 }
 
 /// What was asked for and not yet shown.
-pub(crate) fn take_request() -> Option<(Option<Tool>, Vec<PathBuf>)> {
+pub fn take_request() -> Option<(Option<Tool>, Vec<PathBuf>)> {
     PENDING.lock().unwrap_or_else(|p| p.into_inner()).take()
 }
 
 /// The start argument and the message a running rustyfiles gets: `--tools=<tool's number in Tool::ALL, or nothing>`, the files after
 /// it (each an argument of its own; in the message, tab-separated).
-pub(crate) const ARG: &str = "--tools=";
+pub const ARG: &str = "--tools=";
 
 /// The message for a running rustyfiles: the argument, then the files, all on ONE line, tabs apart (a path has no tab). The pipe that
 /// carries it to the running window reads a message a line (`rf_win::single_instance`): with a file a line, each file came as a
 /// launch of its own and the window tried to open it as a folder ("not available"), while the page opened with no file.
-pub(crate) fn message(tool: Option<Tool>, files: &[PathBuf]) -> String {
+pub fn message(tool: Option<Tool>, files: &[PathBuf]) -> String {
     let n = tool.and_then(|t| Tool::ALL.iter().position(|x| *x == t)).map_or(String::new(), |i| i.to_string());
     std::iter::once(format!("{ARG}{n}")).chain(files.iter().map(|f| f.to_string_lossy().into_owned())).collect::<Vec<_>>().join("\t")
 }
 
 /// The message read back: the tool and the files (`None`: not a Tools message).
-pub(crate) fn parse_message(msg: &str) -> Option<(Option<Tool>, Vec<PathBuf>)> {
+pub fn parse_message(msg: &str) -> Option<(Option<Tool>, Vec<PathBuf>)> {
     let mut parts = msg.trim_end_matches(['\r', '\n']).split('\t');
     let n = parts.next()?.trim().strip_prefix(ARG)?;
     let tool = n.parse::<usize>().ok().and_then(|i| Tool::ALL.get(i).copied());
@@ -213,7 +213,7 @@ pub(crate) fn parse_message(msg: &str) -> Option<(Option<Tool>, Vec<PathBuf>)> {
 
 impl ToolsWindow {
     /// The Tools page of the main window (`Location::Tools`): every tool in a list at the left, the one chosen at the right.
-    pub(crate) fn page(cx: &mut Context<Self>) -> ToolsWindow {
+    pub fn page(cx: &mut Context<Self>) -> ToolsWindow {
         let mut w = ToolsWindow {
             island: None,
             tool: None,
@@ -416,7 +416,7 @@ impl ToolsWindow {
                                 if w.tool == Some(Tool::ArrangePdf) {
                                     w.raw.insert(page, bgra.clone());
                                 }
-                                if let Some(img) = crate::dock::icons::to_image(bgra) {
+                                if let Some(img) = crate::ui::icons::to_image(bgra) {
                                     w.pages.insert(page, img);
                                 }
                             }
@@ -643,7 +643,7 @@ impl ToolsWindow {
                 // the page in the main rustyfiles: the island is another process, told on its pipe (off this thread: the pipe may wait)
                 None => {
                     std::thread::spawn(move || {
-                        if !super::control::tool_done(&title, &result) {
+                        if !crate::pipe::send_tool_done(&title, &result) {
                             log::debug!("tools: no island to tell that {title} ended");
                         }
                     });
@@ -671,7 +671,7 @@ impl ToolsWindow {
             _ => image::imageops::rotate270(&img),
         };
         let (width, height) = r.dimensions();
-        if let Some(t) = crate::dock::icons::to_image(rf_win::thumbs::Bgra { width, height, data: r.into_raw() }) {
+        if let Some(t) = crate::ui::icons::to_image(rf_win::thumbs::Bgra { width, height, data: r.into_raw() }) {
             self.turned.insert((page, q), t);
         }
     }
@@ -841,7 +841,7 @@ impl ToolsWindow {
                             .gap(px(4.))
                             .child(div().flex_1().text_size(px(11.)).text_color(gpui::rgb(0x30D158)).child(t!("Done")))
                             .when_some(open, |d, f| d.child(icon_button(("tools-job-open", id as usize), p, L::ExternalLink, move |_, cx| cx.open_with_system(&f), cx)))
-                            .when_some(show, |d, f| d.child(icon_button(("tools-job-show", id as usize), p, L::FolderOpen, move |_, _| super::island::show_in_rustyfiles(f.clone()), cx))),
+                            .when_some(show, |d, f| d.child(icon_button(("tools-job-show", id as usize), p, L::FolderOpen, move |_, _| crate::ui::reveal_file(f.clone()), cx))),
                     );
             }
             JobState::Failed(e) => {
@@ -1165,15 +1165,22 @@ impl ToolsWindow {
         cx.defer(move |cx| {
             let Some(h) = cx.active_window() else { return };
             let _ = h.update(cx, move |_, window, cx| {
-            let ok = crate::prompt::Button::new(t!("OK"), crate::prompt::Kind::Primary, move |text, _, cx| {
-                let text = text.unwrap_or_default().trim().to_string();
-                let _ = me.update(cx, |w, cx| {
-                    w.ranges = text;
-                    cx.notify();
-                });
-                Ok(())
-            });
-            crate::prompt::show(t!("Pages"), Some(t!("Write the pages as 1-3, 5, 8-").to_string()), Some((current, "1-3, 5".to_string())), vec![ok, crate::prompt::Button::cancel()], window, cx);
+                crate::ui::prompt::ask_text(
+                    t!("Pages"),
+                    Some(t!("Write the pages as 1-3, 5, 8-").to_string()),
+                    current,
+                    "1-3, 5".to_string(),
+                    t!("OK"),
+                    Box::new(move |text, _, cx| {
+                        let text = text.trim().to_string();
+                        let _ = me.update(cx, |w, cx| {
+                            w.ranges = text;
+                            cx.notify();
+                        });
+                    }),
+                    window,
+                    cx,
+                );
             });
         });
     }
@@ -1321,6 +1328,35 @@ impl Render for ToolsWindow {
                     .on_drop(cx.listener(|w, paths: &ExternalPaths, _, cx| w.add(paths.paths().to_vec(), cx)))
                     .child(main),
             )
+    }
+}
+
+/// Opens the office tools in a standalone window (used by Islet Next).
+pub fn open_standalone(tool: Option<Tool>, files: Vec<PathBuf>, cx: &mut App) -> Option<AnyWindowHandle> {
+    request(tool, files);
+    let (w, h) = (px(920.), px(640.));
+    let bounds = match cx.primary_display().map(|d| d.bounds()) {
+        Some(d) => Bounds::new(point(d.origin.x + (d.size.width - w) / 2., d.origin.y + (d.size.height - h) / 2.), size(w, h)),
+        None => Bounds::new(point(px(100.), px(100.)), size(w, h)),
+    };
+    let opts = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(680.), px(480.))),
+        window_background: theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
+        focus: true,
+        show: true,
+        titlebar: Some(TitlebarOptions { title: Some(t!("Tools").into()), ..Default::default() }),
+        ..Default::default()
+    };
+    match gpui_kit::open_window(opts, cx, |_, cx| cx.new(ToolsWindow::page)) {
+        Ok((handle, _)) => {
+            crate::ui::raise(handle, cx);
+            Some(handle)
+        }
+        Err(e) => {
+            log::warn!("islet: cannot open standalone tools window: {e:#}");
+            None
+        }
     }
 }
 

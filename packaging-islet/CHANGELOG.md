@@ -2,6 +2,13 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.13.0 (07/12/2026), trên rustyfiles 1.1.4
+
+- **Ra mắt Islet Next (`islet.exe`):** phiên bản đảo độc lập dành cho máy không muốn cài hoặc dùng Rustyfiles, tách lõi dùng chung (`rf-islet`) để cả hai bản chạy song song và dùng chung toàn bộ tính năng đảo.
+- **Đầy đủ tính năng trên bản độc lập:** nhạc + lời bài hát + chọn thiết bị âm thanh, đồng hồ / hẹn giờ / bấm giờ / báo thức, thời tiết 7 ngày, pin Bluetooth, lịch sử clipboard & Dán nhanh, ghi chú, chụp ảnh màn hình kèm vẽ chú thích / lấy chữ (`--snip`), quay màn hình MP4, cửa sổ **Công cụ văn phòng** độc lập, chia sẻ file LAN + QR, và cửa sổ **Cài đặt** riêng (sáng/tối, nền đặc, tiếng Việt/Anh, khởi động cùng Windows).
+- **Tự nhường chỗ khi cài chung cả hai bản:** nếu **Islet Next** đang chạy, Rustyfiles tự động dừng/ẩn đảo tích hợp để không bao giờ hiện đè hai đảo; khi tắt Islet Next, Rustyfiles tự bật lại đảo nếu công tắc trong Cài đặt đang mở.
+- **Phát hành chung 4 file trong cùng mỗi bản release:** `Rustyfiles-Islet-0.13.0-Setup.exe`, `Rustyfiles-Islet-0.13.0.zip`, `Islet-Next-0.13.0-Setup.exe`, và `Islet-Next-0.13.0.zip`.
+
 ## Islet 0.12.4 (07/12/2026), trên rustyfiles 1.1.4
 
 Đảo không đổi (chỉ chuyển mục **Islet** sang **Cài đặt › Dock và vỏ hệ thống** theo bố cục Cài đặt mới). Phần Rustyfiles lên bản **1.1.4** (gồm cả **1.1.3**) của bản gốc:

@@ -12,7 +12,7 @@ use rf_win::annotate::Mark;
 
 use super::island::Island;
 use crate::t;
-use crate::theme::{self, Palette};
+use crate::ui::theme::{self, WindowPalette as Palette};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tool {
@@ -33,7 +33,7 @@ const BAR_SMALL: f32 = 600.;
 const BAR_MIN: f32 = 470.;
 const PAD: f32 = 16.;
 
-pub(super) struct ShotWindow {
+pub struct ShotWindow {
     island: WeakEntity<Island>,
     path: PathBuf,
     /// The picture's size (px).
@@ -50,7 +50,7 @@ pub(super) struct ShotWindow {
 }
 
 /// Opens a page of a PDF, drawn as the PNG at `path`, to draw on: `done` gets the marks (in the PNG's pixels) when the user is done.
-pub(super) fn open_page(path: PathBuf, title: String, marks: Vec<Mark>, done: impl Fn(Vec<Mark>, &mut App) + 'static, cx: &mut App) {
+pub fn open_page(path: PathBuf, title: String, marks: Vec<Mark>, done: impl Fn(Vec<Mark>, &mut App) + 'static, cx: &mut App) {
     open_with(WeakEntity::new_invalid(), path, title, marks, Some(Box::new(done)), cx);
 }
 
@@ -62,7 +62,7 @@ fn png_size(path: &std::path::Path) -> Option<(u32, u32)> {
     (&head[1..4] == b"PNG").then(|| (u32::from_be_bytes([head[16], head[17], head[18], head[19]]), u32::from_be_bytes([head[20], head[21], head[22], head[23]])))
 }
 
-pub(super) fn open(island: WeakEntity<Island>, path: PathBuf, cx: &mut App) {
+pub fn open(island: WeakEntity<Island>, path: PathBuf, cx: &mut App) {
     open_with(island, path, t!("Mark up the screenshot").to_string(), Vec::new(), None, cx);
 }
 
@@ -91,7 +91,7 @@ fn open_with(island: WeakEntity<Island>, path: PathBuf, title: String, marks: Ve
         cx.new(|_| ShotWindow { island, path, w: pw as f32, h: ph as f32, tool: Tool::Pen, color: 0, marks, drawing: None, said: None, done })
     });
     match r {
-        Ok((handle, _)) => super::raise(handle, cx),
+        Ok((handle, _)) => crate::ui::raise(handle, cx),
         Err(e) => log::warn!("islet: the mark-up window did not open: {e:#}"),
     }
 }
@@ -176,17 +176,24 @@ impl ShotWindow {
         let me = cx.entity().downgrade();
         let color = self.argb(255);
         let size = 22. / scale;
-        let ok = crate::prompt::Button::new(t!("Add"), crate::prompt::Kind::Primary, move |text, _, cx| {
-            let text = text.unwrap_or_default().trim().to_string();
-            if !text.is_empty() {
-                let _ = me.update(cx, |w, cx| {
-                    w.marks.push(Mark::Text { at, text, color, size });
-                    cx.notify();
-                });
-            }
-            Ok(())
-        });
-        crate::prompt::show(t!("Text"), None, Some((String::new(), t!("Write the text").to_string())), vec![ok, crate::prompt::Button::cancel()], window, cx);
+        crate::ui::prompt::ask_text(
+            t!("Text"),
+            None,
+            String::new(),
+            t!("Write the text").to_string(),
+            t!("Add"),
+            Box::new(move |text, _, cx| {
+                let text = text.trim().to_string();
+                if !text.is_empty() {
+                    let _ = me.update(cx, |w, cx| {
+                        w.marks.push(Mark::Text { at, text, color, size });
+                        cx.notify();
+                    });
+                }
+            }),
+            window,
+            cx,
+        );
     }
 
     /// The picture with the marks, as a PNG (off the UI thread), then `then` with it.

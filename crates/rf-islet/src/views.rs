@@ -16,7 +16,7 @@ use super::lyrics;
 use super::settings::MusicColors;
 use super::shape::{self, Size};
 use super::share::{self, InState};
-use crate::dock::look::Palette;
+use crate::glass::Palette;
 use crate::t;
 
 /// The colours a view draws with.
@@ -1049,7 +1049,7 @@ fn weather_body(me: &Island, w: f32, h: f32, look: Look, cx: &mut Context<Island
         .child(div().min_w_0().max_w(px(96. * k)).whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(15. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(look.text).child(place))
         .child(chip(("islet-weather-city", 1), t!("Change").to_string(), look, k, cx, |me, _| me.open_weather_settings()))
         .child(refresh);
-    let condition = crate::dock::weather_text::code_label(o.code).unwrap_or_default();
+    let condition = crate::ui::weather_code_label(o.code).unwrap_or_default();
     let feels = more.feels_c.map(|f| format!("{} {}C", t!("Feels like"), rf_win::weather::temperature_text(f))).unwrap_or_default();
     let top = h_flex()
         .w(px(w))

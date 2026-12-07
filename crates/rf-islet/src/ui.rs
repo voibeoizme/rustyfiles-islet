@@ -1,0 +1,379 @@
+//! Shared GPUI window/UI helpers for Islet windows (`hwnd_of`, `raise`, `icons`, `weather_code_label`, `theme`, `prompt`).
+
+use std::path::PathBuf;
+use std::sync::RwLock;
+
+use gpui_kit::*;
+
+static REVEAL_FILE: RwLock<Option<fn(PathBuf)>> = RwLock::new(None);
+
+/// Registers the host callback that shows a file in its parent folder (e.g. Rustyfiles or Explorer).
+pub fn set_reveal_file(f: fn(PathBuf)) {
+    if let Ok(mut slot) = REVEAL_FILE.write() {
+        *slot = Some(f);
+    }
+}
+
+/// Reveals `path` in the file manager (using the host handler, or `explorer.exe /select` when standalone).
+pub fn reveal_file(path: PathBuf) {
+    if let Ok(slot) = REVEAL_FILE.read()
+        && let Some(f) = *slot
+    {
+        f(path);
+        return;
+    }
+    std::thread::spawn(move || {
+        let p = path.display().to_string();
+        rf_win::look::win::allow_any_foreground();
+        let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{p}")).spawn();
+    });
+}
+
+/// Returns the native Win32 HWND for a GPUI window, or 0 if unavailable.
+pub fn hwnd_of(window: &Window) -> isize {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
+        Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
+        _ => 0,
+    }
+}
+
+/// Brings a window just opened from the island to the front of every app, with the keyboard. The island never takes the foreground,
+/// so Windows' foreground lock would often leave the new window under the app in use: on top of all for a second (it shows above
+/// whatever is in front), the foreground taken the sure way, then an ordinary window again.
+pub fn raise(handle: AnyWindowHandle, cx: &mut App) {
+    let Ok(hwnd) = handle.update(cx, |_, window, _| hwnd_of(window)) else {
+        return;
+    };
+    if hwnd == 0 {
+        return;
+    }
+    rf_win::look::win::allow_any_foreground();
+    let _ = rf_win::window::set_topmost(hwnd, true);
+    rf_win::window::bring_to_front(hwnd);
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_millis(1000)).await;
+        let _ = rf_win::window::set_topmost(hwnd, false);
+    })
+    .detach();
+}
+
+pub mod icons {
+    use std::sync::Arc;
+
+    use gpui_kit::RenderImage;
+    use rf_win::dock::IconSource;
+
+    pub fn load_bgra(srcs: &[IconSource], px: u32) -> Option<rf_win::thumbs::Bgra> {
+        match rf_win::dock::iconload::load_one(srcs, px) {
+            Ok(bgra) => Some(bgra),
+            Err(e) => {
+                log::debug!("islet icon {:?}: {e:#}", srcs.first());
+                None
+            }
+        }
+    }
+
+    pub fn to_image(bgra: rf_win::thumbs::Bgra) -> Option<Arc<RenderImage>> {
+        let buf = image::RgbaImage::from_raw(bgra.width, bgra.height, bgra.data)?;
+        Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
+    }
+}
+
+/// Weather condition label for a WMO weather code (`rf_win::weather::Condition`), localized via `t!`.
+pub fn weather_code_label(code: u8) -> Option<&'static str> {
+    use rf_win::weather::{Condition, condition};
+    use crate::t;
+    Some(match condition(code) {
+        Condition::Clear => t!("Clear"),
+        Condition::MainlyClear => t!("Çoğunlukla açık"),
+        Condition::PartlyCloudy => t!("Parçalı bulutlu"),
+        Condition::Overcast => t!("Çok bulutlu"),
+        Condition::Fog => t!("Sisli"),
+        Condition::Drizzle => t!("Çisenti"),
+        Condition::Rain => t!("Yağmurlu"),
+        Condition::FreezingRain => t!("Buzlu yağmur"),
+        Condition::RainShowers => t!("Sağanak"),
+        Condition::Snow => t!("Karlı"),
+        Condition::SnowGrains => t!("Kar taneleri"),
+        Condition::SnowShowers => t!("Kar sağanağı"),
+        Condition::Thunderstorm => t!("Gök gürültülü"),
+        Condition::ThunderstormHail => t!("Dolulu fırtına"),
+        Condition::Unknown => return None,
+    })
+}
+
+pub mod theme {
+    use std::sync::RwLock;
+
+    use gpui_kit::*;
+
+    pub const RADIUS: Pixels = px(8.);
+    pub const RADIUS_SM: Pixels = px(6.);
+    pub const TITLEBAR_H: Pixels = px(40.);
+
+    #[derive(Clone, Copy)]
+    pub struct WindowPalette {
+        pub dark: bool,
+        pub window_bg: Hsla,
+        pub titlebar_bg: Hsla,
+        pub content_bg: Hsla,
+        pub card_bg: Hsla,
+        pub border: Hsla,
+        pub divider: Hsla,
+        pub text: Hsla,
+        pub text_secondary: Hsla,
+        pub text_tertiary: Hsla,
+        pub accent: Hsla,
+        pub accent_text: Hsla,
+        pub hover: Hsla,
+        pub pressed: Hsla,
+        pub selection: Hsla,
+        pub danger: Hsla,
+    }
+
+    fn hex(c: u32) -> Hsla {
+        rgb(c).into()
+    }
+
+    fn hexa(c: u32, a: f32) -> Hsla {
+        let mut h: Hsla = rgb(c).into();
+        h.a = a;
+        h
+    }
+
+    impl WindowPalette {
+        pub fn light() -> Self {
+            let accent = rf_win::accent::system_palette().map(|a| a.dark1()).unwrap_or(0x005FB8);
+            Self {
+                dark: false,
+                window_bg: hexa(0xF3F3F3, 0.30),
+                titlebar_bg: hexa(0xEBEBEB, 0.0),
+                content_bg: hexa(0xFFFFFF, 0.50),
+                card_bg: hex(0xF9F9F9),
+                border: hexa(0x000000, 0.07),
+                divider: hexa(0x000000, 0.07),
+                text: hexa(0x000000, 0.90),
+                text_secondary: hexa(0x000000, 0.62),
+                text_tertiary: hexa(0x000000, 0.45),
+                accent: hex(accent),
+                accent_text: hex(0xFFFFFF),
+                hover: hexa(0x000000, 0.04),
+                pressed: hexa(0x000000, 0.07),
+                selection: hexa(0x000000, 0.06),
+                danger: hex(0xC42B1C),
+            }
+        }
+
+        pub fn dark() -> Self {
+            let accent = rf_win::accent::system_palette().map(|a| a.light2()).unwrap_or(0x60CDFF);
+            Self {
+                dark: true,
+                window_bg: hexa(0x202020, 0.40),
+                titlebar_bg: hexa(0x1C1C1C, 0.0),
+                content_bg: hexa(0x141414, 0.45),
+                card_bg: hex(0x2C2C2C),
+                border: hexa(0xFFFFFF, 0.08),
+                divider: hexa(0xFFFFFF, 0.07),
+                text: hexa(0xFFFFFF, 0.94),
+                text_secondary: hexa(0xFFFFFF, 0.70),
+                text_tertiary: hexa(0xFFFFFF, 0.46),
+                accent: hex(accent),
+                accent_text: hexa(0x000000, 0.90),
+                hover: hexa(0xFFFFFF, 0.06),
+                pressed: hexa(0xFFFFFF, 0.10),
+                selection: hexa(0xFFFFFF, 0.085),
+                danger: hex(0xFF99A4),
+            }
+        }
+
+        pub fn for_window(window: &Window) -> Self {
+            if let Ok(slot) = PALETTE_PROVIDER.read()
+                && let Some(f) = *slot
+            {
+                return f(window);
+            }
+            match window.appearance() {
+                WindowAppearance::Dark | WindowAppearance::VibrantDark => Self::dark(),
+                _ => Self::light(),
+            }
+        }
+    }
+
+    type PaletteFn = fn(&Window) -> WindowPalette;
+    type MaterialFn = fn(WindowBackgroundAppearance) -> WindowBackgroundAppearance;
+
+    static PALETTE_PROVIDER: RwLock<Option<PaletteFn>> = RwLock::new(None);
+    static MATERIAL_PROVIDER: RwLock<Option<MaterialFn>> = RwLock::new(None);
+
+    pub fn set_palette_provider(f: PaletteFn) {
+        if let Ok(mut slot) = PALETTE_PROVIDER.write() {
+            *slot = Some(f);
+        }
+    }
+
+    pub fn set_material_provider(f: MaterialFn) {
+        if let Ok(mut slot) = MATERIAL_PROVIDER.write() {
+            *slot = Some(f);
+        }
+    }
+
+    pub fn cleartype_material(wanted: WindowBackgroundAppearance) -> WindowBackgroundAppearance {
+        if let Ok(slot) = MATERIAL_PROVIDER.read()
+            && let Some(f) = *slot
+        {
+            return f(wanted);
+        }
+        match wanted {
+            WindowBackgroundAppearance::Transparent | WindowBackgroundAppearance::Opaque => wanted,
+            _ if std::env::var_os("RUSTYFILES_NO_BACKDROP").is_none() && rf_win::osver::system_backdrops() => wanted,
+            _ => WindowBackgroundAppearance::Opaque,
+        }
+    }
+}
+
+pub mod prompt {
+    use std::sync::RwLock;
+
+    use gpui_kit::component::{h_flex, v_flex};
+    use gpui_kit::prelude::FluentBuilder as _;
+    use gpui_kit::*;
+
+    pub type PromptCallback = Box<dyn FnOnce(String, &mut Window, &mut App)>;
+    pub type PromptHandler = fn(
+        title: &'static str,
+        detail: Option<String>,
+        initial: String,
+        placeholder: String,
+        ok_label: &'static str,
+        on_ok: PromptCallback,
+        window: &mut Window,
+        cx: &mut App,
+    );
+
+    static HANDLER: RwLock<Option<PromptHandler>> = RwLock::new(None);
+
+    pub fn set_text_prompt(f: PromptHandler) {
+        if let Ok(mut slot) = HANDLER.write() {
+            *slot = Some(f);
+        }
+    }
+
+    pub fn ask_text(
+        title: &'static str,
+        detail: Option<String>,
+        initial: String,
+        placeholder: String,
+        ok_label: &'static str,
+        on_ok: PromptCallback,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Ok(slot) = HANDLER.read()
+            && let Some(f) = *slot
+        {
+            f(title, detail, initial, placeholder, ok_label, on_ok, window, cx);
+            return;
+        }
+        show_builtin(title, detail, initial, placeholder, ok_label, on_ok, window, cx);
+    }
+
+    struct BuiltinPrompt {
+        title: &'static str,
+        detail: Option<String>,
+        input: Entity<gpui_kit::component::input::InputState>,
+        ok_label: &'static str,
+        on_ok: Option<PromptCallback>,
+    }
+
+    impl BuiltinPrompt {
+        fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+            let text = self.input.read(cx).value().to_string();
+            if let Some(cb) = self.on_ok.take() {
+                window.remove_window();
+                cb(text, window, cx);
+            }
+        }
+    }
+
+    impl Render for BuiltinPrompt {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let p = super::theme::WindowPalette::for_window(window);
+            let input = self.input.clone();
+            v_flex()
+                .size_full()
+                .p(px(16.))
+                .gap(px(12.))
+                .bg(p.card_bg)
+                .text_color(p.text)
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(self.title))
+                .when_some(self.detail.clone(), |d, text| d.child(div().text_xs().text_color(p.text_secondary).child(text)))
+                .child(gpui_kit::component::input::Input::new(&input))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .id("islet-prompt-cancel")
+                                .px(px(12.))
+                                .py(px(6.))
+                                .rounded(super::theme::RADIUS_SM)
+                                .bg(p.hover)
+                                .cursor_pointer()
+                                .text_xs()
+                                .child(crate::t!("Cancel"))
+                                .on_click(|_, window, _| window.remove_window()),
+                        )
+                        .child(
+                            div()
+                                .id("islet-prompt-ok")
+                                .px(px(12.))
+                                .py(px(6.))
+                                .rounded(super::theme::RADIUS_SM)
+                                .bg(p.accent)
+                                .text_color(p.accent_text)
+                                .cursor_pointer()
+                                .text_xs()
+                                .child(self.ok_label)
+                                .on_click(cx.listener(|me, _, window, cx| me.submit(window, cx))),
+                        ),
+                )
+        }
+    }
+
+    fn show_builtin(
+        title: &'static str,
+        detail: Option<String>,
+        initial: String,
+        placeholder: String,
+        ok_label: &'static str,
+        on_ok: PromptCallback,
+        parent: &mut Window,
+        cx: &mut App,
+    ) {
+        let mut bounds = parent.bounds();
+        bounds.origin.x += (bounds.size.width - px(360.)) / 2.;
+        bounds.origin.y += (bounds.size.height - px(170.)) / 2.;
+        bounds.size = size(px(360.), px(170.));
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions { title: Some(title.into()), appears_transparent: true, ..Default::default() }),
+            is_resizable: false,
+            is_minimizable: false,
+            window_background: super::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
+            ..Default::default()
+        };
+        let _ = gpui_kit::open_window(opts, cx, move |window, cx| {
+            let input = cx.new(|cx| {
+                let mut st = gpui_kit::component::input::InputState::new(window, cx).placeholder(placeholder);
+                if !initial.is_empty() {
+                    st.set_value(initial, window, cx);
+                }
+                st
+            });
+            cx.new(|_| BuiltinPrompt { title, detail, input, ok_label, on_ok: Some(on_ok) })
+        });
+    }
+}

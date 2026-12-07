@@ -46,13 +46,13 @@ use super::bubble::{self, BubbleWin};
 use super::clips::{self, Content, History};
 use super::clock::{self, Stopwatch, Timer};
 use super::notes::{self, Notebook};
-use super::control::{self, Command};
+use crate::pipe::{self, Command};
 use super::lyrics::{self, Line};
 use super::settings::{IsletScreen, IsletSettings};
 use super::shape::{self, Size};
 use super::share::{InState, Incoming, Outgoing};
-use crate::dock::backdrop::{self, IslandGlass};
-use crate::settings::Settings;
+use crate::glass::{self as backdrop, IslandGlass};
+use crate::host::{Host, NearbyNews};
 
 /// What the island shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,12 +177,12 @@ impl Notice {
 
 /// Where the alarms are kept.
 fn alarms_file() -> Option<std::path::PathBuf> {
-    crate::settings::app_dir().map(|d| d.join("islet-alarms.json"))
+    crate::storage::app_dir().map(|d| d.join("islet-alarms.json"))
 }
 
 /// Where the timer lengths used most are kept.
 fn timers_file() -> Option<std::path::PathBuf> {
-    crate::settings::app_dir().map(|d| d.join("islet-timers.json"))
+    crate::storage::app_dir().map(|d| d.join("islet-timers.json"))
 }
 
 /// The clock card's picker wheels: the timer's hours, minutes and seconds, then the alarm's hours and minutes.
@@ -198,8 +198,8 @@ pub(super) enum Event {
     /// The Wi-Fi network the PC is on (`None`: none).
     Network(Option<String>),
     Lan(rf_isletlan::Event),
-    /// Sending the rustyfiles way (hosted here while the island is on: `ferry::host_in_island`).
-    Send(crate::ferry::News),
+    /// Sending through the host's `rf-nearby` service.
+    Send(NearbyNews),
     /// The send from the island: bytes sent, of all.
     SendProgress(u64, u64),
     SendDone(rf_isletlan::SendResult),
@@ -222,6 +222,7 @@ struct Press {
 }
 
 pub struct Island {
+    host: Arc<dyn Host>,
     pub(super) glass: Rc<RefCell<IslandGlass>>,
     hwnd: isize,
     mon: MonitorInfo,
@@ -404,7 +405,7 @@ pub struct Island {
 
 impl Island {
     fn duration(&self) -> u64 {
-        if crate::settings::animations() { shape::duration_ms(self.s.speed) } else { 0 }
+        if self.host.animations() { shape::duration_ms(self.s.speed) } else { 0 }
     }
 
     pub(super) fn has_music(&self) -> bool {
@@ -1220,15 +1221,14 @@ impl Island {
             self.go(View::Rest, cx);
         }
         let out = std::env::temp_dir().join(format!("islet-shot-{}.txt", chrono::Utc::now().timestamp_millis()));
+        let host = self.host.clone();
         cx.spawn(async move |this, cx| {
             // (the island shrinks back first: the snip's picture is taken at once)
             cx.background_executor().timer(Duration::from_millis(350)).await;
             let got = cx
                 .background_executor()
                 .spawn(async move {
-                    let exe = std::env::current_exe().ok()?;
-                    let mut cmd = std::process::Command::new(exe);
-                    cmd.arg(crate::snip::ARG).arg(format!("{}{}", crate::snip::OUT_ARG, out.display()));
+                    let mut cmd = host.snip_command(&out)?;
                     let status = cmd.status();
                     let path = std::fs::read_to_string(&out).ok().map(|s| std::path::PathBuf::from(s.trim()));
                     let _ = std::fs::remove_file(&out);
@@ -1264,7 +1264,7 @@ impl Island {
 
     /// Shows a file in rustyfiles (and the card goes).
     pub(super) fn show_file(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
-        show_in_rustyfiles(path);
+        self.host.reveal_file(path);
         self.dismiss_notice(cx);
     }
 
@@ -1474,8 +1474,9 @@ impl Island {
                 self.retarget(cx);
             }
         }
+        let host = self.host.clone();
         std::thread::spawn(move || {
-            if let Some(rpc) = crate::hyperdownload::running()
+            if let Some(rpc) = host.downloads_bridge()
                 && let Err(e) = rpc.call(what, vec![serde_json::json!(gid)])
             {
                 log::warn!("islet: {what} {gid}: {e}");
@@ -1528,9 +1529,8 @@ impl Island {
             let v = self.rest_view();
             self.go(v, cx);
         }
-        let n = tool.and_then(|t| rf_tools::Tool::ALL.iter().position(|x| *x == t)).map_or(String::new(), |i| i.to_string());
-        let args = std::iter::once(format!("{}{n}", super::tools_window::ARG)).chain(files.iter().map(|f| f.to_string_lossy().into_owned())).collect();
-        crate::dock::actions::run_rustyfiles(args);
+        let host = self.host.clone();
+        cx.defer(move |cx| host.open_tools(tool, files, cx));
     }
 
     /// A tool's job ended: the island says so (Open, Show, Send).
@@ -1541,9 +1541,9 @@ impl Island {
         self.show_notice(Notice::Tool { title, result }, cx);
     }
 
-    /// Shows a downloaded file in rustyfiles (and the notice goes).
+    /// Shows a downloaded file in the file manager (and the notice goes).
     pub(super) fn show_download(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
-        show_in_rustyfiles(path);
+        self.host.reveal_file(path);
         if matches!(self.notice, Some(Notice::Download { .. } | Notice::Tool { .. })) {
             self.dismiss_notice(cx);
         }
@@ -2059,7 +2059,7 @@ impl Island {
                 // (folders go as they are: the rustyfiles way takes them)
                 let paths: Vec<std::path::PathBuf> = o.files.iter().chain(o.folders.iter()).cloned().collect();
                 o.to = Some(d.name.clone());
-                match crate::ferry::send_paths(&id, &paths, cx) {
+                match self.host.nearby_send(&id, &paths, cx) {
                     Ok(t) => self.rf_out = Some(t),
                     Err(e) => {
                         log::warn!("islet: cannot send to {}: {e}", d.name);
@@ -2074,17 +2074,17 @@ impl Island {
         }
     }
 
-    /// Pairs with a device the rustyfiles way (both show the code to confirm; then it is trusted).
+    /// Pairs with a device via the host's `rf-nearby` service (both show the code to confirm; then it is trusted).
     pub(super) fn pair_device(&mut self, id: String, cx: &mut Context<Self>) {
-        crate::ferry::pair_with(&id, cx);
+        self.host.nearby_pair(&id, cx);
     }
 
-    /// What the rustyfiles way says: its devices, an offer, files coming in, a transfer's progress and end.
-    fn on_send(&mut self, news: crate::ferry::News, cx: &mut Context<Self>) {
-        use crate::ferry::News as N;
+    /// What the host's `rf-nearby` service says: its devices, an offer, files coming in, a transfer's progress and end.
+    fn on_send(&mut self, news: NearbyNews, cx: &mut Context<Self>) {
+        use NearbyNews as N;
         use rf_isletlan::Event as E;
         match news {
-            N::Peers => self.rf_peers = crate::ferry::peers(cx),
+            N::Peers => self.rf_peers = self.host.nearby_peers(cx),
             N::Offer(o) => {
                 let id = o.transfer;
                 self.on_lan(E::Offer(super::share::offer_of(&o)), cx);
@@ -2120,7 +2120,7 @@ impl Island {
                         rf_isletlan::SendResult::Declined
                     } else {
                         if !result.cancelled {
-                            log::warn!("islet: a send ended: {}", crate::ferry::why(&result));
+                            log::warn!("islet: a send ended: {}", self.host.nearby_why(&result));
                         }
                         rf_isletlan::SendResult::Failed
                     });
@@ -2296,7 +2296,7 @@ impl Island {
     /// Shows the files that came from the phone in rustyfiles.
     pub(super) fn show_phone_files(&mut self, cx: &mut Context<Self>) {
         if let Some(p) = self.phone.as_ref().and_then(|c| c.got.last().cloned()) {
-            show_in_rustyfiles(p);
+            self.host.reveal_file(p);
         }
         cx.notify();
     }
@@ -2312,7 +2312,7 @@ impl Island {
             o.cancel.store(true, Ordering::SeqCst);
         }
         if let Some(t) = self.rf_out.take() {
-            crate::ferry::cancel_transfer(t, cx);
+            self.host.nearby_cancel(t, cx);
         }
         let v = self.rest_view();
         self.go(v, cx);
@@ -2325,7 +2325,7 @@ impl Island {
             return;
         }
         match &first.rf {
-            Some(o) => crate::ferry::answer_offer(o, accept, cx),
+            Some(o) => self.host.nearby_answer(o, accept, cx),
             None => {
                 if let Some(lan) = &self.lan {
                     lan.answer(first.offer.id, accept);
@@ -2354,7 +2354,7 @@ impl Island {
         if let Some(Incoming { state: InState::Done(paths), .. }) = self.incoming.first()
             && let Some(p) = paths.first().cloned()
         {
-            show_in_rustyfiles(p);
+            self.host.reveal_file(p);
         }
         self.next_incoming(cx);
     }
@@ -2476,16 +2476,16 @@ impl Island {
         cx.notify();
     }
 
-    /// The Home tab's city: Settings › Dock, where the weather's city is set.
+    /// The Home tab's city: weather settings.
     pub(super) fn open_weather_settings(&mut self) {
         rf_win::look::win::allow_any_foreground();
-        crate::dock::actions::run_rustyfiles(vec!["--settings=dock".to_string()]);
+        self.host.open_weather_settings();
     }
 
-    /// The gear on the big island: Settings › Islet.
+    /// The gear on the big island: Islet settings.
     pub(super) fn open_settings(&mut self) {
         rf_win::look::win::allow_any_foreground();
-        crate::dock::actions::run_rustyfiles(vec!["--settings=islet".to_string()]);
+        self.host.open_settings();
     }
 
     /// The Home tab's play button: the session's play / pause, or with none the Play key (Windows gives it to the program that played
@@ -2524,7 +2524,7 @@ impl Island {
                 .spawn(async move {
                     want.into_iter()
                         .map(|p| {
-                            let bgra = crate::dock::icons::load_bgra(&[rf_win::dock::IconSource::File(std::path::PathBuf::from(&p))], px);
+                            let bgra = crate::ui::icons::load_bgra(&[rf_win::dock::IconSource::File(std::path::PathBuf::from(&p))], px);
                             (p, bgra)
                         })
                         .collect::<Vec<_>>()
@@ -2532,7 +2532,7 @@ impl Island {
                 .await;
             let _ = this.update(cx, |me, cx| {
                 for (p, bgra) in got {
-                    me.app_icons.insert(p, bgra.and_then(crate::dock::icons::to_image));
+                    me.app_icons.insert(p, bgra.and_then(crate::ui::icons::to_image));
                 }
                 cx.notify();
             });
@@ -2910,7 +2910,7 @@ impl Island {
     /// Where the user left the island (a share of the monitor's width from its middle), kept across starts.
     fn save_place(&self) {
         let w = self.mon.rect.width().max(1) as f32;
-        let Some(f) = crate::settings::app_dir().map(|d| d.join("islet-state.json")) else { return };
+        let Some(f) = crate::storage::app_dir().map(|d| d.join("islet-state.json")) else { return };
         let json = serde_json::json!({ "offset": self.offset as f32 / w, "monitor": self.kept_mon });
         if let Err(e) = std::fs::write(&f, json.to_string()) {
             log::warn!("islet: cannot keep the island's place: {e}");
@@ -2919,7 +2919,7 @@ impl Island {
 
     /// The place kept by [`save_place`], on this monitor.
     fn restore_place(&mut self) {
-        let Some(json) = crate::settings::app_dir().and_then(|d| std::fs::read_to_string(d.join("islet-state.json")).ok()) else { return };
+        let Some(json) = crate::storage::app_dir().and_then(|d| std::fs::read_to_string(d.join("islet-state.json")).ok()) else { return };
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&json) else { return };
         // the monitor it was dragged to, when it is still there (and the setting does not put the island on the pointer's monitor)
         if let Some(name) = v.get("monitor").and_then(|m| m.as_str())
@@ -2961,7 +2961,7 @@ impl Island {
         }
         self.glass.borrow_mut().sync(!s.light, self.dev, backdrop::now_ms());
         // the Dock's "Solid background", as the Dock's islands follow it (`dock::host::apply_opaque`)
-        let plain = crate::dock::look::plain();
+        let plain = crate::glass::plain();
         self.glass.borrow_mut().set_plain(plain);
         for b in &mut self.bubbles {
             b.glass.borrow_mut().set_plain(plain);
@@ -3043,7 +3043,7 @@ impl Render for Island {
         let drag = if self.press.as_ref().is_some_and(|p| p.dragging) { 1.0 } else { 0.0 };
         let mdt = now.saturating_sub(self.merge_at).min(100) as f32;
         self.merge_at = now;
-        self.merge = if crate::settings::animations() { self.merge + (drag - self.merge) * (1.0 - (-mdt / 70.0).exp()) } else { drag };
+        self.merge = if self.host.animations() { self.merge + (drag - self.merge) * (1.0 - (-mdt / 70.0).exp()) } else { drag };
         if (drag - self.merge).abs() < 0.01 {
             self.merge = drag;
         } else {
@@ -3051,7 +3051,7 @@ impl Render for Island {
         }
         let dt = now.saturating_sub(self.hover_at).min(100) as f32;
         self.hover_at = now;
-        self.hover = if crate::settings::animations() { self.hover + (want - self.hover) * (1.0 - (-dt / 55.0).exp()) } else { want };
+        self.hover = if self.host.animations() { self.hover + (want - self.hover) * (1.0 - (-dt / 55.0).exp()) } else { want };
         if (want - self.hover).abs() < 0.01 {
             self.hover = want;
         }
@@ -3158,13 +3158,13 @@ struct DlFeed {
 
 /// The downloads' thread: asks HyperDownload (only when it runs: it is never started from here) what it downloads, twice a second
 /// while something does, every two seconds otherwise; and how each download that left the list ended.
-fn watch_downloads(feed: Arc<std::sync::Mutex<DlFeed>>, on: Arc<std::sync::atomic::AtomicBool>) {
+fn watch_downloads(host: Arc<dyn Host>, feed: Arc<std::sync::Mutex<DlFeed>>, on: Arc<std::sync::atomic::AtomicBool>) {
     use super::downloads as dl;
     use serde_json::json;
     std::thread::Builder::new()
         .name("islet-downloads".into())
         .spawn(move || {
-            let mut rpc: Option<crate::hyperdownload::Rpc> = None;
+            let mut rpc: Option<Box<dyn crate::host::DownloadsBridge>> = None;
             let mut last: Vec<dl::Dl> = Vec::new();
             let mut looked_for = Instant::now() - Duration::from_secs(60);
             loop {
@@ -3178,7 +3178,7 @@ fn watch_downloads(feed: Arc<std::sync::Mutex<DlFeed>>, on: Arc<std::sync::atomi
                 }
                 if rpc.is_none() && looked_for.elapsed() >= Duration::from_secs(3) {
                     looked_for = Instant::now();
-                    rpc = crate::hyperdownload::running();
+                    rpc = host.downloads_bridge();
                 }
                 let now = match &rpc {
                     Some(r) => {
@@ -3227,42 +3227,26 @@ fn watch_downloads(feed: Arc<std::sync::Mutex<DlFeed>>, on: Arc<std::sync::atomi
         .ok();
 }
 
-pub(super) fn show_in_rustyfiles(path: std::path::PathBuf) {
-    std::thread::spawn(move || {
-        let p = path.display().to_string();
-        rf_win::look::win::allow_any_foreground();
-        if rf_win::single_instance::send_to(&rf_win::single_instance::instance_name(), &format!("{}{p}", crate::workspace::SELECT_PREFIX)) {
-            return;
-        }
-        if let Ok(exe) = std::env::current_exe()
-            && let Err(e) = std::process::Command::new(exe).arg(format!("/select,{p}")).spawn()
-        {
-            log::warn!("islet: cannot show {p}: {e}");
-        }
-    });
-}
-
-/// The island's icon in the notification area (a portable rustyfiles has no other while its windows are closed): a click opens
-/// rustyfiles; its menu opens Settings › Islet, or quits. Quit ends the main rustyfiles as its own Exit does (which ends the island and
-/// the Dock); with no main rustyfiles running the island ends itself. While the main rustyfiles has its own icon (background mode) the
-/// island's stays away: one icon, as DirectLook does.
-fn start_tray(cx: &mut App) {
+fn start_tray(host: Arc<dyn Host>, cx: &mut App) {
     use rf_win::tray::{Labels, TrayEvent};
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<TrayEvent>();
     rf_win::tray::set_handler(move |e| {
         let _ = tx.unbounded_send(e);
     });
+    let spec = host.tray_spec();
     let labels = Labels {
-        tooltip: "Rustyfiles Islet".into(),
-        open: t!("Open Rustyfiles").into(),
+        tooltip: spec.tooltip,
+        open: spec.open,
         new_window: String::new(),
-        settings: t!("Islet settings").into(),
-        quit: t!("Exit").into(),
+        settings: spec.settings,
+        quit: spec.quit,
     };
+    let check_host = host.clone();
     cx.spawn(async move |cx| {
         let mut shown = None;
         loop {
-            let main_has_one = cx.background_executor().spawn(async { rf_win::single_instance::is_announced(&crate::background::tray_sign()) }).await;
+            let h = check_host.clone();
+            let main_has_one = cx.background_executor().spawn(async move { h.host_has_tray() }).await;
             if shown != Some(!main_has_one) {
                 shown = Some(!main_has_one);
                 if main_has_one { rf_win::tray::hide() } else { rf_win::tray::show(labels.clone()) }
@@ -3276,18 +3260,14 @@ fn start_tray(cx: &mut App) {
             match e {
                 TrayEvent::Open | TrayEvent::NewWindow => {
                     rf_win::look::win::allow_any_foreground();
-                    crate::dock::actions::run_rustyfiles(Vec::new());
+                    host.on_tray_open();
                 }
                 TrayEvent::Settings => {
                     rf_win::look::win::allow_any_foreground();
-                    crate::dock::actions::run_rustyfiles(vec!["--settings=islet".to_string()]);
+                    host.open_settings();
                 }
                 TrayEvent::Quit => {
-                    std::thread::spawn(|| {
-                        if !crate::search_pipe::ask_quit() {
-                            control::stop_now();
-                        }
-                    });
+                    host.on_tray_quit();
                 }
             }
         }
@@ -3346,8 +3326,9 @@ fn monitor_for(screen: IsletScreen, kept: Option<&str>) -> Option<MonitorInfo> {
 
 /// The island's process (`rustyfiles.exe --islet`), with the settings loaded and the application running: opens the island and keeps it
 /// up to date until it is told to stop or its switch goes off.
-pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
-    let s = cx.global::<Settings>().islet.clone();
+pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
+    let initial = host.initial_settings(cx);
+    let s = initial.islet.clone();
     if !s.enabled {
         // started by hand with the switch off: nothing to show
         log::info!("islet: the switch is off; ending");
@@ -3355,16 +3336,15 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         return;
     }
     // this build's sign, while the process lives (the main rustyfiles replaces an island of another build)
-    if let Some(here) = rf_win::single_instance::announce(&control::build_sign()) {
+    if let Some(sign) = host.build_sign()
+        && let Some(here) = rf_win::single_instance::announce(&sign)
+    {
         Box::leak(Box::new(here));
     }
     // the island's tone is its own setting (Islet: dark unless "light" is on), not the brightness behind it
     backdrop::set_adaptive(false);
     // the Dock's "Solid background" (Settings › Dock) is the island's too: no glass, an opaque fill (before the glass is made)
-    {
-        let all = cx.global::<Settings>();
-        crate::dock::look::set_plain(all.dock_opaque || all.dock_performance);
-    }
+    backdrop::set_plain(initial.plain_glass);
     let Some(mon) = monitor_for(s.screen, None) else {
         log::error!("islet: no monitor to stand on");
         cx.quit();
@@ -3377,6 +3357,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     let (events_tx, mut events_rx) = futures::channel::mpsc::unbounded::<Event>();
     let pill = shape::PILL.at(k);
     let mut me = Island {
+        host: host.clone(),
         glass: glass.clone(),
         hwnd: 0,
         mon,
@@ -3503,11 +3484,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     }
     me.start_batteries();
     me.start_lan();
-    watch_downloads(me.dl_feed.clone(), me.dl_on.clone());
-    let (city, location) = {
-        let all = cx.global::<Settings>();
-        (all.dock_weather_city.clone(), all.dock_weather_location)
-    };
+    watch_downloads(host.clone(), me.dl_feed.clone(), me.dl_on.clone());
+    let (city, location) = (initial.weather_city, initial.weather_location);
     let rect = me.window_rect();
     let (x, y, w, h) = (rect.left as f32 / dev, rect.top as f32 / dev, rect.width() as f32 / dev, rect.height() as f32 / dev);
     let opts = WindowOptions {
@@ -3527,7 +3505,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     let slot: Rc<RefCell<Option<Entity<Island>>>> = Rc::new(RefCell::new(None));
     let put = slot.clone();
     if let Err(e) = cx.open_window(opts, move |window, cx| {
-        me.hwnd = crate::look::window::hwnd_of(window);
+        me.hwnd = crate::ui::hwnd_of(window);
         let view = cx.new(|_| me);
         *put.borrow_mut() = Some(view.clone());
         view
@@ -3546,13 +3524,13 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         me.bubbles = wins;
         me.apply_capture(cx);
     });
-    start_tray(cx);
+    start_tray(host.clone(), cx);
     // sending the rustyfiles way is hosted here while the island is on (one list of devices, one progress, one way to answer)
     {
         let tx = view.read(cx).events.clone();
-        crate::ferry::host_in_island(move |news, _| {
+        host.nearby_start(Box::new(move |news, _| {
             let _ = tx.unbounded_send(Event::Send(news));
-        }, cx);
+        }), cx);
     }
     view.update(cx, |me, cx| {
         me.follow_weather(city, location, cx);
@@ -3651,7 +3629,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         let glass = glass.clone();
         cx.spawn(async move |cx| {
             while let Some(line) = rx.next().await {
-                match control::parse_command(&line) {
+                match pipe::parse_command(&line) {
                     Command::Stop => {
                         log::info!("islet: told to stop");
                         cx.update(|cx| view.update(cx, |me, cx| {
@@ -3665,14 +3643,13 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                         break;
                     }
                     Command::Reload => {
-                        let fresh = cx.background_executor().spawn(async { Settings::load() }).await;
+                        let h = host.clone();
+                        let fresh = cx.background_executor().spawn(async move { h.reload_settings() }).await;
                         let off = cx.update(|cx| {
-                            fresh.apply_side_effects();
-                            let islet = fresh.islet.clone();
-                            let (city, location) = (fresh.dock_weather_city.clone(), fresh.dock_weather_location);
-                            crate::dock::look::set_plain(fresh.dock_opaque || fresh.dock_performance);
-                            cx.set_global(fresh);
-                            crate::ferry::apply(cx);
+                            host.after_reload(&fresh, cx);
+                            backdrop::set_plain(fresh.plain_glass);
+                            let islet = fresh.islet;
+                            let (city, location) = (fresh.weather_city, fresh.weather_location);
                             if !islet.enabled {
                                 return true;
                             }

@@ -18,7 +18,7 @@ use super::clock;
 use super::island::Island;
 use super::notes::{self, Check, Draft, Note, Remind};
 use crate::t;
-use crate::theme::{self, Palette};
+use crate::ui::theme::{self, WindowPalette as Palette};
 
 /// The pictures a note takes, by their file name's ending.
 const PICTURES: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
@@ -32,7 +32,7 @@ enum When {
     Daily,
 }
 
-pub(super) struct NoteWindow {
+pub struct NoteWindow {
     island: WeakEntity<Island>,
     id: u64,
     title: Entity<InputState>,
@@ -59,7 +59,7 @@ pub(super) struct NoteWindow {
 }
 
 /// Opens note `id` (`note`: what it holds now; `None` for a new one) in a window of its own.
-pub(super) fn open(island: WeakEntity<Island>, id: u64, note: Option<Note>, folders: Vec<(u64, String)>, cx: &mut App) -> Option<AnyWindowHandle> {
+pub fn open(island: WeakEntity<Island>, id: u64, note: Option<Note>, folders: Vec<(u64, String)>, cx: &mut App) -> Option<AnyWindowHandle> {
     let (w, h) = (px(500.), px(640.));
     let bounds = match cx.primary_display().map(|d| d.bounds()) {
         Some(d) => Bounds::new(point(d.origin.x + (d.size.width - w) / 2., d.origin.y + (d.size.height - h) / 2.), size(w, h)),
@@ -71,7 +71,7 @@ pub(super) fn open(island: WeakEntity<Island>, id: u64, note: Option<Note>, fold
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(380.), px(420.))),
-        window_background: crate::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
+        window_background: theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
         focus: true,
         show: true,
         // (the name the taskbar and Alt+Tab show)
@@ -80,7 +80,7 @@ pub(super) fn open(island: WeakEntity<Island>, id: u64, note: Option<Note>, fold
     };
     match gpui_kit::open_window(opts, cx, move |window, cx| cx.new(|cx| NoteWindow::new(island, id, note, folders, window, cx))) {
         Ok((handle, _)) => {
-            super::raise(handle, cx);
+            crate::ui::raise(handle, cx);
             Some(handle)
         }
         Err(e) => {

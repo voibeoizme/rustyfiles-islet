@@ -12,9 +12,9 @@ use rf_win::dock::island;
 use rf_win::dock::layout::Rect;
 
 use super::island::Island;
-use crate::dock::backdrop::{self, IslandGlass};
+use crate::glass::{self as backdrop, IslandGlass};
 
-pub(super) struct Bubble {
+pub struct Bubble {
     island: WeakEntity<Island>,
     slot: usize,
     glass: Rc<RefCell<IslandGlass>>,
@@ -35,7 +35,7 @@ impl Render for Bubble {
 }
 
 /// A bubble's window and glass, kept by the island.
-pub(super) struct BubbleWin {
+pub struct BubbleWin {
     pub view: Entity<Bubble>,
     pub hwnd: isize,
     pub glass: Rc<RefCell<IslandGlass>>,
@@ -44,7 +44,7 @@ pub(super) struct BubbleWin {
 }
 
 /// Opens bubble `slot`'s window, hidden until the island places it.
-pub(super) fn open(owner: WeakEntity<Island>, slot: usize, dev: f32, light: bool, cx: &mut App) -> Option<BubbleWin> {
+pub fn open(owner: WeakEntity<Island>, slot: usize, dev: f32, light: bool, cx: &mut App) -> Option<BubbleWin> {
     let glass = Rc::new(RefCell::new(IslandGlass::new()));
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(0.), px(0.)), size(px(40.), px(40.))))),
@@ -62,7 +62,7 @@ pub(super) fn open(owner: WeakEntity<Island>, slot: usize, dev: f32, light: bool
     let put = made.clone();
     let mine = glass.clone();
     if let Err(e) = cx.open_window(opts, move |window, cx| {
-        let hwnd = crate::look::window::hwnd_of(window);
+        let hwnd = crate::ui::hwnd_of(window);
         let view = cx.new(|_| Bubble { island: owner, slot, glass: mine });
         *put.borrow_mut() = Some((view.clone(), hwnd));
         view

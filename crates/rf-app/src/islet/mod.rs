@@ -15,47 +15,67 @@
 //! and quick paste (hold the middle button; `rf_win::quickpaste`).
 
 /// The Islet part's own version (3 numbers; the 2nd and 3rd go up to 10, then carry: 0.1.10 -> 0.2.0).
-pub(crate) const VERSION: &str = "0.12.4";
+pub(crate) use rf_islet::VERSION;
 
-pub(crate) mod acts;
-pub(crate) mod room;
-mod bubble;
-mod note_window;
-pub(crate) mod clips;
-pub(crate) mod clock;
-pub(crate) mod downloads;
+pub(crate) use rf_islet::{settings, tools_window};
 pub(crate) mod control;
-pub(crate) mod island;
-pub(crate) mod links;
-pub(crate) mod folders;
-pub(crate) mod lyrics;
-pub(crate) mod notes;
+mod host;
 pub(crate) mod page;
-pub(crate) mod phone;
-mod picker;
-mod shot_window;
-pub(crate) mod tools_window;
-pub(crate) mod shape;
-pub(crate) mod share;
-mod views;
-pub(crate) mod settings;
 
-/// Brings a window just opened from the island to the front of every app, with the keyboard. The island never takes the foreground,
-/// so Windows' foreground lock would often leave the new window under the app in use: on top of all for a second (it shows above
-/// whatever is in front), the foreground taken the sure way, then an ordinary window again.
-pub(crate) fn raise(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_kit::App) {
-    let Ok(hwnd) = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)) else {
-        return;
-    };
-    if hwnd == 0 {
-        return;
+fn convert_palette(window: &gpui_kit::Window) -> rf_islet::ui::theme::WindowPalette {
+    let p = crate::theme::Palette::for_window(window);
+    rf_islet::ui::theme::WindowPalette {
+        dark: p.dark,
+        window_bg: p.window_bg,
+        titlebar_bg: p.titlebar_bg,
+        content_bg: p.content_bg,
+        card_bg: p.card_bg,
+        border: p.border,
+        divider: p.divider,
+        text: p.text,
+        text_secondary: p.text_secondary,
+        text_tertiary: p.text_tertiary,
+        accent: p.accent,
+        accent_text: p.accent_text,
+        hover: p.hover,
+        pressed: p.pressed,
+        selection: p.selection,
+        danger: p.danger,
     }
-    rf_win::look::win::allow_any_foreground();
-    let _ = rf_win::window::set_topmost(hwnd, true);
-    rf_win::window::bring_to_front(hwnd);
-    cx.spawn(async move |cx| {
-        cx.background_executor().timer(std::time::Duration::from_millis(1000)).await;
-        let _ = rf_win::window::set_topmost(hwnd, false);
-    })
-    .detach();
+}
+
+fn show_prompt(
+    title: &'static str,
+    detail: Option<String>,
+    initial: String,
+    placeholder: String,
+    ok_label: &'static str,
+    on_ok: rf_islet::ui::prompt::PromptCallback,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) {
+    let cb = std::rc::Rc::new(std::cell::RefCell::new(Some(on_ok)));
+    let ok = crate::prompt::Button::new(ok_label, crate::prompt::Kind::Primary, move |text, w, cx| {
+        if let Some(f) = cb.borrow_mut().take() {
+            f(text.unwrap_or_default(), w, cx);
+        }
+        Ok(())
+    });
+    crate::prompt::show(title, detail, Some((initial, placeholder)), vec![ok, crate::prompt::Button::cancel()], window, cx);
+}
+
+/// Registers Rustyfiles' storage, translations, window theme, prompt, reveal handler, and pipe name into `rf-islet`.
+pub(crate) fn init_host() {
+    rf_islet::storage::set_app_dir(crate::settings::app_dir);
+    rf_islet::i18n::set_translator(crate::i18n::t);
+    rf_islet::pipe::set_pipe_app(control::APP);
+    rf_islet::ui::set_reveal_file(host::show_in_rustyfiles);
+    rf_islet::ui::theme::set_palette_provider(convert_palette);
+    rf_islet::ui::theme::set_material_provider(crate::theme::cleartype_material);
+    rf_islet::ui::prompt::set_text_prompt(show_prompt);
+}
+
+/// Runs the island process hosted inside Rustyfiles.
+pub(crate) fn run(messages: Option<futures::channel::mpsc::UnboundedReceiver<String>>, cx: &mut gpui_kit::App) {
+    rf_islet::island::run(std::sync::Arc::new(host::RustyfilesHost::default()), messages, cx);
 }

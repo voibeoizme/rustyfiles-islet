@@ -23,80 +23,13 @@ pub fn is_arg(arg: Option<&str>) -> bool {
     arg == Some(ARG)
 }
 
-/// What a message on the island's pipe asks for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Command {
-    Stop,
-    Reload,
-    /// Send these files (rustyfiles' "Send file…" menu): the island lists the devices for them.
-    Share(Vec<std::path::PathBuf>),
-    /// Open the Tools window with these files (rustyfiles' "Islet tools…" menu).
-    Tools(Vec<std::path::PathBuf>),
-    /// A job of the Tools page in the main rustyfiles ended (its title, and the files it made or why it failed): the island says
-    /// so, as it did when the tools were its own window, for a user who went on with something else meanwhile.
-    ToolDone { title: String, result: Result<Vec<std::path::PathBuf>, String> },
-    Nothing,
-}
-
-/// The line that tells the island a tool's job ended: `tool-done`, the title, `ok` and the files, or `failed` and why (tabs apart: a
-/// path has none, and a reason has its tabs and line breaks made spaces).
-pub fn tool_done_line(title: &str, result: &Result<Vec<std::path::PathBuf>, String>) -> String {
-    let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
-    let mut parts = vec!["tool-done".to_string(), clean(title)];
-    match result {
-        Ok(files) => {
-            parts.push("ok".into());
-            parts.extend(files.iter().map(|f| f.to_string_lossy().into_owned()));
-        }
-        Err(e) => {
-            parts.push("failed".into());
-            parts.push(clean(e));
-        }
-    }
-    parts.join("\t")
-}
+pub use rf_islet::pipe::{share_line, tool_done_line, tools_line};
+#[cfg(test)]
+pub use rf_islet::pipe::{Command, parse_command};
 
 /// Tells the island a tool's job ended (blocks on the pipe for a moment: call it off the UI thread). False when no island answered.
 pub fn tool_done(title: &str, result: &Result<Vec<std::path::PathBuf>, String>) -> bool {
     rf_win::single_instance::send_to(APP, &tool_done_line(title, result))
-}
-
-/// The line that asks the island to send `paths` (tab-separated: no path has a tab).
-pub fn share_line(paths: &[std::path::PathBuf]) -> String {
-    std::iter::once("share".to_string()).chain(paths.iter().map(|p| p.to_string_lossy().into_owned())).collect::<Vec<_>>().join("\t")
-}
-
-/// The line that asks the island to open the Tools window with `paths`.
-pub fn tools_line(paths: &[std::path::PathBuf]) -> String {
-    std::iter::once("tools".to_string()).chain(paths.iter().map(|p| p.to_string_lossy().into_owned())).collect::<Vec<_>>().join("\t")
-}
-
-pub fn parse_command(line: &str) -> Command {
-    let line = line.trim_end_matches(['\r', '\n']);
-    if let Some(rest) = line.strip_prefix("tool-done\t") {
-        let mut parts = rest.split('\t');
-        let title = parts.next().unwrap_or_default().to_string();
-        return match parts.next() {
-            Some("ok") => Command::ToolDone { title, result: Ok(parts.filter(|p| !p.is_empty()).map(std::path::PathBuf::from).collect()) },
-            Some("failed") => Command::ToolDone { title, result: Err(parts.collect::<Vec<_>>().join(" ")) },
-            _ => Command::Nothing,
-        };
-    }
-    if line == "tools" {
-        return Command::Tools(Vec::new());
-    }
-    if let Some(rest) = line.strip_prefix("tools\t") {
-        return Command::Tools(rest.split('\t').filter(|p| !p.is_empty()).map(std::path::PathBuf::from).collect());
-    }
-    if let Some(rest) = line.strip_prefix("share\t") {
-        let paths: Vec<std::path::PathBuf> = rest.split('\t').filter(|p| !p.is_empty()).map(std::path::PathBuf::from).collect();
-        return if paths.is_empty() { Command::Nothing } else { Command::Share(paths) };
-    }
-    match line.trim() {
-        "stop" => Command::Stop,
-        "reload" => Command::Reload,
-        _ => Command::Nothing,
-    }
 }
 
 /// Asks the island to send `paths` (it shows the devices). False when no island answered.
@@ -118,13 +51,21 @@ pub enum Step {
     Nothing,
 }
 
-pub fn plan(wanted: bool, running: bool) -> Step {
+pub fn plan(wanted: bool, running: bool, standalone_running: bool) -> Step {
+    if standalone_running {
+        return if running { Step::Stop } else { Step::Nothing };
+    }
     match (wanted, running) {
         (true, false) => Step::Start,
         (true, true) => Step::Reload,
         (false, true) => Step::Stop,
         (false, false) => Step::Nothing,
     }
+}
+
+/// Whether standalone Islet Next (`islet.exe`) is answering on its own pipe right now.
+pub fn islet_next_running() -> bool {
+    rf_win::single_instance::send_to(rf_islet::pipe::STANDALONE_APP, "ping")
 }
 
 /// `RUSTYFILES_NO_DOCK=1` (automated runs, a test copy) keeps the island away too.
@@ -209,7 +150,11 @@ pub fn sync_process(s: &Settings) {
             running = wait_until_running(started);
         }
     }
-    match plan(s.islet.enabled, running) {
+    let standalone = islet_next_running();
+    if standalone && s.islet.enabled {
+        log::info!("islet: yielding to standalone Islet Next");
+    }
+    match plan(s.islet.enabled, running, standalone) {
         Step::Start => match start_process() {
             Ok(()) => {
                 log::info!("islet: started");
@@ -326,6 +271,13 @@ pub fn start_if_wanted(s: &Settings) {
                     continue;
                 }
                 let _one_at_a_time = BUSY.lock().unwrap_or_else(|p| p.into_inner());
+                if islet_next_running() {
+                    if is_running() {
+                        log::info!("islet: yielding to standalone Islet Next");
+                        tell_to_stop();
+                    }
+                    continue;
+                }
                 let started = TOLD.lock().unwrap_or_else(|p| p.into_inner()).started;
                 if !WANTED.load(std::sync::atomic::Ordering::Relaxed) || is_running() || may_still_be_starting(started, Instant::now()) {
                     continue;
@@ -387,10 +339,23 @@ mod tests {
 
     #[test]
     fn the_switch_decides() {
-        assert_eq!(plan(true, false), Step::Start);
-        assert_eq!(plan(true, true), Step::Reload);
-        assert_eq!(plan(false, true), Step::Stop);
-        assert_eq!(plan(false, false), Step::Nothing);
+        assert_eq!(plan(true, false, false), Step::Start);
+        assert_eq!(plan(true, true, false), Step::Reload);
+        assert_eq!(plan(false, true, false), Step::Stop);
+        assert_eq!(plan(false, false, false), Step::Nothing);
+    }
+
+    #[test]
+    fn standalone_islet_next_causes_rustyfiles_to_yield() {
+        assert_eq!(plan(true, false, true), Step::Nothing);
+        assert_eq!(plan(true, true, true), Step::Stop);
+        assert_eq!(plan(false, true, true), Step::Stop);
+        assert_eq!(plan(false, false, true), Step::Nothing);
+    }
+
+    #[test]
+    fn rustyfiles_resumes_when_standalone_stops() {
+        assert_eq!(plan(true, false, false), Step::Start);
     }
 
     #[test]
