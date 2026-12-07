@@ -1,7 +1,7 @@
 //! Standalone Settings window for Islet Next (`islet.exe --settings` or opened from tray / island).
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_islet::settings::{FPS, HOME_APPS, IsletScreen, MusicColors, RecordArea, SCALES, SPEEDS};
@@ -50,17 +50,31 @@ impl Section {
         }
     }
 
-    fn title(self) -> &'static str {
+    fn nav_label(self) -> &'static str {
         match self {
             Section::General => t!("General"),
-            Section::Island => t!("ISLAND"),
-            Section::Home => t!("HOME TAB"),
-            Section::Music => t!("MUSIC"),
-            Section::Clock => t!("CLOCK AND WEATHER"),
-            Section::Battery => t!("BATTERY AND BLUETOOTH"),
-            Section::Clipboard => t!("CLIPBOARD"),
-            Section::Sharing => t!("FILE SHARING"),
-            Section::Capture => t!("SCREENSHOTS AND RECORDING"),
+            Section::Island => t!("Island"),
+            Section::Home => t!("Home"),
+            Section::Music => t!("Music"),
+            Section::Clock => t!("Clock & Weather"),
+            Section::Battery => t!("Battery & Bluetooth"),
+            Section::Clipboard => t!("Clipboard"),
+            Section::Sharing => t!("File sharing"),
+            Section::Capture => t!("Screenshots & Recording"),
+        }
+    }
+
+    fn subtitle(self) -> &'static str {
+        match self {
+            Section::General => t!("Appearance, language, weather source, and Windows startup."),
+            Section::Island => t!("Size, screen placement, motion speed, and visibility behaviour."),
+            Section::Home => t!("Weather card and app shortcuts inside the expanded Home tab."),
+            Section::Music => t!("Media playback card, live lyrics, and audio beat visualizers."),
+            Section::Clock => t!("Idle clock display, date format, and weather on the pill."),
+            Section::Battery => t!("Bluetooth accessory battery popups and low-battery alerts."),
+            Section::Clipboard => t!("Clipboard history tracking and quick-paste shortcut."),
+            Section::Sharing => t!("Local Wi-Fi file transfers with nearby PCs and phones."),
+            Section::Capture => t!("Screenshots with annotation and screen recording options."),
         }
     }
 }
@@ -75,6 +89,7 @@ fn mutate_settings(cx: &mut App, edit: impl FnOnce(&mut StandaloneSettings)) {
     next.apply_runtime();
     let to_save = next.clone();
     cx.set_global(next);
+    config::apply_component_theme(cx);
     crate::nearby::apply(cx);
     cx.refresh_windows();
     std::thread::spawn(move || {
@@ -96,7 +111,8 @@ pub fn open_weather(cx: &mut App) {
 pub fn open_section(section: Section, cx: &mut App) {
     if let Some(handle) = cx.try_global::<SettingsWindowHandle>().and_then(|h| h.0)
         && handle
-            .update(cx, |view, _, cx| {
+            .update(cx, |view, window, cx| {
+                window.activate_window();
                 if let Ok(v) = view.downcast::<SettingsWin>() {
                     v.update(cx, |this, cx| {
                         this.section = section;
@@ -110,21 +126,20 @@ pub fn open_section(section: Section, cx: &mut App) {
         return;
     }
 
-    let (w, h) = (px(820.), px(620.));
+    let (w, h) = (px(880.), px(640.));
     let bounds = match cx.primary_display().map(|d| d.bounds()) {
         Some(d) => Bounds::new(point(d.origin.x + (d.size.width - w) / 2., d.origin.y + (d.size.height - h) / 2.), size(w, h)),
         None => Bounds::new(point(px(120.), px(100.)), size(w, h)),
     };
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(640.), px(480.))),
+        window_min_size: Some(size(px(680.), px(480.))),
         window_background: theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
         focus: true,
         show: true,
-        titlebar: Some(TitlebarOptions { title: Some(t!("Islet settings").into()), ..Default::default() }),
-        ..Default::default()
+        ..TitleBar::window_options()
     };
-    match gpui_kit::open_window(opts, cx, move |_, cx| cx.new(|_| SettingsWin { section })) {
+    match gpui_kit::open_window(opts, cx, move |_, cx| cx.new(|_| SettingsWin { section, last_dark: None })) {
         Ok((handle, _)) => {
             cx.set_global(SettingsWindowHandle(Some(handle)));
             rf_islet::ui::raise(handle, cx);
@@ -135,13 +150,22 @@ pub fn open_section(section: Section, cx: &mut App) {
 
 struct SettingsWin {
     section: Section,
+    last_dark: Option<bool>,
+}
+
+fn card_fill(p: &WindowPalette) -> Hsla {
+    if p.dark { hsla(0., 0., 1., 0.045) } else { hsla(0., 0., 1., 0.72) }
+}
+
+fn tray_fill(p: &WindowPalette) -> Hsla {
+    if p.dark { hsla(0., 0., 0., 0.25) } else { hsla(0., 0., 0., 0.05) }
 }
 
 fn switch_control(id: &'static str, p: &WindowPalette, on: bool, set: fn(&mut StandaloneSettings, bool)) -> AnyElement {
     let knob = if on { p.accent_text } else { p.text_secondary };
     let track = h_flex()
         .id(id)
-        .w(px(40.))
+        .w(px(38.))
         .h(px(20.))
         .px(px(3.))
         .items_center()
@@ -153,14 +177,14 @@ fn switch_control(id: &'static str, p: &WindowPalette, on: bool, set: fn(&mut St
         .child(div().size(px(12.)).rounded_full().bg(knob))
         .on_click(move |_, _, cx| mutate_settings(cx, |s| set(s, !on)));
     h_flex()
-        .gap_3()
+        .gap_2p5()
         .items_center()
-        .child(div().text_sm().text_color(p.text_secondary).child(if on { t!("On") } else { t!("Off") }))
+        .child(div().text_xs().text_color(p.text_secondary).child(if on { t!("On") } else { t!("Off") }))
         .child(track)
         .into_any_element()
 }
 
-fn chip_button(id: impl Into<ElementId>, p: &WindowPalette, label: impl Into<SharedString>, active: bool, on_click: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
+fn action_button(id: impl Into<ElementId>, p: &WindowPalette, label: impl Into<SharedString>, on_click: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     div()
         .id(id)
         .h(px(30.))
@@ -168,37 +192,66 @@ fn chip_button(id: impl Into<ElementId>, p: &WindowPalette, label: impl Into<Sha
         .flex()
         .items_center()
         .rounded(RADIUS_SM)
+        .bg(p.hover)
         .border_1()
+        .border_color(p.border)
         .text_xs()
+        .text_color(p.text)
         .cursor_pointer()
-        .when(active, |d| d.bg(p.accent).border_color(p.accent).text_color(p.accent_text))
-        .when(!active, |d| d.bg(p.hover).border_color(p.border).text_color(p.text).hover(|s| s.bg(p.pressed)))
+        .hover(|s| s.bg(p.pressed))
         .child(label.into())
         .on_click(move |_, window, cx| on_click(window, cx))
         .into_any_element()
 }
 
-fn choice_chips<T: Copy + PartialEq + 'static>(id_prefix: &'static str, p: &WindowPalette, current: T, options: Vec<(T, String)>, set: fn(&mut StandaloneSettings, T)) -> AnyElement {
-    let mut row = h_flex().flex_wrap().gap_1p5().justify_end();
+fn segmented_control<T: Copy + PartialEq + 'static>(
+    id_prefix: &'static str,
+    p: &WindowPalette,
+    current: T,
+    options: Vec<(T, String)>,
+    set: fn(&mut StandaloneSettings, T),
+) -> AnyElement {
+    let mut tray = h_flex()
+        .flex_wrap()
+        .p(px(3.))
+        .gap(px(2.))
+        .rounded(RADIUS)
+        .bg(tray_fill(p))
+        .border_1()
+        .border_color(p.border);
     for (i, (val, label)) in options.into_iter().enumerate() {
         let active = val == current;
-        row = row.child(chip_button((id_prefix, i), p, label, active, move |_, cx| {
-            mutate_settings(cx, |s| set(s, val));
-        }));
+        tray = tray.child(
+            div()
+                .id((id_prefix, i))
+                .h(px(26.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .rounded(RADIUS_SM)
+                .text_xs()
+                .cursor_pointer()
+                .when(active, |d| d.bg(p.accent).text_color(p.accent_text).font_weight(FontWeight::MEDIUM))
+                .when(!active, |d| d.text_color(p.text_secondary).hover(|s| s.bg(p.hover).text_color(p.text)))
+                .child(label)
+                .on_click(move |_, _, cx| {
+                    mutate_settings(cx, |s| set(s, val));
+                }),
+        );
     }
-    row.into_any_element()
+    tray.into_any_element()
 }
 
 fn card(p: &WindowPalette, icon: L, title: &'static str, desc: Option<String>, control: AnyElement) -> AnyElement {
     v_flex()
         .w_full()
         .rounded(RADIUS)
-        .bg(p.hover)
+        .bg(card_fill(p))
         .border_1()
         .border_color(p.border)
         .child(
             h_flex()
-                .min_h(px(60.))
+                .min_h(px(62.))
                 .px_4()
                 .py_3()
                 .gap_x_4()
@@ -208,16 +261,26 @@ fn card(p: &WindowPalette, icon: L, title: &'static str, desc: Option<String>, c
                 .child(
                     h_flex()
                         .flex_1()
-                        .min_w(px(180.))
-                        .gap_4()
+                        .min_w(px(200.))
+                        .gap_3()
                         .items_center()
-                        .child(Icon::new(icon).size(px(18.)).flex_shrink_0().text_color(p.text))
+                        .child(
+                            div()
+                                .size(px(32.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .flex_shrink_0()
+                                .rounded(RADIUS_SM)
+                                .bg(p.hover)
+                                .child(Icon::new(icon).size(px(16.)).text_color(p.text)),
+                        )
                         .child(
                             v_flex()
                                 .flex_1()
                                 .min_w_0()
                                 .gap_0p5()
-                                .child(div().text_sm().text_color(p.text).child(title))
+                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.text).child(title))
                                 .when_some(desc, |d, text| d.child(div().text_xs().text_color(p.text_secondary).child(text))),
                         ),
                 )
@@ -284,23 +347,38 @@ fn edit_device_name(current: String, window: &mut Window, cx: &mut App) {
 
 impl SettingsWin {
     fn sidebar(&self, p: &WindowPalette, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut col = v_flex().w(px(210.)).h_full().p_3().gap_1().border_r_1().border_color(p.divider);
+        let mut col = v_flex()
+            .w(px(228.))
+            .h_full()
+            .flex_shrink_0()
+            .overflow_hidden()
+            .px_2()
+            .py_2()
+            .gap_1();
         for (i, sec) in Section::ALL.into_iter().enumerate() {
             let active = self.section == sec;
             col = col.child(
                 h_flex()
                     .id(("settings-nav", i))
+                    .relative()
+                    .w_full()
                     .h(px(36.))
                     .px_3()
-                    .gap_3()
+                    .gap_2p5()
                     .items_center()
                     .rounded(RADIUS_SM)
+                    .overflow_hidden()
                     .cursor_pointer()
                     .text_sm()
-                    .when(active, |d| d.bg(p.selection).font_weight(FontWeight::SEMIBOLD).text_color(p.text))
-                    .when(!active, |d| d.text_color(p.text_secondary).hover(|s| s.bg(p.hover)))
-                    .child(Icon::new(sec.icon()).size(px(16.)).flex_shrink_0())
-                    .child(sec.title())
+                    .when(active, |d| {
+                        d.bg(p.selection)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child(div().absolute().left_0().w(px(3.)).h(px(16.)).rounded_full().bg(p.accent))
+                    })
+                    .when(!active, |d| d.text_color(p.text_secondary).hover(|s| s.bg(p.hover).text_color(p.text)))
+                    .child(Icon::new(sec.icon()).size(px(16.)).flex_shrink_0().when(active, |d| d.text_color(p.accent)))
+                    .child(div().flex_1().min_w_0().truncate().whitespace_nowrap().child(sec.nav_label()))
                     .on_click(cx.listener(move |me, _, _, cx| {
                         me.section = sec;
                         cx.notify();
@@ -326,7 +404,7 @@ impl SettingsWin {
                         L::CloudSun,
                         t!("Weather city"),
                         Some(t!("City used when location is off or unavailable.").into()),
-                        chip_button("gen-city", p, city_label, false, move |w, cx| edit_weather_city(city_now.clone(), w, cx)),
+                        action_button("gen-city", p, city_label, move |w, cx| edit_weather_city(city_now.clone(), w, cx)),
                     ),
                     card(
                         p,
@@ -340,7 +418,7 @@ impl SettingsWin {
                         L::Palette,
                         t!("Theme"),
                         None,
-                        choice_chips(
+                        segmented_control(
                             "gen-theme",
                             p,
                             s.theme,
@@ -364,7 +442,7 @@ impl SettingsWin {
                         L::Globe,
                         t!("Language"),
                         None,
-                        choice_chips(
+                        segmented_control(
                             "gen-lang",
                             p,
                             s.lang,
@@ -396,11 +474,11 @@ impl SettingsWin {
                     L::Maximize2,
                     t!("Island size"),
                     Some(t!("How big the island is drawn.").into()),
-                    choice_chips(
+                    segmented_control(
                         "islet-scale",
                         p,
                         s.islet.scale,
-                        SCALES.iter().map(|&v| (v, if v == 85 { format!("{v}% ({})", t!("default")) } else { format!("{v}%") })).collect(),
+                        SCALES.iter().map(|&v| (v, format!("{v}%"))).collect(),
                         |s, v| s.islet.scale = v,
                     ),
                 ),
@@ -409,7 +487,7 @@ impl SettingsWin {
                     L::Monitor,
                     t!("Screen"),
                     Some(t!("Which monitor the island stands on.").into()),
-                    choice_chips(
+                    segmented_control(
                         "islet-screen",
                         p,
                         s.islet.screen,
@@ -425,17 +503,11 @@ impl SettingsWin {
                     L::Zap,
                     t!("Animation speed"),
                     Some(t!("How fast the island grows and shrinks.").into()),
-                    choice_chips(
+                    segmented_control(
                         "islet-speed",
                         p,
                         s.islet.speed,
-                        SPEEDS
-                            .iter()
-                            .map(|&v| {
-                                let x = format!("{}.{}×", v / 10, v % 10);
-                                (v, if v == 14 { format!("{x} ({})", t!("default")) } else { x })
-                            })
-                            .collect(),
+                        SPEEDS.iter().map(|&v| (v, format!("{}.{}×", v / 10, v % 10))).collect(),
                         |s, v| s.islet.speed = v,
                     ),
                 ),
@@ -469,17 +541,17 @@ impl SettingsWin {
                 ),
             ],
             Section::Home => {
-                let mut apps_row = h_flex().flex_wrap().gap_1p5().justify_end().max_w(px(400.));
+                let mut apps_row = h_flex().flex_wrap().gap_1p5().justify_end().max_w(px(360.));
                 for (i, path) in s.islet.home_apps.iter().enumerate() {
                     let name = std::path::Path::new(path).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
                     let gone = path.clone();
-                    apps_row = apps_row.child(chip_button(("home-app-rm", i), p, format!("{name}  ×"), false, move |_, cx| {
+                    apps_row = apps_row.child(action_button(("home-app-rm", i), p, format!("{name}  ×"), move |_, cx| {
                         let gone = gone.clone();
                         mutate_settings(cx, move |s| s.islet.home_apps.retain(|a| *a != gone));
                     }));
                 }
                 if s.islet.home_apps.len() < HOME_APPS {
-                    apps_row = apps_row.child(chip_button("home-app-add", p, t!("Add…"), false, add_app));
+                    apps_row = apps_row.child(action_button("home-app-add", p, t!("Add…"), add_app));
                 }
                 vec![
                     card(
@@ -518,7 +590,7 @@ impl SettingsWin {
                     L::Palette,
                     t!("Effect colours"),
                     Some(t!("The bars, the progress bar and the bubble's ring bounce to the music's beat in these colours.").into()),
-                    choice_chips(
+                    segmented_control(
                         "music-colors",
                         p,
                         s.islet.music_colors,
@@ -614,7 +686,7 @@ impl SettingsWin {
                         L::Monitor,
                         t!("Device name"),
                         Some(t!("Name shown on the local network.").into()),
-                        chip_button("share-name", p, dev_name, false, move |w, cx| edit_device_name(cur_name.clone(), w, cx)),
+                        action_button("share-name", p, dev_name, move |w, cx| edit_device_name(cur_name.clone(), w, cx)),
                     ),
                 ]
             }
@@ -638,7 +710,7 @@ impl SettingsWin {
                     L::Square,
                     t!("What to record"),
                     Some(t!("A region or the whole screen.").into()),
-                    choice_chips(
+                    segmented_control(
                         "cap-area",
                         p,
                         s.islet.record_area,
@@ -654,7 +726,7 @@ impl SettingsWin {
                     L::Gauge,
                     t!("Frame rate"),
                     Some(t!("Frames per second of the video.").into()),
-                    choice_chips(
+                    segmented_control(
                         "cap-fps",
                         p,
                         s.islet.record_fps,
@@ -698,24 +770,80 @@ impl SettingsWin {
 impl Render for SettingsWin {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = WindowPalette::for_window(window);
+        if self.last_dark != Some(p.dark) {
+            self.last_dark = Some(p.dark);
+            let h = rf_islet::ui::hwnd_of(window);
+            if h != 0 {
+                rf_win::window::set_dark_mode(h, p.dark);
+            }
+        }
+        window.set_window_title(t!("Islet settings"));
         let s = cx.try_global::<StandaloneSettings>().cloned().unwrap_or_else(StandaloneSettings::load);
-        h_flex()
+        v_flex()
             .size_full()
             .bg(p.window_bg)
             .text_color(p.text)
-            .child(self.sidebar(&p, cx))
             .child(
-                v_flex()
-                    .id("settings-scroll")
+                TitleBar::new()
+                    .h(theme::TITLEBAR_H)
+                    .bg(p.titlebar_bg)
+                    .border_color(gpui_kit::transparent_black())
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .text_xs()
+                            .text_color(p.text_secondary)
+                            .child(Icon::new(L::PanelTop).size(px(14.)).text_color(p.accent))
+                            .child(div().font_weight(FontWeight::MEDIUM).text_color(p.text).child("Islet Next"))
+                            .child(
+                                div()
+                                    .px(px(6.))
+                                    .py(px(1.))
+                                    .rounded_full()
+                                    .bg(p.hover)
+                                    .text_size(px(10.5))
+                                    .text_color(p.text_tertiary)
+                                    .child(format!("v{}", rf_islet::VERSION)),
+                            ),
+                    ),
+            )
+            .child(
+                h_flex()
                     .flex_1()
-                    .h_full()
-                    .min_w_0()
-                    .bg(p.content_bg)
-                    .overflow_y_scroll()
-                    .p(px(24.))
-                    .gap(px(10.))
-                    .child(div().pb_2().text_lg().font_weight(FontWeight::SEMIBOLD).child(self.section.title()))
-                    .children(self.content(&p, &s)),
+                    .min_h_0()
+                    .w_full()
+                    .child(self.sidebar(&p, cx))
+                    .child(
+                        div()
+                            .id("settings-scroll")
+                            .flex_1()
+                            .h_full()
+                            .min_w_0()
+                            .bg(p.content_bg)
+                            .rounded_tl(px(8.))
+                            .border_t_1()
+                            .border_l_1()
+                            .border_color(p.border)
+                            .overflow_y_scroll()
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .max_w(px(740.))
+                                    .mx_auto()
+                                    .px(px(28.))
+                                    .py(px(24.))
+                                    .gap(px(10.))
+                                    .child(
+                                        v_flex()
+                                            .pb_2()
+                                            .gap_1()
+                                            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(self.section.nav_label()))
+                                            .child(div().text_xs().text_color(p.text_secondary).child(self.section.subtitle())),
+                                    )
+                                    .children(self.content(&p, &s)),
+                            ),
+                    ),
             )
     }
 }

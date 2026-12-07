@@ -106,6 +106,7 @@ fn main() {
             let s = config::StandaloneSettings::load();
             s.apply_runtime();
             cx.set_global(s);
+            config::apply_component_theme(cx);
             cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
             snip::run_standalone(cx);
         });
@@ -164,6 +165,7 @@ fn main() {
         let initial = config::StandaloneSettings::load();
         initial.apply_runtime();
         cx.set_global(initial);
+        config::apply_component_theme(cx);
 
         cx.spawn(async move |cx| {
             while let Some(action) = ui_rx.next().await {

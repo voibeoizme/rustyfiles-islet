@@ -2,6 +2,11 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.13.1 (07/12/2026), trên rustyfiles 1.1.4
+
+- **Sửa lỗi cửa sổ Công cụ bị màn hình trắng trên Islet Next:** khởi tạo theme nền trong suốt cho lớp `gpui_component` (`Theme::background = transparent`) và bọc cửa sổ Công cụ độc lập trong khung Mica + thanh tiêu đề Windows 11, giúp hiển thị đầy đủ chữ, danh sách bên trái và thẻ công cụ trên nền tối/sáng.
+- **Thiết kế lại cửa sổ Cài đặt của Islet Next:** dùng thanh tiêu đề Mica liền mạch theo chuẩn Windows 11, đồng bộ dark mode viền cửa sổ, sửa lỗi tràn chữ ở thanh bên, rút gọn tên mục rõ ràng, thẻ cài đặt nổi gọn và nhóm các nút lựa chọn thành thanh segmented control đồng bộ.
+
 ## Islet 0.13.0 (07/12/2026), trên rustyfiles 1.1.4
 
 - **Ra mắt Islet Next (`islet.exe`):** phiên bản đảo độc lập dành cho máy không muốn cài hoặc dùng Rustyfiles, tách lõi dùng chung (`rf-islet`) để cả hai bản chạy song song và dùng chung toàn bộ tính năng đảo.

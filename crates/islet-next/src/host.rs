@@ -59,6 +59,7 @@ impl Host for StandaloneHost {
         let loaded = self.reloaded.lock().ok().and_then(|mut s| s.take()).unwrap_or_else(StandaloneSettings::load);
         loaded.apply_runtime();
         cx.set_global(loaded);
+        crate::config::apply_component_theme(cx);
         crate::nearby::apply(cx);
         cx.refresh_windows();
     }

@@ -234,6 +234,27 @@ pub fn cleartype_material(wanted: WindowBackgroundAppearance) -> WindowBackgroun
     }
 }
 
+/// Initializes and syncs `gpui_component::Theme` (transparent root background for Mica, selection color, and Windows 11 font).
+pub fn apply_component_theme(cx: &mut gpui_kit::App) {
+    use gpui_kit::component::theme::{Theme, ThemeMode as GpuiThemeMode};
+    let pref = cx.try_global::<StandaloneSettings>().map(|s| s.theme).unwrap_or(ThemeMode::System);
+    match pref {
+        ThemeMode::Light => Theme::change(GpuiThemeMode::Light, None, cx),
+        ThemeMode::Dark => Theme::change(GpuiThemeMode::Dark, None, cx),
+        ThemeMode::System => Theme::sync_system_appearance(None, cx),
+    }
+    // Keep the component root clear so the Mica backdrop shows through cleanly instead of a white layer.
+    Theme::update(cx, |t| t.background = gpui_kit::transparent_black());
+    Theme::update(cx, |t| {
+        let dark = t.mode.is_dark();
+        let p = if dark { WindowPalette::dark() } else { WindowPalette::light() };
+        t.selection = p.accent.opacity(if dark { 0.45 } else { 0.32 });
+    });
+    if std::path::Path::new(r"C:\Windows\Fonts\SegUIVar.ttf").exists() {
+        Theme::update(cx, |t| t.font_family = "Segoe UI Variable Text".into());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

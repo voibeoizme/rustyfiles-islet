@@ -780,8 +780,8 @@ impl ToolsWindow {
                 .text_size(px(13.))
                 .when(on, |d| d.bg(p.selection).text_color(p.text))
                 .when(!on, |d| d.text_color(p.text_secondary).hover(|s| s.bg(p.hover)))
-                .child(Icon::new(icon).size(px(15.)))
-                .child(label)
+                .child(Icon::new(icon).size(px(15.)).flex_shrink_0())
+                .child(div().flex_1().min_w_0().truncate().child(label))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |w, _, _, cx| {
@@ -1331,10 +1331,79 @@ impl Render for ToolsWindow {
     }
 }
 
+struct StandaloneToolsHandle(Option<AnyWindowHandle>);
+impl Global for StandaloneToolsHandle {}
+
+struct StandaloneToolsWin {
+    inner: Entity<ToolsWindow>,
+    last_dark: Option<bool>,
+}
+
+impl Render for StandaloneToolsWin {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::for_window(window);
+        if self.last_dark != Some(p.dark) {
+            self.last_dark = Some(p.dark);
+            let h = crate::ui::hwnd_of(window);
+            if h != 0 {
+                rf_win::window::set_dark_mode(h, p.dark);
+            }
+        }
+        window.set_window_title(t!("Tools"));
+        v_flex()
+            .size_full()
+            .bg(p.window_bg)
+            .text_color(p.text)
+            .child(
+                gpui_kit::component::TitleBar::new()
+                    .h(theme::TITLEBAR_H)
+                    .bg(p.titlebar_bg)
+                    .border_color(gpui_kit::transparent_black())
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .text_xs()
+                            .text_color(p.text_secondary)
+                            .child(Icon::new(L::Wrench).size(px(14.)).text_color(p.accent))
+                            .child(t!("Tools")),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .bg(p.content_bg)
+                    .rounded_tl(px(8.))
+                    .border_t_1()
+                    .border_l_1()
+                    .border_color(p.border)
+                    .child(self.inner.clone()),
+            )
+    }
+}
+
 /// Opens the office tools in a standalone window (used by Islet Next).
 pub fn open_standalone(tool: Option<Tool>, files: Vec<PathBuf>, cx: &mut App) -> Option<AnyWindowHandle> {
     request(tool, files);
-    let (w, h) = (px(920.), px(640.));
+    if let Some(handle) = cx.try_global::<StandaloneToolsHandle>().and_then(|h| h.0)
+        && handle
+            .update(cx, |root, window, cx| {
+                window.activate_window();
+                if let Ok(win) = root.downcast::<StandaloneToolsWin>() {
+                    win.update(cx, |me, cx| {
+                        me.inner.update(cx, |_, cx| cx.notify());
+                        cx.notify();
+                    });
+                }
+            })
+            .is_ok()
+    {
+        crate::ui::raise(handle, cx);
+        return Some(handle);
+    }
+    let (w, h) = (px(940.), px(660.));
     let bounds = match cx.primary_display().map(|d| d.bounds()) {
         Some(d) => Bounds::new(point(d.origin.x + (d.size.width - w) / 2., d.origin.y + (d.size.height - h) / 2.), size(w, h)),
         None => Bounds::new(point(px(100.), px(100.)), size(w, h)),
@@ -1345,11 +1414,14 @@ pub fn open_standalone(tool: Option<Tool>, files: Vec<PathBuf>, cx: &mut App) ->
         window_background: theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
         focus: true,
         show: true,
-        titlebar: Some(TitlebarOptions { title: Some(t!("Tools").into()), ..Default::default() }),
-        ..Default::default()
+        ..gpui_kit::component::TitleBar::window_options()
     };
-    match gpui_kit::open_window(opts, cx, |_, cx| cx.new(ToolsWindow::page)) {
+    match gpui_kit::open_window(opts, cx, |_, cx| {
+        let inner = cx.new(ToolsWindow::page);
+        cx.new(|_| StandaloneToolsWin { inner, last_dark: None })
+    }) {
         Ok((handle, _)) => {
+            cx.set_global(StandaloneToolsHandle(Some(handle)));
             crate::ui::raise(handle, cx);
             Some(handle)
         }

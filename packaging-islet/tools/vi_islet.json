@@ -442,5 +442,19 @@
  "Transfer interrupted.": "Truyền file bị gián đoạn.",
  "Region": "Vùng chọn",
  "Window": "Cửa sổ",
- "Full screen": "Toàn màn hình"
+ "Full screen": "Toàn màn hình",
+ "Island": "Đảo động",
+ "Clock & Weather": "Đồng hồ & Thời tiết",
+ "Battery & Bluetooth": "Pin & Bluetooth",
+ "File sharing": "Chia sẻ file",
+ "Screenshots & Recording": "Chụp & Quay màn hình",
+ "Appearance, language, weather source, and Windows startup.": "Giao diện, ngôn ngữ, nguồn thời tiết và khởi động cùng Windows.",
+ "Size, screen placement, motion speed, and visibility behaviour.": "Kích thước, màn hình hiển thị, tốc độ chuyển động và hành vi tự ẩn.",
+ "Weather card and app shortcuts inside the expanded Home tab.": "Thẻ thời tiết và lối tắt ứng dụng trong tab Trang chủ.",
+ "Media playback card, live lyrics, and audio beat visualizers.": "Thẻ phát nhạc, lời bài hát đồng bộ và hiệu ứng theo nhịp.",
+ "Idle clock display, date format, and weather on the pill.": "Hiển thị đồng hồ khi rảnh, định dạng ngày và thời tiết trên đảo.",
+ "Bluetooth accessory battery popups and low-battery alerts.": "Thông báo pin thiết bị Bluetooth và cảnh báo pin yếu.",
+ "Clipboard history tracking and quick-paste shortcut.": "Lưu lịch sử clipboard và phím tắt Dán nhanh.",
+ "Local Wi-Fi file transfers with nearby PCs and phones.": "Gửi và nhận file qua Wi-Fi với máy tính và điện thoại gần đây.",
+ "Screenshots with annotation and screen recording options.": "Chụp ảnh kèm chú thích và tuỳ chọn quay màn hình."
 }
