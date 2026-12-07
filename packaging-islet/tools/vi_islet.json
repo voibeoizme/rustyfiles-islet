@@ -65,7 +65,7 @@
  "Clipboard history": "Lịch sử clipboard",
  "Text, pictures and files you copy, kept in memory only. Password managers are left out.": "Văn bản, ảnh và file bạn copy, chỉ giữ trong bộ nhớ. Bỏ qua trình quản lý mật khẩu.",
  "Quick paste": "Dán nhanh",
- "Hold the middle button (or Ctrl + left click) half a second to paste a pinned or just-copied text.": "Giữ nút giữa (hoặc Ctrl + chuột trái) nửa giây để dán văn bản đã ghim hoặc vừa copy.",
+ "Hold the middle button (or Ctrl + left click in a text box) half a second to paste a pinned or just-copied text.": "Giữ nút giữa (hoặc Ctrl + chuột trái trong ô nhập chữ) nửa giây để dán văn bản đã ghim hoặc vừa copy.",
  "Receive files on the network": "Nhận file trong mạng",
  "Other computers and phones on the same Wi-Fi can send you files. You choose to take each one.": "Máy tính và điện thoại khác cùng Wi‑Fi có thể gửi file cho bạn. Bạn chọn nhận từng file.",
  "Screenshot": "Chụp màn hình",

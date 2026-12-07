@@ -2,6 +2,10 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.12.3 (07/12/2026), trên rustyfiles 1.1.2
+
+- **Sửa lỗi giữ Ctrl chọn nhiều file lại tự bung thẻ Dán nhanh và nuốt cú bấm:** trước đây mỗi cú bấm nhanh có thể để sót hẹn giờ cũ của Dán nhanh khiến cú bấm tiếp theo bị nhận nhầm là đang giữ chuột. Ngoài ra, cử chỉ `Ctrl + chuột trái` của Dán nhanh giờ chỉ kích hoạt khi con trỏ nằm trên ô nhập chữ (vạch dọc), không còn can thiệp khi chọn nhiều file; giữ chuột giữa nửa giây vẫn dùng được ở mọi nơi.
+
 ## Islet 0.12.2 (06/12/2026), trên rustyfiles 1.1.2
 
 - **Sửa lỗi thả file lên đảo rồi bấm công cụ lại hiện "không khả dụng"** khi Rustyfiles đang mở: trang Công cụ giờ mở đúng công cụ đã chọn với sẵn file đó. Trước đây đường dẫn file bị gửi sang cửa sổ Rustyfiles như một thư mục cần mở, còn trang Công cụ mở ra trống.

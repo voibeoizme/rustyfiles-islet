@@ -289,7 +289,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             Clipboard,
             L::MousePointerClick,
             t!("Quick paste"),
-            t!("Hold the middle button (or Ctrl + left click) half a second to paste a pinned or just-copied text."),
+            t!("Hold the middle button (or Ctrl + left click in a text box) half a second to paste a pinned or just-copied text."),
             Switch(|s| s.islet.quick_paste, |s, v| s.islet.quick_paste = v),
         ),
         e(

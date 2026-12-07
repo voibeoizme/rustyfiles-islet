@@ -1,5 +1,5 @@
-//! Islet's quick paste (rustyfiles' island): hold the middle mouse button, or Ctrl + the left one, half a second over another program's
-//! window, and the island lists the pinned and recent texts to paste there. A low-level mouse hook on a thread of its own follows the
+//! Islet's quick paste (rustyfiles' island): hold the middle mouse button anywhere, or Ctrl + the left one over a text cursor
+//! (`I-beam`), half a second over another program's window, and the island lists the pinned and recent texts to paste there. A low-level mouse hook on a thread of its own follows the
 //! press ([`Gesture`], pure and tested): the press is held back while it may become the gesture and given back to the program
 //! (`SendInput`) when it does not (the button let go early, or the pointer moved); a press that became the gesture never reaches the
 //! program. Windows of this process and, from a program that is not elevated, those of elevated programs are left alone (Windows
@@ -45,16 +45,24 @@ pub enum Replay {
     Click,
 }
 
-/// One step of the gesture: whether the hook swallows the event, what to give back, and whether to start the hold's timer.
+/// What the hook should do with the hold timer on this step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Timer {
+    Keep,
+    Start(u64),
+    Cancel,
+}
+
+/// One step of the gesture: whether the hook swallows the event, what to give back, and how to update the hold timer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Step {
     pub swallow: bool,
     pub replay: Replay,
-    pub wait: bool,
+    pub timer: Timer,
 }
 
 impl Step {
-    const PASS: Step = Step { swallow: false, replay: Replay::None, wait: false };
+    const PASS: Step = Step { swallow: false, replay: Replay::None, timer: Timer::Keep };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -70,14 +78,15 @@ enum State {
 pub struct Gesture {
     state: State,
     button: Option<Button>,
+    hold_id: u64,
     x: i32,
     y: i32,
 }
 
 impl Gesture {
-    /// A press that may start it: the middle button, or any with Ctrl held.
-    pub fn is_candidate(button: Button, ctrl: bool) -> bool {
-        button == Button::Middle || ctrl
+    /// A press that may start it: the middle button anywhere, or Ctrl + left over a text cursor.
+    pub fn is_candidate(button: Button, ctrl: bool, text_cursor: bool) -> bool {
+        button == Button::Middle || (ctrl && text_cursor)
     }
 
     pub fn button(&self) -> Option<Button> {
@@ -88,19 +97,23 @@ impl Gesture {
         if self.state == State::Holding {
             // another button while holding: the held press goes back and this one passes
             self.state = State::Idle;
-            return Step { swallow: false, replay: Replay::Down, wait: false };
+            return Step { swallow: false, replay: Replay::Down, timer: Timer::Cancel };
         }
         if self.state == State::Fired || !eligible {
             return Step::PASS;
         }
-        *self = Gesture { state: State::Holding, button: Some(button), x, y };
-        Step { swallow: true, replay: Replay::None, wait: true }
+        self.hold_id = self.hold_id.wrapping_add(1);
+        self.state = State::Holding;
+        self.button = Some(button);
+        self.x = x;
+        self.y = y;
+        Step { swallow: true, replay: Replay::None, timer: Timer::Start(self.hold_id) }
     }
 
     pub fn moved(&mut self, x: i32, y: i32) -> Step {
         if self.state == State::Holding && ((x - self.x).abs() > SLACK || (y - self.y).abs() > SLACK) {
             self.state = State::Idle;
-            return Step { swallow: false, replay: Replay::Down, wait: false };
+            return Step { swallow: false, replay: Replay::Down, timer: Timer::Cancel };
         }
         Step::PASS
     }
@@ -111,12 +124,12 @@ impl Gesture {
         }
         let replay = if self.state == State::Holding { Replay::Click } else { Replay::None };
         self.state = State::Idle;
-        Step { swallow: true, replay, wait: false }
+        Step { swallow: true, replay, timer: Timer::Cancel }
     }
 
-    /// The hold's time is up: it fires when the press is still held.
-    pub fn elapsed(&mut self) -> bool {
-        if self.state != State::Holding {
+    /// The hold's time is up: it fires when the press is still held for the matching `hold_id`.
+    pub fn elapsed(&mut self, hold_id: u64) -> bool {
+        if self.state != State::Holding || hold_id != self.hold_id {
             return false;
         }
         self.state = State::Fired;
@@ -133,15 +146,24 @@ pub enum Event {
     Pressed { x: i32, y: i32 },
 }
 
-const TIMER_ID: usize = 0x15E7;
 const MSG_REPLAY: u32 = WM_APP + 7;
 
 struct HookState {
     gesture: Gesture,
     tx: std::sync::mpsc::Sender<Event>,
     thread: u32,
-    timer: usize,
+    timer: Option<(usize, u64)>,
     elevated: bool,
+}
+
+impl HookState {
+    fn cancel_timer(&mut self) {
+        if let Some((id, _)) = self.timer.take() {
+            unsafe {
+                let _ = KillTimer(None, id);
+            }
+        }
+    }
 }
 
 thread_local! {
@@ -168,8 +190,14 @@ fn handle(st: &mut HookState, msg: u32, info: &MSLLHOOKSTRUCT) -> bool {
         WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
             let button = if msg == WM_MBUTTONDOWN { Button::Middle } else { Button::Left };
             let _ = st.tx.send(Event::Pressed { x, y });
-            let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000 != 0;
-            let eligible = Gesture::is_candidate(button, ctrl) && eligible_at(x, y, st.elevated);
+            let candidate = match button {
+                Button::Middle => true,
+                Button::Left => {
+                    let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000 != 0;
+                    Gesture::is_candidate(button, ctrl, ctrl && is_text_cursor())
+                }
+            };
+            let eligible = candidate && eligible_at(x, y, st.elevated);
             st.gesture.down(button, eligible, x, y)
         }
         WM_LBUTTONUP => st.gesture.up(Button::Left),
@@ -177,8 +205,16 @@ fn handle(st: &mut HookState, msg: u32, info: &MSLLHOOKSTRUCT) -> bool {
         WM_MOUSEMOVE => st.gesture.moved(x, y),
         _ => return false,
     };
-    if step.wait {
-        st.timer = unsafe { SetTimer(None, TIMER_ID, HOLD_MS, None) };
+    match step.timer {
+        Timer::Keep => {}
+        Timer::Cancel => st.cancel_timer(),
+        Timer::Start(hold_id) => {
+            st.cancel_timer();
+            let id = unsafe { SetTimer(None, 0, HOLD_MS, None) };
+            if id != 0 {
+                st.timer = Some((id, hold_id));
+            }
+        }
     }
     if step.replay != Replay::None {
         // (sent from the thread's loop, after the hook has returned: input sent from inside a hook is not seen in order)
@@ -266,7 +302,7 @@ pub fn start(on_event: impl Fn(Event) + Send + 'static) -> Option<Hook> {
             unsafe {
                 let _ = PeekMessageW(&mut probe, None, 0, 0, PM_NOREMOVE);
             }
-            STATE.with(|s| *s.borrow_mut() = Some(HookState { gesture: Gesture::default(), tx, thread, timer: 0, elevated: self_elevated() }));
+            STATE.with(|s| *s.borrow_mut() = Some(HookState { gesture: Gesture::default(), tx, thread, timer: None, elevated: self_elevated() }));
             let hook: Option<HHOOK> = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), None, 0) }.ok();
             let _ = ready_tx.send(hook.map(|_| thread));
             if hook.is_none() {
@@ -275,16 +311,22 @@ pub fn start(on_event: impl Fn(Event) + Send + 'static) -> Option<Hook> {
             let mut msg = MSG::default();
             while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
                 if msg.message == WM_TIMER && msg.hwnd.is_invalid() {
+                    let fired_id = msg.wParam.0;
+                    // Win32 thread timers are periodic: always kill the timer that fired so no orphaned timer can linger.
+                    unsafe {
+                        let _ = KillTimer(None, fired_id);
+                    }
                     STATE.with(|s| {
                         if let Some(st) = s.borrow_mut().as_mut() {
-                            unsafe {
-                                let _ = KillTimer(None, st.timer);
-                            }
-                            st.timer = 0;
-                            if st.gesture.elapsed() {
-                                let mut p = POINT::default();
-                                let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) };
-                                let _ = st.tx.send(Event::Fired { x: p.x, y: p.y, text_cursor: is_text_cursor() });
+                            if let Some((active_id, hold_id)) = st.timer {
+                                if active_id == fired_id {
+                                    st.timer = None;
+                                    if st.gesture.elapsed(hold_id) {
+                                        let mut p = POINT::default();
+                                        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) };
+                                        let _ = st.tx.send(Event::Fired { x: p.x, y: p.y, text_cursor: is_text_cursor() });
+                                    }
+                                }
                             }
                         }
                     });
@@ -304,7 +346,11 @@ pub fn start(on_event: impl Fn(Event) + Send + 'static) -> Option<Hook> {
                     let _ = UnhookWindowsHookEx(h);
                 }
             }
-            STATE.with(|s| s.borrow_mut().take());
+            STATE.with(|s| {
+                if let Some(mut st) = s.borrow_mut().take() {
+                    st.cancel_timer();
+                }
+            });
         })
         .ok()?;
     let thread = ready_rx.recv_timeout(Duration::from_secs(3)).ok().flatten()?;
@@ -368,30 +414,70 @@ mod tests {
     #[test]
     fn a_held_middle_press_fires_and_never_reaches_the_program() {
         let mut g = Gesture::default();
-        assert_eq!(g.down(Button::Middle, true, 100, 100), Step { swallow: true, replay: Replay::None, wait: true });
+        let step = g.down(Button::Middle, true, 100, 100);
+        let Timer::Start(t1) = step.timer else { panic!("expected Timer::Start") };
+        assert_eq!(step, Step { swallow: true, replay: Replay::None, timer: Timer::Start(t1) });
         assert_eq!(g.moved(103, 98), Step::PASS);
-        assert!(g.elapsed());
-        assert_eq!(g.up(Button::Middle), Step { swallow: true, replay: Replay::None, wait: false });
+        assert!(g.elapsed(t1));
+        assert_eq!(g.up(Button::Middle), Step { swallow: true, replay: Replay::None, timer: Timer::Cancel });
     }
 
     #[test]
     fn a_short_press_is_given_back_as_a_click_and_a_drag_as_a_press() {
         let mut g = Gesture::default();
-        g.down(Button::Middle, true, 0, 0);
-        assert_eq!(g.up(Button::Middle).replay, Replay::Click);
-        assert!(!g.elapsed());
-        g.down(Button::Left, true, 0, 0);
-        assert_eq!(g.moved(20, 0).replay, Replay::Down);
+        let Timer::Start(t1) = g.down(Button::Middle, true, 0, 0).timer else { panic!("expected Timer::Start") };
+        assert_eq!(g.up(Button::Middle), Step { swallow: true, replay: Replay::Click, timer: Timer::Cancel });
+        assert!(!g.elapsed(t1));
+        let Timer::Start(t2) = g.down(Button::Left, true, 0, 0).timer else { panic!("expected Timer::Start") };
+        assert_eq!(g.moved(20, 0), Step { swallow: false, replay: Replay::Down, timer: Timer::Cancel });
+        assert!(!g.elapsed(t2));
         assert_eq!(g.up(Button::Left), Step::PASS);
     }
 
     #[test]
     fn only_candidates_on_other_windows_start_it() {
-        assert!(Gesture::is_candidate(Button::Middle, false));
-        assert!(Gesture::is_candidate(Button::Left, true));
-        assert!(!Gesture::is_candidate(Button::Left, false));
+        assert!(Gesture::is_candidate(Button::Middle, false, false));
+        assert!(Gesture::is_candidate(Button::Left, true, true));
+        assert!(!Gesture::is_candidate(Button::Left, false, true));
         let mut g = Gesture::default();
         assert_eq!(g.down(Button::Middle, false, 0, 0), Step::PASS);
-        assert!(!g.elapsed());
+        assert!(!g.elapsed(1));
+    }
+
+    #[test]
+    fn ctrl_left_requires_text_cursor_while_middle_works_anywhere() {
+        assert!(!Gesture::is_candidate(Button::Left, true, false));
+        assert!(Gesture::is_candidate(Button::Left, true, true));
+        assert!(!Gesture::is_candidate(Button::Left, false, true));
+        assert!(Gesture::is_candidate(Button::Middle, false, false));
+    }
+
+    #[test]
+    fn rapid_clicks_cancel_timer_and_ignore_stale_timer() {
+        let mut g = Gesture::default();
+        let Timer::Start(t1) = g.down(Button::Left, true, 10, 10).timer else { panic!("expected Timer::Start") };
+        assert_eq!(g.up(Button::Left), Step { swallow: true, replay: Replay::Click, timer: Timer::Cancel });
+        let Timer::Start(t2) = g.down(Button::Left, true, 10, 10).timer else { panic!("expected Timer::Start") };
+        assert_ne!(t1, t2);
+        assert!(!g.elapsed(t1));
+        assert_eq!(g.up(Button::Left), Step { swallow: true, replay: Replay::Click, timer: Timer::Cancel });
+
+        let Timer::Start(t3) = g.down(Button::Left, true, 10, 10).timer else { panic!("expected Timer::Start") };
+        assert!(!g.elapsed(t1));
+        assert!(!g.elapsed(t2));
+        assert!(g.elapsed(t3));
+        assert_eq!(g.up(Button::Left), Step { swallow: true, replay: Replay::None, timer: Timer::Cancel });
+    }
+
+    #[test]
+    fn drag_and_second_button_cancel_timer() {
+        let mut g = Gesture::default();
+        let Timer::Start(t1) = g.down(Button::Left, true, 50, 50).timer else { panic!("expected Timer::Start") };
+        assert_eq!(g.moved(50 + SLACK + 1, 50), Step { swallow: false, replay: Replay::Down, timer: Timer::Cancel });
+        assert!(!g.elapsed(t1));
+
+        let Timer::Start(t2) = g.down(Button::Middle, true, 50, 50).timer else { panic!("expected Timer::Start") };
+        assert_eq!(g.down(Button::Left, false, 50, 50), Step { swallow: false, replay: Replay::Down, timer: Timer::Cancel });
+        assert!(!g.elapsed(t2));
     }
 }
