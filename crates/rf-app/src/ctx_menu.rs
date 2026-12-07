@@ -141,7 +141,7 @@ impl FolderView {
         };
         if shift || cx.global::<crate::settings::Settings>().menu.always_classic {
             // power users: the full classic Explorer menu (extended verbs); or always, by the setting
-            self.show_native_menu(background, cx);
+            self.show_native_menu(background, window, cx);
             return;
         }
         let items = if background { Vec::new() } else { self.selection_paths() };
@@ -522,11 +522,18 @@ impl FolderView {
         // type-specific actions (Files: rotate, set as background, install font, run as administrator)
         let type_from = v.len();
         if !items.is_empty() && items.iter().all(|p| rf_win::rotate::can_rotate(p) && crate::archive_view::split(p).is_none()) {
-            // one row, two halves: left and right
-            v.push(Item::Pair {
-                left: crate::fluent_menu::Half::new(t!("Sola döndür"), L::RotateCcwSquare, act(me, |v, w, cx| v.rotate_selection(false, w, cx))),
-                right: crate::fluent_menu::Half::new(t!("Sağa döndür"), L::RotateCwSquare, act(me, |v, w, cx| v.rotate_selection(true, w, cx))),
-            });
+            // one row, two halves: left and right; two rows when the two names are too long to share one (issue 1145: in Polish
+            // "Obróć w lewo" stood cut off beside "Obróć w prawo")
+            let (left, right) = (t!("Sola döndür"), t!("Sağa döndür"));
+            if pair_fits(left, right) {
+                v.push(Item::Pair {
+                    left: crate::fluent_menu::Half::new(left, L::RotateCcwSquare, act(me, |v, w, cx| v.rotate_selection(false, w, cx))),
+                    right: crate::fluent_menu::Half::new(right, L::RotateCwSquare, act(me, |v, w, cx| v.rotate_selection(true, w, cx))),
+                });
+            } else {
+                v.push(Item::action(left, icon(L::RotateCcwSquare), act(me, |v, w, cx| v.rotate_selection(false, w, cx))));
+                v.push(Item::action(right, icon(L::RotateCwSquare), act(me, |v, w, cx| v.rotate_selection(true, w, cx))));
+            }
         }
         if items.len() == 1 {
             let p = items[0].clone();
@@ -634,8 +641,18 @@ impl FolderView {
         // pictures: into another format, next to the originals (the converter; nothing for a selection that is not all pictures)
         if mp.convert && !in_archive {
             let targets = convert_targets(items);
+            let archive_targets = archive_convert_targets(items);
             if !targets.is_empty() {
                 v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), convert_menu(items, &targets)));
+            } else if !archive_targets.is_empty() {
+                // archives: into another archive format, each beside itself (the converter's step 1e)
+                v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), archive_convert_menu(items, &archive_targets)));
+            } else {
+                // text files: plain text, Markdown and HTML into one another
+                let text_targets = text_convert_targets(items);
+                if !text_targets.is_empty() {
+                    v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), text_convert_menu(items, &text_targets)));
+                }
             }
         }
         // a .torrent file, with HyperDownload installed: downloaded next to it
@@ -763,7 +780,7 @@ impl FolderView {
         let mp = cx.global::<crate::settings::Settings>().menu.clone();
         let mut v: Vec<Item> = Vec::new();
         v.push(Item::sub(t!("Sayfa düzeni"), icon(L::LayoutGrid), layout_items(me, mode, self.grid_style, cx)));
-        v.push(Item::sub(t!("Sırala"), icon(L::ArrowUpDown), sort_items(me, sort, self.sort_offers(cx))));
+        v.push(Item::sub(t!("Sırala"), icon(L::ArrowUpDown), sort_items(me, sort, self.sort_offers(cx), self.property_sort_items(me, cx))));
         let mut group_menu = group_items(me, group);
         group_menu.extend(self.property_group_items(me, cx));
         v.push(Item::sub(t!("Gruplandır"), icon(L::ListTree), group_menu));
@@ -902,14 +919,15 @@ fn layout_items(me: &Me, mode: ViewMode, style: crate::folder_view::GridStyle, c
     ]
 }
 
-fn sort_items(me: &Me, sort: rf_core::SortSpec, offers: crate::folder_view::sort_ext::SortOffers) -> Vec<Item> {
+fn sort_items(me: &Me, sort: rf_core::SortSpec, offers: crate::folder_view::sort_ext::SortOffers, props: (Vec<Item>, bool)) -> Vec<Item> {
+    let (prop_items, by_prop) = props;
     let by = |label: &str, k: SortKey| {
         Item::action(label.to_string(), MenuIcon::None, act(me, move |v, _, cx| {
             let mut s = v.sort;
             s.key = k;
             v.set_sort_spec(s, cx)
         }))
-        .checked(sort.key == k)
+        .checked(sort.key == k && !by_prop)
     };
     let dir_item = |label: &str, d: SortDir| {
         Item::action(label.to_string(), MenuIcon::None, act(me, move |v, _, cx| {
@@ -936,6 +954,8 @@ fn sort_items(me: &Me, sort: rf_core::SortSpec, offers: crate::folder_view::sort
     if offers.sync {
         v.push(by(t!("Eşitleme durumu"), SortKey::Sync));
     }
+    // properties (Date taken, the folder's property columns): in every layout, not only from a Details column's header
+    v.extend(prop_items);
     v.push(Item::Separator);
     v.push(dir_item(t!("Artan"), SortDir::Asc));
     v.push(dir_item(t!("Azalan"), SortDir::Desc));
@@ -1105,7 +1125,7 @@ impl FolderView {
                 // Files' layout: Sort ▸ / Group ▸, then the folder/file order; these apply to
                 // this folder only (each folder remembers its own) unless "sync" is on
                 let mut v = vec![
-                    Item::sub(t!("Sırala"), icon(L::ArrowUpDown), sort_items(&me, self.sort, self.sort_offers(cx))),
+                    Item::sub(t!("Sırala"), icon(L::ArrowUpDown), sort_items(&me, self.sort, self.sort_offers(cx), self.property_sort_items(&me, cx))),
                     Item::sub(t!("Gruplandır"), icon(L::ListTree), {
                         // (the chosen property columns follow the fixed keys; none chosen: nothing is added)
                         let mut g = group_items(&me, self.group);
@@ -1186,6 +1206,8 @@ fn select_items(me: &Me, has_selection: bool, cx: &App) -> Vec<Item> {
         Item::action(t!("Tümünü seç"), icon(L::SquareCheck), act(me, |v, _, cx| v.select_all_items(cx))).hint(crate::keymap_editor::menu_keys("Ctrl+A", cx)),
         Item::action(t!("Hiçbirini seçme"), icon(L::Square), act(me, |v, _, cx| v.select_no_items(cx))).enabled(has_selection),
         Item::action(t!("Seçimi tersine çevir"), icon(L::ArrowLeftRight), act(me, |v, _, cx| v.invert_selected_items(cx))),
+        // (discussion 906)
+        Item::action(t!("Aynı türdekileri seç"), icon(L::Files), act(me, |v, _, cx| v.select_same_type(cx))).enabled(has_selection),
     ]
 }
 
@@ -1231,6 +1253,50 @@ fn convert_targets(items: &[PathBuf]) -> Vec<rf_convert::PictureFormat> {
     rf_convert::picture_targets(exts.iter().map(String::as_str))
 }
 
+/// The archive formats a selection of archives can be turned into: zip, 7z and tar.zst, less the one every item already is. Empty
+/// when an item is no archive rustyfiles reads (told by the name, as for pictures).
+fn archive_convert_targets(items: &[PathBuf]) -> Vec<rf_archive::Format> {
+    use rf_archive::Format;
+    if items.is_empty() || !items.iter().all(|p| crate::archive_view::is_browsable(p)) {
+        return Vec::new();
+    }
+    let is = |p: &PathBuf, f: Format| p.to_string_lossy().to_lowercase().ends_with(&format!(".{}", f.extension()));
+    [Format::Zip, Format::SevenZ, Format::TarZst].into_iter().filter(|&f| !items.iter().all(|p| is(p, f))).collect()
+}
+
+/// The text formats the selection `items` can be turned into (`rf_convert::text_targets`); empty when one of them is no text file
+/// of those formats.
+fn text_convert_targets(items: &[PathBuf]) -> Vec<rf_convert::TextFormat> {
+    let exts: Vec<String> = items.iter().map(|p| rf_convert::ext_of(p)).collect();
+    rf_convert::text_targets(exts.iter().map(String::as_str))
+}
+
+fn text_convert_menu(items: &[PathBuf], targets: &[rf_convert::TextFormat]) -> Vec<Item> {
+    targets
+        .iter()
+        .map(|&format| {
+            let items = items.to_vec();
+            Item::action(format.label().to_string(), icon(L::FileText), move |_, cx| crate::status_center::convert_texts(cx, items.clone(), format))
+        })
+        .collect()
+}
+
+fn archive_convert_menu(items: &[PathBuf], targets: &[rf_archive::Format]) -> Vec<Item> {
+    targets
+        .iter()
+        .map(|&format| {
+            let items = items.to_vec();
+            let label = match format {
+                rf_archive::Format::Zip => "ZIP".to_string(),
+                other => other.extension().to_string(),
+            };
+            Item::action(label, icon(L::FileArchive), move |_, cx| {
+                crate::status_center::convert_archives(cx, items.clone(), format)
+            })
+        })
+        .collect()
+}
+
 /// The "Dönüştür" submenu: one row a target format. A click converts every selected picture, next to its original, as the
 /// options last chosen say; a click with Shift held asks for the options first (quality, size). The last row says so.
 fn convert_menu(items: &[PathBuf], targets: &[rf_convert::PictureFormat]) -> Vec<Item> {
@@ -1268,7 +1334,19 @@ fn convert_options(quality: usize, side: usize) -> rf_convert::PictureOptions {
 
 #[cfg(test)]
 mod convert_tests {
-    use super::convert_options;
+    use super::{archive_convert_targets, convert_options};
+
+    #[test]
+    fn archives_are_offered_the_other_archive_formats() {
+        use rf_archive::Format;
+        use std::path::PathBuf;
+        let p = |s: &str| PathBuf::from(s);
+        assert_eq!(archive_convert_targets(&[p("a.zip")]), [Format::SevenZ, Format::TarZst]);
+        assert_eq!(archive_convert_targets(&[p("a.RAR"), p("b.tar.gz")]), [Format::Zip, Format::SevenZ, Format::TarZst]);
+        assert_eq!(archive_convert_targets(&[p("a.zip"), p("b.7z")]), [Format::Zip, Format::SevenZ, Format::TarZst], "a mixed selection");
+        assert!(archive_convert_targets(&[p("a.zip"), p("b.txt")]).is_empty(), "not all archives");
+        assert!(archive_convert_targets(&[]).is_empty());
+    }
 
     #[test]
     fn the_options_rows_stand_for_a_quality_and_a_longest_side() {
@@ -2105,16 +2183,25 @@ fn to_items(me: &Me, session: u64, items: &[ShellItem], cx: &mut App) -> Vec<Ite
 
 fn invoke_shell(me: &Me, session: u64, id: u32, cx: &mut App) {
     let (tx, rx) = oneshot::channel();
+    let dir = me.upgrade().and_then(|v| v.read(cx).current_dir());
     rf_win::sta::run(move |owner| {
         let r = rf_win::ctxmenu::invoke(owner, session, id, cursor());
         if let Err(e) = &r {
             log::warn!("shell command: {e:#}");
         }
-        let _ = tx.send(r.ok());
+        // (a command of Windows' own changes the folder behind our back: as in `show_native_menu`)
+        let touched = matches!(r, Ok(MenuOutcome::Invoked(_))).then(|| dir.map(|d| crate::status_center::within(&[d]))).flatten();
+        let _ = tx.send((r.ok(), touched));
     });
     let me = me.clone();
     cx.spawn(async move |cx| {
-        let outcome = rx.await;
+        let (outcome, touched) = match rx.await {
+            Ok((o, t)) => (Ok(o), t),
+            Err(e) => (Err(e), None),
+        };
+        if let Some(t) = &touched {
+            cx.update(|cx| crate::workspace::reread_touched(t, cx));
+        }
         let _ = me.update(cx, |v, cx| {
             let shell_folder = matches!(v.location(), Location::Shell { .. });
             match outcome {
@@ -2238,6 +2325,14 @@ pub fn more_left_out(st: &crate::settings::Settings, key: &str) -> bool {
 }
 
 /// The More menu would have nothing in it: its button is not drawn (issue 443).
+/// Whether two labels fit side by side in one row of the menu, as the two halves of an `Item::Pair`: each half has about half the
+/// menu's text width beside its icon. Counted in characters (the menu's font is not measured here); a wide character (CJK) counts
+/// as two. Pure.
+pub(crate) fn pair_fits(left: &str, right: &str) -> bool {
+    let width = |s: &str| s.chars().map(|c| if (c as u32) >= 0x1100 && !c.is_ascii() && c.len_utf8() >= 3 { 2 } else { 1 }).sum::<usize>();
+    width(left) <= 11 && width(right) <= 11
+}
+
 pub fn more_is_empty(st: &crate::settings::Settings) -> bool {
     MORE_KEYS.iter().all(|k| more_left_out(st, k))
 }
@@ -2322,5 +2417,18 @@ mod access_key_tests {
         own_access_keys(&mut items);
         let keys: Vec<Option<char>> = items.iter().map(|i| i.mnemonic_char()).collect();
         assert_eq!(keys, [Some('o'), Some('w'), Some('u'), Some('x'), None]);
+    }
+}
+
+#[cfg(test)]
+mod pair_tests {
+    /// Issue 1145: two halves of one row only while both names are short enough.
+    #[test]
+    fn rotate_left_and_right_share_a_row_only_when_their_names_are_short() {
+        assert!(super::pair_fits("Sola döndür", "Sağa döndür"), "Turkish fits");
+        assert!(super::pair_fits("向左旋转", "向右旋转"), "Chinese fits");
+        assert!(!super::pair_fits("Obróć w lewo", "Obróć w prawo"), "Polish goes on two rows");
+        assert!(!super::pair_fits("Rotate left", "Rotate right"), "a 12-character name too");
+        assert!(!super::pair_fits("左に回転させる操作です", "右"), "wide characters count double");
     }
 }
