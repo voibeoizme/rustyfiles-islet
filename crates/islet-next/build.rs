@@ -17,7 +17,7 @@ fn islet_version() -> String {
 fn main() {
     println!("cargo:rerun-if-changed=islet.rc");
     let dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let ico = dir.join("../rf-app/assets/rustyfiles.ico");
+    let ico = dir.join("assets/islet.ico");
     println!("cargo:rerun-if-changed={}", ico.display());
 
     #[cfg(windows)]

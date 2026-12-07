@@ -456,5 +456,21 @@
  "Bluetooth accessory battery popups and low-battery alerts.": "Thông báo pin thiết bị Bluetooth và cảnh báo pin yếu.",
  "Clipboard history tracking and quick-paste shortcut.": "Lưu lịch sử clipboard và phím tắt Dán nhanh.",
  "Local Wi-Fi file transfers with nearby PCs and phones.": "Gửi và nhận file qua Wi-Fi với máy tính và điện thoại gần đây.",
- "Screenshots with annotation and screen recording options.": "Chụp ảnh kèm chú thích và tuỳ chọn quay màn hình."
+ "Screenshots with annotation and screen recording options.": "Chụp ảnh kèm chú thích và tuỳ chọn quay màn hình.",
+ "Clear sky": "Trời quang",
+ "Mainly clear": "Trời khá quang",
+ "Partly cloudy": "Có mây rải rác",
+ "Overcast": "Nhiều mây",
+ "Fog": "Sương mù",
+ "Drizzle": "Mưa phùn",
+ "Rain": "Mưa",
+ "Freezing rain": "Mưa đóng băng",
+ "Rain showers": "Mưa rào",
+ "Snow": "Tuyết",
+ "Snow grains": "Mưa tuyết hạt",
+ "Snow showers": "Mưa tuyết rào",
+ "Thunderstorm": "Giông sét",
+ "Thunderstorm with hail": "Mưa đá",
+ "Windows Location Service (overrides the typed city when on).": "Dịch vụ vị trí Windows (khi bật sẽ ưu tiên hơn thành phố đã nhập).",
+ "Dynamic island at the top of the screen: music, timer, weather, clipboard, notes and file sharing": "Đảo động ở cạnh trên màn hình: nhạc, hẹn giờ, thời tiết, clipboard, ghi chú và chia sẻ file"
 }

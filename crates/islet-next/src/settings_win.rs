@@ -319,7 +319,11 @@ fn edit_weather_city(current: String, window: &mut Window, cx: &mut App) {
         "Ha Noi".into(),
         t!("Save"),
         Box::new(|city, _, cx| {
-            mutate_settings(cx, move |s| s.weather_city = city.trim().to_string());
+            let clean = city.trim().to_string();
+            mutate_settings(cx, move |s| {
+                s.weather_location = clean.is_empty();
+                s.weather_city = clean;
+            });
         }),
         window,
         cx,
@@ -410,7 +414,7 @@ impl SettingsWin {
                         p,
                         L::MapPin,
                         t!("Use this PC's location"),
-                        Some(t!("Windows' approximate position for weather.").into()),
+                        Some(t!("Windows Location Service (overrides the typed city when on).").into()),
                         switch_control("gen-loc", p, s.weather_location, |s, v| s.weather_location = v),
                     ),
                     card(

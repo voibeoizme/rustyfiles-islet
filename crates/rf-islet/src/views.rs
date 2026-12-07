@@ -796,7 +796,7 @@ fn header(me: &Island, width: f32, look: Look, cx: &mut Context<Island>) -> Div 
         right = right.child(round("islet-record", L::Video, glass, look.text, d, cx, |me, cx| me.record_setup(cx)));
     }
     right = right.child(round("islet-tools", L::Briefcase, glass, look.text, d, cx, |me, cx| me.open_tools(None, Vec::new(), cx)));
-    right = right.child(round("islet-settings", L::Settings, glass, look.text, d, cx, |me, _| me.open_settings()));
+    right = right.child(round("islet-settings", L::Settings, glass, look.text, d, cx, |me, cx| me.open_settings(cx)));
     h_flex()
         .w(px(width))
         .pt(px(top * k))
@@ -1036,7 +1036,7 @@ fn weather_body(me: &Island, w: f32, h: f32, look: Look, cx: &mut Context<Island
             .justify_center()
             .gap(px(10. * k))
             .child(div().text_size(px(13. * k)).text_color(look.dim).text_center().child(text))
-            .child(h_flex().gap(px(8. * k)).child(chip(("islet-weather-city", 0), t!("Choose a city").to_string(), look, k, cx, |me, _| me.open_weather_settings())).child(refresh));
+            .child(h_flex().gap(px(8. * k)).child(chip(("islet-weather-city", 0), t!("Choose a city").to_string(), look, k, cx, |me, cx| me.open_weather_settings(cx))).child(refresh));
     };
     let more = me.weather_more.clone().unwrap_or_default();
     let city = me.weather_args.0.trim().to_string();
@@ -1047,7 +1047,7 @@ fn weather_body(me: &Island, w: f32, h: f32, look: Look, cx: &mut Context<Island
         .items_center()
         .child(Icon::new(L::MapPin).size(px(15. * k)).text_color(gpui_kit::rgb(0x4aa3ff)))
         .child(div().min_w_0().max_w(px(96. * k)).whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(15. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(look.text).child(place))
-        .child(chip(("islet-weather-city", 1), t!("Change").to_string(), look, k, cx, |me, _| me.open_weather_settings()))
+        .child(chip(("islet-weather-city", 1), t!("Change").to_string(), look, k, cx, |me, cx| me.open_weather_settings(cx)))
         .child(refresh);
     let condition = crate::ui::weather_code_label(o.code).unwrap_or_default();
     let feels = more.feels_c.map(|f| format!("{} {}C", t!("Feels like"), rf_win::weather::temperature_text(f))).unwrap_or_default();

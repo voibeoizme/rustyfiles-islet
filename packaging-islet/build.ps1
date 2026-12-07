@@ -74,7 +74,7 @@ if (Get-Command vpk -ErrorAction SilentlyContinue) {
 
     $vpkIsletOut = Join-Path $OutDir "velopack-islet-$ver"
     if (Test-Path $vpkIsletOut) { Remove-Item $vpkIsletOut -Recurse -Force }
-    vpk pack -u islet-next -v $ver -p "$isletStage/current" -e islet.exe -o $vpkIsletOut --packTitle "Islet Next" --packAuthors "Islet" -i crates/rf-app/assets/rustyfiles.ico
+    vpk pack -u islet-next -v $ver -p "$isletStage/current" -e islet.exe -o $vpkIsletOut --packTitle "Islet Next" --packAuthors "Islet" -i crates/islet-next/assets/islet.ico
     if ($LASTEXITCODE) { throw 'vpk pack islet-next failed' }
     $isletSetup = Join-Path $OutDir "$isletName-Setup.exe"
     Copy-Item (Join-Path $vpkIsletOut 'islet-next-win-Setup.exe') $isletSetup -Force

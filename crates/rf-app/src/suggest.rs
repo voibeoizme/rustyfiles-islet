@@ -171,6 +171,17 @@ mod tests {
         s.tips_off = true;
         assert_eq!(due(&s, &at(NOW)), None);
     }
+
+    #[test]
+    fn quick_setup_offers_islet_and_follows_its_switch() {
+        use super::{ITEMS, Item, Now};
+        assert!(ITEMS.contains(&Item::Islet));
+        let n = Now { file_manager: false, dialogs: false, has_dialog_dll: false, start_with_windows: false, admin: false };
+        let mut s = Settings::default();
+        assert!(!Item::Islet.is_on(&s, &n));
+        s.islet.enabled = true;
+        assert!(Item::Islet.is_on(&s, &n));
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -193,6 +204,7 @@ enum Item {
     FileManager,
     CatchExplorer,
     Dock,
+    Islet,
     Glass,
     Archives,
     Dialogs,
@@ -201,10 +213,11 @@ enum Item {
     Admin,
 }
 
-const ITEMS: [Item; 9] = [
+const ITEMS: [Item; 10] = [
     Item::FileManager,
     Item::CatchExplorer,
     Item::Dock,
+    Item::Islet,
     Item::Glass,
     Item::Archives,
     Item::Dialogs,
@@ -247,6 +260,7 @@ impl Item {
                 t!("Bir program Explorer'ı kendisi açarsa aynı yer rustyfiles'ta açılır"),
             ),
             Item::Dock => (L::PanelBottom, t!("Dock"), t!("Görev çubuğu yerine Başlat, uygulamalar, tepsi ve saat; tek anahtarla kapanır")),
+            Item::Islet => (L::PanelTop, "Islet", t!("Dynamic island at the top of the screen: music, timer, weather, clipboard, notes and file sharing")),
             Item::Glass => (L::Sparkles, "HyperGlass", t!("Pencerelerin arkası cam gibi buzlu görünür")),
             Item::Archives => (
                 L::FileArchive,
@@ -278,6 +292,7 @@ impl Item {
             Item::FileManager => n.file_manager,
             Item::CatchExplorer => s.catch_explorer_windows,
             Item::Dock => s.dock_enabled,
+            Item::Islet => s.islet.enabled,
             Item::Glass => s.backdrop == BackdropPref::Glass,
             Item::Archives => s.quick_setup_clicked.iter().any(|k| k == "archives"),
             Item::Dialogs => n.dialogs,
@@ -318,6 +333,7 @@ fn turn(item: Item, on: bool, cx: &mut App) {
         }),
         Item::CatchExplorer => settings::update(cx, |s| s.catch_explorer_windows = on),
         Item::Dock => settings::update(cx, |s| s.dock_enabled = on),
+        Item::Islet => settings::update(cx, |s| s.islet.enabled = on),
         Item::Glass => settings::update(cx, |s| {
             s.backdrop = if on {
                 BackdropPref::Glass

@@ -85,20 +85,20 @@ pub fn weather_code_label(code: u8) -> Option<&'static str> {
     use rf_win::weather::{Condition, condition};
     use crate::t;
     Some(match condition(code) {
-        Condition::Clear => t!("Clear"),
-        Condition::MainlyClear => t!("Çoğunlukla açık"),
-        Condition::PartlyCloudy => t!("Parçalı bulutlu"),
-        Condition::Overcast => t!("Çok bulutlu"),
-        Condition::Fog => t!("Sisli"),
-        Condition::Drizzle => t!("Çisenti"),
-        Condition::Rain => t!("Yağmurlu"),
-        Condition::FreezingRain => t!("Buzlu yağmur"),
-        Condition::RainShowers => t!("Sağanak"),
-        Condition::Snow => t!("Karlı"),
-        Condition::SnowGrains => t!("Kar taneleri"),
-        Condition::SnowShowers => t!("Kar sağanağı"),
-        Condition::Thunderstorm => t!("Gök gürültülü"),
-        Condition::ThunderstormHail => t!("Dolulu fırtına"),
+        Condition::Clear => t!("Clear sky"),
+        Condition::MainlyClear => t!("Mainly clear"),
+        Condition::PartlyCloudy => t!("Partly cloudy"),
+        Condition::Overcast => t!("Overcast"),
+        Condition::Fog => t!("Fog"),
+        Condition::Drizzle => t!("Drizzle"),
+        Condition::Rain => t!("Rain"),
+        Condition::FreezingRain => t!("Freezing rain"),
+        Condition::RainShowers => t!("Rain showers"),
+        Condition::Snow => t!("Snow"),
+        Condition::SnowGrains => t!("Snow grains"),
+        Condition::SnowShowers => t!("Snow showers"),
+        Condition::Thunderstorm => t!("Thunderstorm"),
+        Condition::ThunderstormHail => t!("Thunderstorm with hail"),
         Condition::Unknown => return None,
     })
 }
@@ -375,5 +375,20 @@ pub mod prompt {
             });
             cx.new(|_| BuiltinPrompt { title, detail, input, ok_label, on_ok: Some(on_ok) })
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::weather_code_label;
+    use crate::i18n::{Lang, set_lang};
+
+    #[test]
+    fn weather_labels_translate_cleanly() {
+        set_lang(Lang::En);
+        assert_eq!(weather_code_label(0), Some("Clear sky"));
+        assert_eq!(weather_code_label(2), Some("Partly cloudy"));
+        set_lang(Lang::Vi);
+        assert_eq!(weather_code_label(2), Some("Có mây rải rác"));
     }
 }

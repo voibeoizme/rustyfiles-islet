@@ -2,6 +2,13 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.13.2 (07/12/2026), trên rustyfiles 1.1.4
+
+- **Icon mới cho Islet Next:** thay biểu tượng `islet.` đa độ phân giải cho `islet.exe`, cửa sổ, khay hệ thống, bộ cài đặt và shortcut.
+- **Sửa thời tiết & nhãn hiển thị:** đổi toàn bộ nhãn điều kiện thời tiết từ tiếng Thổ Nhĩ Kỳ sang tiếng Anh/Việt chuẩn; khi nhập tên thành phố trong Cài đặt của Islet Next sẽ tự tắt lấy vị trí từ Windows để dùng ngay thành phố đã chọn.
+- **Tự thu đảo khi mở Cài đặt:** bấm mở Cài đặt hoặc đổi thành phố thời tiết từ đảo thì đảo thu về ngay, không còn đè lên cửa sổ Cài đặt.
+- **Thêm Islet vào Thiết lập nhanh (Quick setup):** trang chủ Rustyfiles khi mới cài giờ có sẵn nút bật **Islet** ngay cạnh Dock để mọi người dễ biết và dùng thử đảo.
+
 ## Islet 0.13.1 (07/12/2026), trên rustyfiles 1.1.4
 
 - **Sửa lỗi cửa sổ Công cụ bị màn hình trắng trên Islet Next:** khởi tạo theme nền trong suốt cho lớp `gpui_component` (`Theme::background = transparent`) và bọc cửa sổ Công cụ độc lập trong khung Mica + thanh tiêu đề Windows 11, giúp hiển thị đầy đủ chữ, danh sách bên trái và thẻ công cụ trên nền tối/sáng.

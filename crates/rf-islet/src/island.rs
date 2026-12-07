@@ -2477,15 +2477,25 @@ impl Island {
     }
 
     /// The Home tab's city: weather settings.
-    pub(super) fn open_weather_settings(&mut self) {
+    pub(super) fn open_weather_settings(&mut self, cx: &mut Context<Self>) {
+        if self.view != View::Rest {
+            let v = self.rest_view();
+            self.go(v, cx);
+        }
         rf_win::look::win::allow_any_foreground();
-        self.host.open_weather_settings();
+        let host = self.host.clone();
+        cx.defer(move |_| host.open_weather_settings());
     }
 
     /// The gear on the big island: Islet settings.
-    pub(super) fn open_settings(&mut self) {
+    pub(super) fn open_settings(&mut self, cx: &mut Context<Self>) {
+        if self.view != View::Rest {
+            let v = self.rest_view();
+            self.go(v, cx);
+        }
         rf_win::look::win::allow_any_foreground();
-        self.host.open_settings();
+        let host = self.host.clone();
+        cx.defer(move |_| host.open_settings());
     }
 
     /// The Home tab's play button: the session's play / pause, or with none the Play key (Windows gives it to the program that played
