@@ -18,10 +18,10 @@ if (-not $NoPull) { git pull --ff-only; if ($LASTEXITCODE) { throw 'git pull fai
 $sha = (git rev-parse --short HEAD)
 
 if (-not $SkipTests) {
-    cargo test -p rf-islet -p islet-next -p rf-app
+    cargo test --locked -p rf-islet -p islet-next -p rf-app
     if ($LASTEXITCODE) { throw 'cargo test failed' }
 }
-cargo build --release -p rf-app -p rf-dialog -p rf-shellguard -p islet-next
+cargo build --release --locked -p rf-app -p rf-dialog -p rf-shellguard -p rf-elevate -p rf-launcher -p islet-next
 if ($LASTEXITCODE) { throw 'cargo build failed' }
 
 $ver = (Select-String -Path crates/rf-islet/src/lib.rs -Pattern 'VERSION: &str = "([^"]+)"').Matches[0].Groups[1].Value
@@ -30,7 +30,7 @@ New-Item -ItemType Directory $OutDir -Force | Out-Null
 $stage = Join-Path $OutDir $name
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory "$stage/current" -Force | Out-Null
-Copy-Item target/release/rustyfiles.exe, target/release/directlook.exe, target/release/rustyfiles-shellguard.exe, target/release/rustyfiles_dialog.dll, LICENSE "$stage/current"
+Copy-Item target/release/rustyfiles.exe, target/release/directlook.exe, target/release/rustyfiles-shellguard.exe, target/release/rustyfiles-elevated.exe, target/release/rustyfiles_dialog.dll, LICENSE "$stage/current"
 New-Item -ItemType File "$stage/.portable" | Out-Null
 Copy-Item packaging-islet/CHANGELOG.md, packaging-islet/GHI-CHU.md, packaging-islet/HUONG-DAN-ISLET.html, 'packaging-islet/Mo Rustyfiles.bat' $stage
 $zip = Join-Path $OutDir "$name.zip"
@@ -65,7 +65,8 @@ if (Get-Command vpk -ErrorAction SilentlyContinue) {
     $packVer = "$appVer-islet.$ver"
     $vpkOut = Join-Path $OutDir "velopack-$ver"
     if (Test-Path $vpkOut) { Remove-Item $vpkOut -Recurse -Force }
-    vpk pack -u rustyfiles -v $packVer -p "$stage/current" -e rustyfiles.exe -o $vpkOut --packTitle rustyfiles --packAuthors "Özer Güzel, Islet" -i crates/rf-app/assets/rustyfiles.ico -s crates/rf-app/assets/splash.gif --splashProgressColor "#ff6a1a"
+    # Velopack runs this command from the repo. Relative paths keep the template intact on Windows PowerShell even in paths with spaces.
+    vpk pack -u rustyfiles -v $packVer -p "$stage/current" -e rustyfiles.exe -o $vpkOut --packTitle rustyfiles --packAuthors "Özer Güzel, Islet" -i crates/rf-app/assets/rustyfiles.ico -s crates/rf-app/assets/splash.gif --splashProgressColor "#ff6a1a" --signParallel 1 --signTemplate "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/vpk-sign.ps1 target/release/rustyfiles-launcher.exe {{file}}"
     if ($LASTEXITCODE) { throw 'vpk pack failed' }
     $setup = Join-Path $OutDir "$name-Setup.exe"
     Copy-Item (Join-Path $vpkOut 'rustyfiles-win-Setup.exe') $setup -Force

@@ -2,6 +2,11 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.13.3 (10/12/2026), trên rustyfiles 1.1.6
+
+- Nâng nền Rustyfiles lên [1.1.6](https://github.com/gelenmedya/rustyfiles/releases/tag/v1.1.6), có chế độ Ảnh, ghim và đặt tên tab, sắp xếp theo nhiều cột cùng các bản sửa lỗi bảo mật của upstream.
+- Giữ Islet tích hợp trong Rustyfiles và Islet Next độc lập, cùng dùng lõi Islet.
+
 ## Islet 0.13.2 (07/12/2026), trên rustyfiles 1.1.4
 
 - **Icon mới cho Islet Next:** thay biểu tượng `islet.` đa độ phân giải cho `islet.exe`, cửa sổ, khay hệ thống, bộ cài đặt và shortcut.
