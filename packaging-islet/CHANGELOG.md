@@ -2,6 +2,15 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.13.8 (11/12/2026), trên rustyfiles 1.2.0
+
+Bản hợp nhất, gồm cả bản sửa 0.13.7.
+
+- Nâng nền lên [rustyfiles 1.2.0](https://github.com/gelenmedya/rustyfiles/releases/tag/v1.2.0): chuyển đổi tệp (ảnh, video, âm thanh, tài liệu, bảng tính) ngay từ menu chuột phải, DirectLook bôi chọn và sao chép được chữ, tìm tệp trùng, Dock thu hẹp và đổi cỡ riêng hai đảo bên, danh sách bộ gõ trên Dock, kéo tệp ra khỏi Thùng rác, hình nền động.
+- HyperTask giờ theo cách làm của bản gốc: mọi tiện ích có cửa sổ riêng đều có nút **Mở**.
+- Chép chữ từ ảnh chụp dùng bộ đọc chữ của bản gốc, vẫn ưu tiên tiếng Việt khi Windows có gói tiếng Việt.
+- Dock cạnh trái dùng được với các tính năng Dock mới.
+
 ## Islet 0.13.7 (11/12/2026), trên rustyfiles 1.1.6
 
 - Sửa viền kính lớn còn lại trên màn hình khi bấm chuột phải vào logo Windows trên Dock: khung viền giờ ôm đúng menu.

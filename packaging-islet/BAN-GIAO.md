@@ -1,11 +1,13 @@
 # Bàn giao: Rustyfiles + Islet & Islet Next
 
 Tài liệu này để bất kỳ ai (người hay công cụ AI khác như Cursor, Codex, Copilot...) mở repo là nắm được kiến trúc, quy trình build/phát hành và các cạm bẫy kỹ thuật để làm tiếp ngay.
-Cập nhật ngày **11/12/2026**. Bản đã đóng gói trên máy là **Islet 0.13.7 trên Rustyfiles 1.1.6, Windows x64** (bản thử cục bộ tại `dist/islet-0.13.7-local`, chưa phát hành lên GitHub), gồm bản sửa viền kính của menu chuột phải trên Dock. **Chỉ build khi chủ dự án yêu cầu rõ.**
+Cập nhật ngày **11/12/2026**. Bản đã đóng gói trên máy là **Islet 0.13.8 trên Rustyfiles 1.2.0, Windows x64** (bản thử cục bộ tại `dist/islet-0.13.8-local`, chưa phát hành lên GitHub), gồm bản sửa viền kính của menu chuột phải trên Dock. **Chỉ build khi chủ dự án yêu cầu rõ.**
 
 ## Trạng thái để tiếp tục công việc
 
-Làm việc tại `C:\Users\phamk\Downloads\rustyfiles-islet`, trên nhánh `main` của fork. Commit `7e792641` hợp nhất tag upstream `v1.1.6` (`855359a5`). Các thay đổi từ 0.13.3 đến 0.13.7 đã được commit trên `main` sau commit hợp nhất đó. Xem lịch sử theo từng phiên bản trong [CHANGELOG.md](CHANGELOG.md).
+Làm việc tại `C:\Users\phamk\Downloads\rustyfiles-islet`, trên nhánh `main` của fork. Commit `7e792641` hợp nhất tag upstream `v1.1.6` (`855359a5`). Các thay đổi từ 0.13.3 đến 0.13.7 đã được commit trên `main` sau commit hợp nhất đó; 0.13.8 hợp nhất tag upstream `v1.2.0`.
+
+Khi hợp nhất 1.2.0: OCR dùng `rf-win/src/ocr.rs` của upstream, thêm `reads_vietnamese`, `recognize_text` và ưu tiên tiếng Việt. HyperTask theo upstream. Code Dock mới của upstream chỉ biết cạnh phải, đã đổi sang `!= DockEdge::Bottom` (`dock/host.rs`, `shell/live.rs`, `settings.rs`, `rf-win/src/dock/layout.rs`); lần hợp nhất sau cần soát lại chỗ này. Bỏ `.github/workflows/moderate.yml`. Cỡ ngang của menu chuột phải logo Windows được ước lượng theo số chữ (`rough_menu_w` trong `dock/start.rs`). Xem lịch sử theo từng phiên bản trong [CHANGELOG.md](CHANGELOG.md).
 
 | Mốc | Thay đổi người dùng có thể thấy |
 | --- | --- |
@@ -53,7 +55,7 @@ Repo `voibeoizme/rustyfiles-islet` (công khai trên GitHub, nhánh `main`) là 
 | Đường dẫn | Vai trò |
 | --- | --- |
 | `crates/rf-islet/` | **Lõi Islet dùng chung** cho cả Rustyfiles + Islet và Islet Next |
-| `rf-islet/src/lib.rs` | Hằng số `VERSION` (`"0.13.7"`), khai báo toàn bộ module chia sẻ |
+| `rf-islet/src/lib.rs` | Hằng số `VERSION` (`"0.13.8"`), khai báo toàn bộ module chia sẻ |
 | `rf-islet/src/host.rs` | Trait `Host` trừu tượng hoá host (`HostSettings`, `TraySpec`, `NearbyNews`, `DownloadsBridge`, mở Công cụ/Cài đặt, `--snip`, mở thư mục...) |
 | `rf-islet/src/glass.rs` | `IslandGlass`, `Tone`, `Machine` tự chủ gọi thẳng `rf_win::glass` & `rf_win::dock::layout` (không phụ thuộc `crates/rf-app/src/dock/`) |
 | `rf-islet/src/ui.rs` | `hwnd_of`, `raise`, `set_reveal_file`, `weather_code_label`, `theme::WindowPalette`, `prompt::ask_text` (kèm hộp thoại GPUI dựng sẵn) |

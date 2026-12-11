@@ -510,7 +510,7 @@ pub fn picture_text(path: &Path) -> Result<String, ToolError> {
     for px in data.chunks_exact_mut(4) {
         px.swap(0, 2);
     }
-    rf_win::ocr::recognize(&rf_win::thumbs::Bgra { width, height, data }).map_err(|e| ToolError::Other(format!("{e:#}")))
+    rf_win::ocr::recognize_text(&rf_win::thumbs::Bgra { width, height, data }).map_err(|e| ToolError::Other(format!("{e:#}")))
 }
 
 /// Reads page ranges as people write them: "1-3, 5, 8-" (an open end is the last page). Pages count from 1; `None` for text that
