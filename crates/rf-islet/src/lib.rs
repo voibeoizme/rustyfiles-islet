@@ -1,7 +1,7 @@
 //! Islet shared crate: the dynamic island's logic, settings, UI, and host abstraction shared between Rustyfiles + Islet and
 //! standalone Islet Next.
 
-pub const VERSION: &str = "0.13.3";
+pub const VERSION: &str = "0.13.7";
 
 pub mod acts;
 pub mod bubble;
@@ -27,5 +27,6 @@ pub mod share;
 pub mod shot_window;
 pub mod storage;
 pub mod tools_window;
+pub mod theme_file;
 pub mod ui;
 mod views;

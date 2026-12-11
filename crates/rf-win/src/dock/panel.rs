@@ -63,6 +63,10 @@ pub fn place(glass: Rect, size: (f32, f32), scale: f32, side: Side, work: Rect) 
 pub fn place_on_edge(glass: Rect, size: (f32, f32), scale: f32, side: Side, work: Rect, edge: DockEdge) -> Rect {
     match edge {
         DockEdge::Bottom => place(glass, size, scale, side, work),
+        DockEdge::Left => {
+            let flip = |r: Rect| Rect::new(-r.right, r.top, -r.left, r.bottom);
+            flip(place_on_edge(flip(glass), size, scale, side, flip(work), DockEdge::Right))
+        }
         DockEdge::Right => {
             let right = (glass.left - px(GAP, scale)).min(work.right).max(work.left + 1);
             let w = px(size.0, scale).clamp(1, right - work.left);

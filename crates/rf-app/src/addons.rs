@@ -194,7 +194,13 @@ pub fn fetch_manifest() -> Result<Manifest, String> {
     } else {
         std::fs::read(&from).map_err(|e| format!("{from}: {e}"))?
     };
-    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+    let mut remote: Manifest = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    // Keep the built-in HyperTask entry if the default upstream feed is temporarily behind.
+    if from == MANIFEST_URL && !remote.addons.iter().any(|info| info.id == "hypertask") {
+        let local: Manifest = serde_json::from_str(include_str!("../../../addons.json")).map_err(|e| e.to_string())?;
+        remote.addons.extend(local.addons.into_iter().filter(|info| info.id == "hypertask"));
+    }
+    Ok(remote)
 }
 
 /// Where a download is written: the file, the hash of what is in it and how much that is.

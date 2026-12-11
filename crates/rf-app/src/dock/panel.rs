@@ -229,6 +229,9 @@ impl Hooks for StartHooks {
         let _ = self.handle.update(cx, |v, window, cx| v.on_hidden(window, cx));
     }
     fn size(&self, cx: &App) -> (f32, f32) {
+        if let Some(size) = view(cx).and_then(|v| v.read(cx).system_menu_size()) {
+            return size;
+        }
         // 720 where the room above the island allows it, else all of that room (the window is placed from this; `geo::place` also
         // keeps it inside the work area)
         let room = host::monitor_work(cx)
@@ -405,11 +408,16 @@ pub fn start_field_context_menu(screen_pos: Point<Pixels>, cx: &mut App) {
 /// A right click on the island's Start button: the Start panel with the button's own menu (`sys_menu.rs`) open in it. The panel is
 /// opened on this monitor's dock when it is not the open one there; a panel that is open gets the menu at once.
 pub fn start_system_menu_on(mon: MonId, cx: &mut App) {
+    let mon = if super::plan::start_main_only() { MonId::HOME } else { mon };
     let open_here = panel(cx).is_some_and(|p| p.open == Some(PanelId::START)) && host::active(cx) == mon;
     if open_here {
         if let Some(v) = view(cx) {
             // (after the current effects: the click may come from a view that is being updated)
-            cx.defer(move |cx| v.update(cx, |me, cx| me.open_sys_menu(cx)));
+            cx.defer(move |cx| {
+                if grow_host::active_for(PanelId::START, cx) { grow_host::abort(cx); }
+                v.update(cx, |me, cx| me.open_sys_menu(cx));
+                place_again(PanelId::START, cx);
+            });
         }
         return;
     }
@@ -552,7 +560,8 @@ fn open_panel(id: PanelId, cx: &mut App) {
     let size = hooks.size(cx);
     let panel_rect = geo::place_on_edge(glass, size, scale, side, work, host::dock_edge(cx));
     // (not where the grown glass would lie under another island: that screen opens the panel the ordinary way, see `grow_host::fits`)
-    let grow_cfg = grow_host::config(id, kind, cx).filter(|_| !host::vertical(cx)).filter(|cfg| grow_host::fits(*cfg, glass, panel_rect, scale, cx));
+    let grow_cfg = grow_host::config(id, kind, cx)
+        .filter(|_| !host::vertical(cx) && !(id == PanelId::START && super::sys_menu::is_wanted())).filter(|cfg| grow_host::fits(*cfg, glass, panel_rect, scale, cx));
     // (a panel that grows gives up its own bottom row, the island's row is its bottom row: placed with the smaller height)
     let panel_rect = grow_cfg.map_or(panel_rect, |cfg| geo::place_on_edge(glass, grow_host::panel_size(cfg, size), scale, side, work, host::dock_edge(cx)));
     // pressed again while the panel shrinks back into its island: the motion turns round and the panel keeps what it shows

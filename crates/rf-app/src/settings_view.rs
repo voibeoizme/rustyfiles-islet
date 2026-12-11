@@ -1266,7 +1266,14 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                         }
                     }
                 },
-                |_, _, _, _| {},
+                |bounds, _, window, _| {
+                    // A control can consume mouse-up. End the stale drag before the selection layer handles a bare move (#1518).
+                    window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Capture && ev.pressed_button.is_none() && bounds.contains(&ev.position) {
+                            gpui_kit::base::TextSelection::end(window, cx);
+                        }
+                    });
+                },
             )
             .absolute()
             .top_0()
@@ -3141,7 +3148,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     let on = shown("recycle");
                     move |_, cx| settings::update(cx, |s| show_section(s, "recycle", !on))
                 })),
-                sub(&pp, t!("Geri Dönüşüm Kutusu ve HyperDownload listede"), Some(t!("En altta, Ayarlar'ın üstünde durmak yerine Etiketler'in altında, listeyle birlikte kayar")), switch("sb-bin-in-list", &pp, bin_in_list, move |_, cx| {
+                sub(&pp, "HyperDownload", Some(t!("En altta, Ayarlar'ın üstünde durmak yerine Etiketler'in altında, listeyle birlikte kayar")), switch("sb-bin-in-list", &pp, bin_in_list, move |_, cx| {
                     settings::update(cx, |s| s.sidebar_bin_in_list = !bin_in_list)
                 })),
                 // the folder tree (crate::sidebar_tree)
@@ -5241,6 +5248,22 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     }
     part_at(out.len(), Sub::FilesArchives);
     out.extend(archives);
+    out.push(card(
+        p,
+        L::FileText,
+        t!("PDF dosyalarını rustyfiles ile aç"),
+        Some(t!("Windows Ayarları’nda .pdf dosyaları için varsayılan uygulama olarak Rustyfiles PDF’yi seçin.")),
+        button("pdf-default-app", p, t!("Varsayılan uygulamalar"), |_, _| {
+            std::thread::spawn(|| {
+                let result = std::env::current_exe()
+                    .map_err(anyhow::Error::from)
+                    .and_then(|exe| rf_win::default_fm::open_pdf_defaults(&exe.to_string_lossy()));
+                if let Err(e) = result {
+                    log::warn!("PDF default app: {e:#}");
+                }
+            });
+        }),
+    ));
     part_at(out.len(), Sub::Integration);
     // other apps' Open / Save / folder dialogs show rustyfiles (needs rustyfiles_dialog.dll)
     out.push(card(

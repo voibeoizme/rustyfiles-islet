@@ -1,6 +1,10 @@
 //! English translations: (Turkish source string, English). Generated table; keep keys unique.
 
 pub const EN: &[(&str, &str)] = &[
+    ("Open HyperTask instead of Windows' Task Manager", "Open HyperTask instead of Windows' Task Manager"),
+    ("Install HyperTask in Settings › Add-ons to open it from the Dock.", "Install HyperTask in Settings › Add-ons to open it from the Dock."),
+    ("PDF dosyalarını rustyfiles ile aç", "Open PDFs with Rustyfiles"),
+    ("Windows Ayarları’nda .pdf dosyaları için varsayılan uygulama olarak Rustyfiles PDF’yi seçin.", "Choose Rustyfiles PDF as the default for .pdf files in Windows Settings."),
     ("Aranacak metin", "Text to find"),
     ("Yerine yazılacak", "Replace with"),
     ("Tatil_{n:03}", "Holiday_{n:03}"),
@@ -2217,6 +2221,11 @@ pub const EN: &[(&str, &str)] = &[
     ("Denetim merkezinde ses düzeyi değiştirilince Windows'un varsayılan uyarı sesi yeni düzeyde bir kez çalar.", "When the volume is changed in the control centre, Windows' default beep plays once at the new level."),
     ("Windows görev çubuğu tamamen gizli kalsın", "Keep the Windows taskbar fully hidden"),
     ("İmleç ekranın kenarına gelince Windows görev çubuğu çıkmaz. Kapalıyken Windows'un otomatik gizlemesi açılır ve görev çubuğu kenarda belirebilir.", "The Windows taskbar does not come up when the pointer reaches the screen's edge. When off, Windows' auto-hide is turned on and the taskbar can appear at the edge."),
+    ("Dock position", "Dock position"),
+    ("Choose which screen edge shows the Dock.", "Choose which screen edge shows the Dock."),
+    ("Dock left", "Dock left"),
+    ("Dock center", "Dock center"),
+    ("Dock right", "Dock right"),
     ("Dock sağ kenarda", "Dock on the right edge"),
     ("Dock'u ekranın sağ kenarına taşı. Kapalıyken alt kenarda kalır.", "Move the dock to the right edge. When off, it stays at the bottom."),
     ("Dock'un tamamı seçtiğiniz boyuta göre büyür ya da küçülür: adalar, simgeler, arama alanı, saat, tepsi simgeleri ve aralıklar. Orta, Dock'un her zamanki boyutudur. Değişiklik çalışan Dock'a hemen uygulanır.", "The whole dock grows or shrinks to the size you choose: the islands, the icons, the search field, the clock, the tray icons and the gaps. Medium is the dock's usual size. A change is applied to the running dock at once."),

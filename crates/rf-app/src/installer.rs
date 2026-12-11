@@ -87,6 +87,7 @@ fn dialogs_on_by_default() {
 /// Everything rustyfiles changed in Windows goes back (settings in %APPDATA% stay).
 fn before_uninstall() {
     let classes = rf_win::default_fm::CLASSES;
+    rf_win::default_fm::unregister_pdf(classes);
     if rf_win::default_fm::is_enabled(classes) {
         let _ = rf_win::default_fm::disable(classes);
     }

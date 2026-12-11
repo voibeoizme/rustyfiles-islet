@@ -200,6 +200,17 @@ pub mod theme {
         }
     }
 
+    type WindowStyleFn = fn(&mut Window, &mut App);
+    static WINDOW_STYLE: std::sync::OnceLock<WindowStyleFn> = std::sync::OnceLock::new();
+
+    pub fn set_window_style(f: WindowStyleFn) {
+        let _ = WINDOW_STYLE.set(f);
+    }
+
+    pub fn apply_window_style(window: &mut Window, cx: &mut App) {
+        if let Some(f) = WINDOW_STYLE.get() { f(window, cx); }
+    }
+
     type PaletteFn = fn(&Window) -> WindowPalette;
     type MaterialFn = fn(WindowBackgroundAppearance) -> WindowBackgroundAppearance;
 
@@ -278,6 +289,35 @@ pub mod prompt {
         show_builtin(title, detail, initial, placeholder, ok_label, on_ok, window, cx);
     }
 
+    /// Edit a capture shortcut, retrying invalid input from the original settings window.
+    pub fn capture_shortcut(
+        title: &'static str, initial: String, other: String, save: Box<dyn FnOnce(String, &mut App)>,
+        window: &mut Window, cx: &mut App,
+    ) {
+        capture_shortcut_prompt(title, initial, other, false, save, window, cx);
+    }
+
+    fn capture_shortcut_prompt(
+        title: &'static str, initial: String, other: String, invalid: bool,
+        save: Box<dyn FnOnce(String, &mut App)>, window: &mut Window, cx: &mut App,
+    ) {
+        let parent = window.window_handle();
+        let detail = if invalid {
+            crate::t!("That shortcut is invalid or already assigned to the other capture action.")
+        } else {
+            crate::t!("Enter a shortcut like ctrl-alt-s. Leave it empty to disable it.")
+        };
+        ask_text(title, Some(detail.into()), initial, "ctrl-alt-s".into(), crate::t!("Save"), Box::new(move |value, _, cx| {
+            if let Some(key) = crate::settings::capture_hotkey(&value, &other) {
+                save(key, cx);
+            } else {
+                cx.defer(move |cx| {
+                    let _ = parent.update(cx, |_, window, cx| capture_shortcut_prompt(title, value, other, true, save, window, cx));
+                });
+            }
+        }), window, cx);
+    }
+
     struct BuiltinPrompt {
         title: &'static str,
         detail: Option<String>,
@@ -298,6 +338,7 @@ pub mod prompt {
 
     impl Render for BuiltinPrompt {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            super::theme::apply_window_style(window, cx);
             let p = super::theme::WindowPalette::for_window(window);
             let input = self.input.clone();
             v_flex()

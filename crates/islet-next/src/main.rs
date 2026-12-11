@@ -97,6 +97,9 @@ fn main() {
     init_logging();
 
     let (snip_mode, open_settings, files) = parse_launch_args();
+    rf_islet::ui::theme::set_palette_provider(config::current_palette);
+    rf_islet::ui::theme::set_material_provider(config::cleartype_material);
+    rf_islet::ui::theme::set_window_style(config::apply_window_material);
     if snip_mode {
         gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(|cx| {
             rf_win::shell::mark_ui_thread();
@@ -159,8 +162,6 @@ fn main() {
         rf_islet::storage::set_app_dir(config::app_dir);
         rf_islet::pipe::set_pipe_app(STANDALONE_APP);
         rf_islet::ui::set_reveal_file(host::reveal_in_explorer);
-        rf_islet::ui::theme::set_palette_provider(config::current_palette);
-        rf_islet::ui::theme::set_material_provider(config::cleartype_material);
 
         let initial = config::StandaloneSettings::load();
         initial.apply_runtime();

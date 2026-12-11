@@ -1210,6 +1210,13 @@ impl Island {
 
     // ---- screenshots
 
+    fn report_capture_hotkeys(&mut self, failed: Vec<String>, cx: &mut Context<Self>) {
+        if !failed.is_empty() {
+            let message = format!("{} {}", t!("Windows could not register these shortcuts:"), failed.join(", "));
+            self.tool_done(t!("Capture shortcuts").to_owned(), Err(message), cx);
+        }
+    }
+
     /// A screenshot: rustyfiles' own snip (a part, a window or the whole screen), in a process of its own; it is copied, saved in
     /// Pictures\Screenshots, and its card comes up here (mark it up, send it, show it).
     pub(super) fn shoot(&mut self, cx: &mut Context<Self>) {
@@ -2958,6 +2965,18 @@ impl Island {
 
     /// The settings were read again.
     fn apply(&mut self, s: IsletSettings, city: String, location: bool, cx: &mut Context<Self>) {
+        if (self.s.record_area, self.s.record_fps, self.s.record_cursor, self.s.record_cursor_highlight, self.s.record_microphone, self.s.record_system_audio)
+            != (s.record_area, s.record_fps, s.record_cursor, s.record_cursor_highlight, s.record_microphone, s.record_system_audio)
+        {
+            self.rec_cfg = RecCfg {
+                screen: s.record_area == super::settings::RecordArea::Screen,
+                fps: if s.record_fps >= 45 { 60 } else { 30 },
+                cursor: s.record_cursor,
+                highlight: s.record_cursor_highlight,
+                mic: s.record_microphone,
+                system: s.record_system_audio,
+            };
+        }
         let music_was = self.s.music;
         let lyrics_were = self.s.lyrics;
         self.k = shape::factor(s.scale);
@@ -3634,12 +3653,21 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
         .detach();
     }
 
-    // messages from the main rustyfiles
-    if let Some(mut rx) = messages {
+    // These shortcuts belong to the live island, whether integrated or standalone.
+    if let Some(rx) = messages {
+        let (hotkey_tx, hotkey_rx) = futures::channel::mpsc::unbounded();
+        let mut commands = futures::stream::select(rx.map(|line| pipe::parse_command(&line)), hotkey_rx);
+        let mut capture_keys = (String::new(), String::new());
         let glass = glass.clone();
         cx.spawn(async move |cx| {
-            while let Some(line) = rx.next().await {
-                match pipe::parse_command(&line) {
+            let keys = (initial.islet.screenshot_hotkey, initial.islet.recording_hotkey);
+            if keys != capture_keys {
+                let failed = apply_capture_hotkeys(&keys, hotkey_tx.clone(), cx.background_executor()).await;
+                cx.update(|cx| view.update(cx, |me, cx| me.report_capture_hotkeys(failed, cx)));
+                capture_keys = keys;
+            }
+            while let Some(command) = commands.next().await {
+                match command {
                     Command::Stop => {
                         log::info!("islet: told to stop");
                         cx.update(|cx| view.update(cx, |me, cx| {
@@ -3655,6 +3683,12 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
                     Command::Reload => {
                         let h = host.clone();
                         let fresh = cx.background_executor().spawn(async move { h.reload_settings() }).await;
+                        let keys = (fresh.islet.screenshot_hotkey.clone(), fresh.islet.recording_hotkey.clone());
+                        if fresh.islet.enabled && keys != capture_keys {
+                            let failed = apply_capture_hotkeys(&keys, hotkey_tx.clone(), cx.background_executor()).await;
+                            cx.update(|cx| view.update(cx, |me, cx| me.report_capture_hotkeys(failed, cx)));
+                            capture_keys = keys;
+                        }
                         let off = cx.update(|cx| {
                             host.after_reload(&fresh, cx);
                             backdrop::set_plain(fresh.plain_glass);
@@ -3679,6 +3713,10 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
                             break;
                         }
                     }
+                    Command::Screenshot => cx.update(|cx| view.update(cx, |me, cx| { if me.s.screenshot { me.shoot(cx); } })),
+                    Command::Recording => cx.update(|cx| view.update(cx, |me, cx| {
+                        if me.rec.is_some() || me.rec_count.is_some() { me.record_stop(cx); } else if me.s.recording { me.record_go(cx); }
+                    })),
                     Command::Share(paths) => cx.update(|cx| view.update(cx, |me, cx| me.dropped(paths, cx))),
                     Command::Tools(paths) => cx.update(|cx| view.update(cx, |me, cx| me.open_tools(None, paths, cx))),
                     Command::ToolDone { title, result } => cx.update(|cx| view.update(cx, |me, cx| me.tool_done(title, result, cx))),
@@ -3688,6 +3726,28 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
         })
         .detach();
     }
+}
+
+async fn apply_capture_hotkeys(keys: &(String, String), sender: UnboundedSender<Command>, executor: &BackgroundExecutor) -> Vec<String> {
+    use rf_win::hotkey::{self, Slot};
+    let keys = keys.clone();
+    executor.spawn(async move {
+        let bindings = [(Slot::Screenshot, keys.0, Command::Screenshot), (Slot::Recording, keys.1, Command::Recording)];
+        // Drop both old bindings first so a shortcut can move from one action to the other.
+        for (slot, _, _) in &bindings { let _ = hotkey::set_for(*slot, None); }
+        let mut failed = Vec::new();
+        for (slot, keys, action) in bindings {
+            if keys.is_empty() { continue; }
+            let sender = sender.clone();
+            let command = action.clone();
+            hotkey::set_handler_for(slot, move || { let _ = sender.unbounded_send(command.clone()); });
+            if let Err(e) = hotkey::set_for(slot, Some(&keys)) {
+                log::warn!("islet: cannot register {action:?} ({keys}): {e:?}");
+                failed.push(keys);
+            }
+        }
+        failed
+    }).await
 }
 
 /// The time and date the island shows: 24 hours and day/month/year (as Islet), or as Windows writes them.

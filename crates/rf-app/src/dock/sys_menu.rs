@@ -85,6 +85,10 @@ pub fn want() {
     WANTED.store(true, Ordering::Relaxed);
 }
 
+pub fn is_wanted() -> bool {
+    WANTED.load(Ordering::Relaxed)
+}
+
 pub fn take_wanted() -> bool {
     WANTED.swap(false, Ordering::Relaxed)
 }

@@ -59,8 +59,8 @@ impl Section {
     /// ISLAND" named the island at the top).
     pub(crate) fn title_at(self, position: crate::settings::DockPosition) -> &'static str {
         match (self, position) {
-            (Section::Left, crate::settings::DockPosition::Right) => t!("ÜST ADA"),
-            (Section::Right, crate::settings::DockPosition::Right) => t!("ALT ADA"),
+            (Section::Left, crate::settings::DockPosition::Right | crate::settings::DockPosition::Left) => t!("ÜST ADA"),
+            (Section::Right, crate::settings::DockPosition::Right | crate::settings::DockPosition::Left) => t!("ALT ADA"),
             _ => self.title(),
         }
     }
@@ -122,6 +122,7 @@ pub(crate) enum Control {
     /// secret: a screenshot of Settings must not give the calendar away).
     Calendar(fn(&Settings) -> &str, fn(&mut Settings, String)),
     /// A number from a short list (a dropdown): the islands' corner radius, the previews' size (issue 463).
+    Position(fn(&Settings) -> crate::settings::DockPosition, fn(&mut Settings, crate::settings::DockPosition)),
     Pick(fn(&Settings) -> u8, fn(&mut Settings, u8), fn() -> Vec<(u8, String)>),
 }
 
@@ -244,9 +245,9 @@ pub(crate) fn entries() -> Vec<Entry> {
             General,
             dock,
             L::PanelRight,
-            t!("Dock sağ kenarda"),
-            Some(t!("Dock'u ekranın sağ kenarına taşı. Kapalıyken alt kenarda kalır.")),
-            Control::Switch(|s| s.dock_position == crate::settings::DockPosition::Right, |s, v| s.dock_position = if v { crate::settings::DockPosition::Right } else { crate::settings::DockPosition::Bottom }),
+            t!("Dock position"),
+            Some(t!("Choose which screen edge shows the Dock.")),
+            Control::Position(|s| s.dock_position, |s, v| s.dock_position = v),
         ),
         e(
             "dock-size",
@@ -347,6 +348,16 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("Masaüstünü göster şeridi"),
             Some(t!("Sağ adanın en sağında, zilden sonra ince bir şerit: tıklayınca bütün pencereler küçülür ve masaüstü görünür, bir daha tıklayınca geri gelir.")),
             Control::Switch(|s| s.dock_show_desktop, |s, v| s.dock_show_desktop = v),
+        ),
+        e(
+            "dock-hypertask",
+            "dock_hypertask",
+            General,
+            dock,
+            L::Activity,
+            t!("Open HyperTask instead of Windows' Task Manager"),
+            Some(t!("Install HyperTask in Settings › Add-ons to open it from the Dock.")),
+            Control::Switch(|s| s.dock_hypertask, |s, v| s.dock_hypertask = v),
         ),
         e(
             "dock-tray-compact",
@@ -865,6 +876,11 @@ fn note_line(p: &Palette, text: impl Into<SharedString>, warning: bool) -> Div {
     div().pl(px(50.)).pr_4().pb_3().text_xs().text_color(if warning { p.danger } else { p.text_secondary }).child(text.into())
 }
 
+fn position_choices() -> Vec<(crate::settings::DockPosition, String)> {
+    use crate::settings::DockPosition::{Bottom, Left, Right};
+    vec![(Left, t!("Dock left").into()), (Bottom, t!("Dock center").into()), (Right, t!("Dock right").into())]
+}
+
 fn apps_where_choices() -> Vec<(DockAppsWhere, String)> {
     vec![(DockAppsWhere::All, t!("Her ekranda hepsi").into()), (DockAppsWhere::Window, t!("Pencerenin olduğu ekranda").into()), (DockAppsWhere::Main, t!("Ana ekranda hepsi, diğerlerinde pencereninki").into())]
 }
@@ -921,6 +937,7 @@ fn live_control(p: &Palette, s: &Settings, e: &Entry) -> AnyElement {
                 Settings::set_dock_maximized_backdrop,
             )
         }
+        Control::Position(get, set) => dropdown(e.id, p, get(s), position_choices(), set),
         Control::Pick(get, set, choices) => dropdown(e.id, p, get(s), choices(), set),
         Control::AppsWhere(get, set) => dropdown(e.id, p, get(s), apps_where_choices(), set),
         Control::Search(get, set) => dropdown(e.id, p, get(s), search_choices(), set),
@@ -1011,6 +1028,7 @@ fn inert_control(p: &Palette, s: &Settings, e: &Entry) -> AnyElement {
         Control::Size(get, _) => label(get(s).percent_text(crate::i18n::is_tr())),
         Control::Magnify(get, _) => label(magnify_choices().into_iter().find(|(v, _)| *v == get(s)).map(|(_, l)| l).unwrap_or_default()),
         Control::MaximizedBackdrop(get, _) => label(maximized_backdrop_choices().into_iter().find(|(v, _)| *v == get(s)).map(|(_, l)| l).unwrap_or_default()),
+        Control::Position(get, _) => label(position_choices().into_iter().find(|(v, _)| *v == get(s)).map(|(_, l)| l).unwrap_or_default()),
         Control::Pick(get, _, choices) => label(choices().into_iter().find(|(v, _)| *v == get(s)).map(|(_, l)| l).unwrap_or_else(|| get(s).to_string())),
         Control::AppsWhere(get, _) => label(apps_where_choices().into_iter().find(|(v, _)| *v == get(s)).map(|(_, l)| l).unwrap_or_default()),
         Control::Search(get, _) => label(search_choices().into_iter().find(|(v, _)| *v == get(s)).map(|(_, l)| l).unwrap_or_default()),
@@ -1144,7 +1162,7 @@ mod tests {
         assert_eq!(secs, Section::ALL.to_vec(), "an empty section would be a heading with nothing under it");
         // the sections hold what the page promises
         let ids = |sec: Section| g.iter().find(|(s, _)| *s == sec).map(|(_, v)| v.iter().map(|e| e.field).collect::<Vec<_>>()).unwrap();
-        assert_eq!(ids(Section::General), ["dock_enabled", "dock_reserve", "dock_maximized_backdrop", "dock_backdrop_always", "shell_taskbar_fully_hidden", "dock_position", "dock_size", "dock_side_tall", "dock_autohide", "dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_opaque", "dock_adaptive_tone", "dock_performance", "dock_show_desktop", "dock_tray_compact", "dock_pins_left", "dock_labels", "dock_tray_two_rows", "dock_all_monitors", "dock_magnify", "dock_lively", "dock_lock_icons", "dock_corner_radius", "dock_preview_size", "dock_scroll_volume", "dock_switcher_hover_selects", "dock_start_grow"]);
+        assert_eq!(ids(Section::General), ["dock_enabled", "dock_reserve", "dock_maximized_backdrop", "dock_backdrop_always", "shell_taskbar_fully_hidden", "dock_position", "dock_size", "dock_side_tall", "dock_autohide", "dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_opaque", "dock_adaptive_tone", "dock_performance", "dock_show_desktop", "dock_hypertask", "dock_tray_compact", "dock_pins_left", "dock_labels", "dock_tray_two_rows", "dock_all_monitors", "dock_magnify", "dock_lively", "dock_lock_icons", "dock_corner_radius", "dock_preview_size", "dock_scroll_volume", "dock_switcher_hover_selects", "dock_start_grow"]);
         assert_eq!(ids(Section::Left), ["dock_own_start", "dock_start_main_only", "dock_start_recommended", "dock_search", "dock_search_hypersearch", "dock_weather_city"]);
         assert_eq!(ids(Section::Middle), ["dock_hover_previews", "dock_preview_middle_close", "dock_app_menu", "dock_thin_when_maximized", "dock_always_thin", "dock_apps_where", "dock_hide_places", "dock_running_divider", "dock_app_badges", "dock_ignored_apps"]);
         assert_eq!(ids(Section::Right), ["dock_own_control_centre", "dock_volume_preview_sound", "dock_own_calendar", "dock_calendar_url", "dock_own_notifications", "dock_battery_level", "dock_clock_seconds"]);
@@ -1215,6 +1233,7 @@ mod tests {
             Control::Size(get, set) => set(s, DockSizePref::at_position((get(s).position() + 1) % (rf_win::dock::size_live::POSITIONS + 1))),
             Control::Magnify(get, set) => set(s, magnify_choices().into_iter().map(|(v, _)| v).find(|v| *v != get(s)).unwrap()),
             Control::MaximizedBackdrop(get, set) => set(s, maximized_backdrop_choices().into_iter().map(|(v, _)| v).find(|v| *v != get(s)).unwrap()),
+            Control::Position(get, set) => set(s, super::position_choices().into_iter().map(|(v, _)| v).find(|v| *v != get(s)).unwrap()),
             Control::Pick(get, set, choices) => set(s, choices().into_iter().map(|(v, _)| v).find(|v| *v != get(s)).unwrap()),
             Control::AppsWhere(get, set) => set(s, apps_where_choices().into_iter().map(|(v, _)| v).find(|v| *v != get(s)).unwrap()),
             Control::Search(get, set) => set(s, search_choices().into_iter().map(|(v, _)| v).find(|v| *v != get(s)).unwrap()),

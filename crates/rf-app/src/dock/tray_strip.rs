@@ -484,8 +484,8 @@ fn source_rect(src: Source, cx: &App) -> Option<Rect> {
     let axes = |r| rf_win::dock::layout::edge_axes(r, edge);
     let glass = axes(glass);
     match src {
-        Source::Strip(j) => (j < st.lay.visible.len()).then(|| axes(ts::cell_rect(glass, unit, j))),
-        Source::Chevron => st.lay.chevron.then(|| axes(ts::chevron_rect(glass, unit, st.lay.visible.len()))),
+        Source::Strip(j) => (j < st.lay.visible.len()).then(|| rf_win::dock::layout::screen_axes(ts::cell_rect(glass, unit, j), edge)),
+        Source::Chevron => st.lay.chevron.then(|| rf_win::dock::layout::screen_axes(ts::chevron_rect(glass, unit, st.lay.visible.len()), edge)),
         Source::Overflow(k) => {
             // the overflow panel is a window of its own: its cells are in the monitor's scale, not the dock's size
             let scale = host::home_work(cx)?.0;
@@ -544,9 +544,9 @@ pub fn report_rects(cx: &App) {
     let glass = axes(glass);
     let mut rects: Vec<(IconKey, Rect)> = Vec::with_capacity(snap.icons.len());
     for (j, &i) in st.lay.visible.iter().enumerate() {
-        rects.push((snap.icons[i].key, axes(ts::cell_rect(glass, unit, j))));
+        rects.push((snap.icons[i].key, rf_win::dock::layout::screen_axes(ts::cell_rect(glass, unit, j), edge)));
     }
-    let chevron = axes(ts::chevron_rect(glass, unit, st.lay.visible.len()));
+    let chevron = rf_win::dock::layout::screen_axes(ts::chevron_rect(glass, unit, st.lay.visible.len()), edge);
     for (k, &i) in st.lay.overflow.iter().enumerate() {
         let r = if overflow_rect(cx).is_some() { source_rect(Source::Overflow(k), cx).unwrap_or(chevron) } else { chevron };
         rects.push((snap.icons[i].key, r));
@@ -941,11 +941,11 @@ fn drop_target_at(cursor: (i32, i32), cx: &App) -> Option<DropTarget> {
     let st = cx.try_global::<TrayState>()?;
     let (glass, unit) = glass_and_unit(cx)?;
     let edge = host::dock_edge(cx);
-    if edge == rf_win::dock::layout::DockEdge::Right {
+    if edge != rf_win::dock::layout::DockEdge::Bottom {
         if overflow_rect(cx).is_some_and(|r| r.contains(cursor.0, cursor.1)) {
             return Some(ts::drop_target(&Geometry { glass: Rect::new(0, 0, 0, 0), scale: unit, visible: st.lay.visible.len(), chevron: false, overflow: overflow_rect(cx) }, cursor));
         }
-        return Some(ts::drop_target(&Geometry { glass: rf_win::dock::layout::edge_axes(glass, edge), scale: unit, visible: st.lay.visible.len(), chevron: st.lay.chevron, overflow: None }, (cursor.1, cursor.0)));
+        return Some(ts::drop_target(&Geometry { glass: rf_win::dock::layout::edge_axes(glass, edge), scale: unit, visible: st.lay.visible.len(), chevron: st.lay.chevron, overflow: None }, rf_win::dock::layout::edge_point(cursor.0, cursor.1, edge)));
     }
     Some(ts::drop_target(&Geometry { glass, scale: unit, visible: st.lay.visible.len(), chevron: st.lay.chevron, overflow: overflow_rect(cx) }, cursor))
 }

@@ -1,7 +1,7 @@
 //! Configuration, theme palettes, portable storage path, and Windows startup registration for Islet Next.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use gpui_kit::{Hsla, Window, WindowAppearance, WindowBackgroundAppearance, rgb};
 use rf_islet::host::HostSettings;
@@ -20,6 +20,18 @@ pub enum ThemeMode {
     System,
     Light,
     Dark,
+    Black,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Material {
+    #[default]
+    Mica,
+    MicaAlt,
+    Acrylic,
+    Glass,
+    Solid,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -59,6 +71,8 @@ pub struct StandaloneSettings {
     pub weather_location: bool,
     pub plain_glass: bool,
     pub theme: ThemeMode,
+    pub material: Option<Material>,
+    pub theme_file: String,
     pub lang: LangMode,
     pub start_with_windows: bool,
     #[serde(default = "default_true")]
@@ -76,6 +90,8 @@ impl Default for StandaloneSettings {
             weather_location: true,
             plain_glass: false,
             theme: ThemeMode::System,
+            material: None,
+            theme_file: String::new(),
             lang: LangMode::System,
             start_with_windows: false,
             nearby_enabled: true,
@@ -152,9 +168,15 @@ impl StandaloneSettings {
         }
     }
 
+    pub fn window_material(&self) -> Material {
+        self.material.unwrap_or(if self.plain_glass { Material::Solid } else { Material::Mica })
+    }
+
     pub fn apply_runtime(&self) {
         set_theme_pref(self.theme);
-        set_plain_pref(self.plain_glass);
+        let colors = rf_islet::theme_file::parse_colors(&self.theme_file).unwrap_or_default();
+        *COLORS.write().unwrap_or_else(|e| e.into_inner()) = colors;
+        *MATERIAL.write().unwrap_or_else(|e| e.into_inner()) = self.window_material();
         rf_islet::glass::set_plain(self.plain_glass);
         rf_islet::i18n::set_lang(self.lang.to_islet());
     }
@@ -169,21 +191,21 @@ pub fn startup_registry_enabled() -> bool {
     rf_win::dialogs::starts_with_windows_as(STARTUP_VALUE_NAME)
 }
 
+type Colors = Vec<(String, Hsla)>;
+static COLORS: std::sync::RwLock<(Colors, Colors)> = std::sync::RwLock::new((Vec::new(), Vec::new()));
+static MATERIAL: std::sync::RwLock<Material> = std::sync::RwLock::new(Material::Mica);
 static THEME_PREF: AtomicU8 = AtomicU8::new(0);
-static PLAIN_GLASS: AtomicBool = AtomicBool::new(false);
 
 pub fn set_theme_pref(theme: ThemeMode) {
     let v = match theme {
         ThemeMode::System => 0,
         ThemeMode::Light => 1,
         ThemeMode::Dark => 2,
+        ThemeMode::Black => 3,
     };
     THEME_PREF.store(v, Ordering::Relaxed);
 }
 
-pub fn set_plain_pref(plain: bool) {
-    PLAIN_GLASS.store(plain, Ordering::Relaxed);
-}
 
 fn hex(c: u32) -> Hsla {
     rgb(c).into()
@@ -199,14 +221,52 @@ pub fn palette_for(theme: ThemeMode, window: &Window) -> WindowPalette {
     let dark = match theme {
         ThemeMode::System => matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
         ThemeMode::Light => false,
-        ThemeMode::Dark => true,
+        ThemeMode::Dark | ThemeMode::Black => true,
     };
+    themed_palette(dark, theme == ThemeMode::Black)
+}
+
+fn themed_palette(dark: bool, black: bool) -> WindowPalette {
     let mut p = if dark { WindowPalette::dark() } else { WindowPalette::light() };
-    if PLAIN_GLASS.load(Ordering::Relaxed) {
+    if black {
+        p.window_bg = hex(0);
+        p.titlebar_bg = hexa(0, 0.);
+        p.content_bg = hex(0);
+        p.card_bg = hex(0x0A0A0A);
+        p.text = hex(0xFFFFFF);
+        p.text_secondary = hexa(0xFFFFFF, 0.72);
+        p.text_tertiary = hexa(0xFFFFFF, 0.50);
+        p.border = hexa(0xFFFFFF, 0.14);
+        p.divider = hexa(0xFFFFFF, 0.12);
+        p.hover = hexa(0xFFFFFF, 0.08);
+        p.pressed = hexa(0xFFFFFF, 0.12);
+        p.selection = hexa(0xFFFFFF, 0.11);
+    } else if material() == Material::Solid {
         p.window_bg = if dark { hex(0x202020) } else { hex(0xF3F3F3) };
         p.content_bg = if dark { hex(0x191919) } else { hex(0xFAFAFA) };
     } else if !dark {
         p.content_bg = hexa(0xFFFFFF, 0.55);
+    }
+    let colors = COLORS.read().unwrap_or_else(|e| e.into_inner());
+    for (key, color) in if dark { &colors.0 } else { &colors.1 } {
+        match key.as_str() {
+            "window_bg" => p.window_bg = *color,
+            "titlebar_bg" => p.titlebar_bg = *color,
+            "content_bg" => p.content_bg = *color,
+            "card_bg" => p.card_bg = *color,
+            "border" => p.border = *color,
+            "divider" => p.divider = *color,
+            "text" => p.text = *color,
+            "text_secondary" => p.text_secondary = *color,
+            "text_tertiary" => p.text_tertiary = *color,
+            "accent" => p.accent = *color,
+            "accent_text" => p.accent_text = *color,
+            "hover" => p.hover = *color,
+            "pressed" => p.pressed = *color,
+            "selection" => p.selection = *color,
+            "danger" => p.danger = *color,
+            _ => {}
+        }
     }
     p
 }
@@ -215,13 +275,18 @@ pub fn current_palette(window: &Window) -> WindowPalette {
     let theme = match THEME_PREF.load(Ordering::Relaxed) {
         1 => ThemeMode::Light,
         2 => ThemeMode::Dark,
+        3 => ThemeMode::Black,
         _ => ThemeMode::System,
     };
     palette_for(theme, window)
 }
 
+fn material() -> Material {
+    *MATERIAL.read().unwrap_or_else(|e| e.into_inner())
+}
+
 pub fn cleartype_material(wanted: WindowBackgroundAppearance) -> WindowBackgroundAppearance {
-    if PLAIN_GLASS.load(Ordering::Relaxed) {
+    if THEME_PREF.load(Ordering::Relaxed) == 3 {
         return match wanted {
             WindowBackgroundAppearance::Transparent => WindowBackgroundAppearance::Transparent,
             _ => WindowBackgroundAppearance::Opaque,
@@ -229,8 +294,74 @@ pub fn cleartype_material(wanted: WindowBackgroundAppearance) -> WindowBackgroun
     }
     match wanted {
         WindowBackgroundAppearance::Transparent | WindowBackgroundAppearance::Opaque => wanted,
-        _ if std::env::var_os("RUSTYFILES_NO_BACKDROP").is_none() && rf_win::osver::system_backdrops() => wanted,
+        _ if std::env::var_os("RUSTYFILES_NO_BACKDROP").is_none() && rf_win::osver::system_backdrops() => match material() {
+            Material::Mica => WindowBackgroundAppearance::MicaBackdrop,
+            Material::MicaAlt => WindowBackgroundAppearance::MicaAltBackdrop,
+            Material::Acrylic => WindowBackgroundAppearance::Blurred,
+            Material::Glass => WindowBackgroundAppearance::Transparent,
+            Material::Solid => WindowBackgroundAppearance::Opaque,
+        },
         _ => WindowBackgroundAppearance::Opaque,
+    }
+}
+
+#[derive(Default)]
+struct WindowMaterial {
+    applied: Option<(WindowBackgroundAppearance, bool)>,
+    glass: Option<isize>,
+}
+
+impl Drop for WindowMaterial {
+    fn drop(&mut self) {
+        if let Some(hwnd) = self.glass.take() {
+            rf_win::glass::detach(hwnd);
+        }
+    }
+}
+
+#[derive(Default)]
+struct WindowMaterials(std::collections::HashMap<gpui_kit::WindowId, WindowMaterial>);
+impl gpui_kit::Global for WindowMaterials {}
+
+pub fn apply_window_material(window: &mut Window, cx: &mut gpui_kit::App) {
+    let wanted = cleartype_material(WindowBackgroundAppearance::MicaBackdrop);
+    let dark = match THEME_PREF.load(Ordering::Relaxed) {
+        1 => false,
+        2 | 3 => true,
+        _ => matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
+    };
+    let hwnd = rf_islet::ui::hwnd_of(window);
+    if hwnd == 0 { return; }
+    if !cx.has_global::<WindowMaterials>() {
+        cx.set_global(WindowMaterials::default());
+        cx.on_window_closed(|cx, id| {
+            cx.global_mut::<WindowMaterials>().0.remove(&id);
+        }).detach();
+    }
+    let id = window.window_handle().window_id();
+    if let Some(state) = cx.global::<WindowMaterials>().0.get(&id)
+        && state.applied == Some((wanted, dark))
+    {
+        if state.glass.is_some() && matches!(rf_win::glass::state(hwnd), rf_win::glass::GlassState::Failed(_)) {
+            rf_win::glass::detach(hwnd);
+            cx.global_mut::<WindowMaterials>().0.get_mut(&id).unwrap().glass = None;
+            window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+        }
+        return;
+    }
+    let state = cx.global_mut::<WindowMaterials>().0.entry(id).or_default();
+    state.applied = Some((wanted, dark));
+    rf_win::window::set_dark_mode(hwnd, dark);
+    if wanted == WindowBackgroundAppearance::Transparent {
+        window.set_background_appearance(wanted);
+        if rf_win::glass::attach(hwnd, dark) {
+            state.glass = Some(hwnd);
+        } else {
+            window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+        }
+    } else {
+        if let Some(old) = state.glass.take() { rf_win::glass::detach(old); }
+        window.set_background_appearance(wanted);
     }
 }
 
@@ -240,14 +371,14 @@ pub fn apply_component_theme(cx: &mut gpui_kit::App) {
     let pref = cx.try_global::<StandaloneSettings>().map(|s| s.theme).unwrap_or(ThemeMode::System);
     match pref {
         ThemeMode::Light => Theme::change(GpuiThemeMode::Light, None, cx),
-        ThemeMode::Dark => Theme::change(GpuiThemeMode::Dark, None, cx),
+        ThemeMode::Dark | ThemeMode::Black => Theme::change(GpuiThemeMode::Dark, None, cx),
         ThemeMode::System => Theme::sync_system_appearance(None, cx),
     }
     // Keep the component root clear so the Mica backdrop shows through cleanly instead of a white layer.
     Theme::update(cx, |t| t.background = gpui_kit::transparent_black());
     Theme::update(cx, |t| {
         let dark = t.mode.is_dark();
-        let p = if dark { WindowPalette::dark() } else { WindowPalette::light() };
+        let p = themed_palette(dark, pref == ThemeMode::Black);
         t.selection = p.accent.opacity(if dark { 0.45 } else { 0.32 });
     });
     if std::path::Path::new(r"C:\Windows\Fonts\SegUIVar.ttf").exists() {
@@ -274,7 +405,9 @@ mod tests {
         let mut s = StandaloneSettings::default();
         s.weather_city = "Hanoi".into();
         s.weather_location = false;
-        s.theme = ThemeMode::Dark;
+        s.theme = ThemeMode::Black;
+        s.material = Some(Material::Glass);
+        s.theme_file = "[dark]\naccent = '#123456'".into();
         s.lang = LangMode::Vi;
         s.plain_glass = true;
         s.start_with_windows = true;
@@ -284,6 +417,14 @@ mod tests {
         let encoded = toml::to_string_pretty(&s).unwrap();
         let decoded: StandaloneSettings = toml::from_str(&encoded).unwrap();
         assert_eq!(decoded, s);
+    }
+
+    #[test]
+    fn old_settings_keep_the_plain_window_preference() {
+        let s: StandaloneSettings = toml::from_str("plain_glass = true").unwrap();
+        assert_eq!(s.window_material(), Material::Solid);
+        let s: StandaloneSettings = toml::from_str("").unwrap();
+        assert_eq!(s.window_material(), Material::Mica);
     }
 
     #[test]

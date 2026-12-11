@@ -2,6 +2,27 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.13.7 (11/12/2026), trên rustyfiles 1.1.6
+
+- Sửa viền kính lớn còn lại trên màn hình khi bấm chuột phải vào logo Windows trên Dock: khung viền giờ ôm đúng menu.
+
+## Islet 0.13.6 (11/12/2026), trên rustyfiles 1.1.6
+
+- Thêm HyperTask vào Tiện ích bổ sung, có nút **Mở** và tuỳ chọn dùng từ Dock.
+- Chuột phải vào logo Windows trên Dock chỉ hiện menu công cụ hệ thống.
+- Có thể đặt phím tắt toàn hệ thống để chụp hoặc bắt đầu và dừng quay màn hình khi Islet chạy.
+- Rustyfiles có thể được chọn làm ứng dụng mặc định cho tệp PDF trong Cài đặt Windows. Tệp mở thẳng trong trình xem PDF của Công cụ.
+
+## Islet 0.13.5 (10/12/2026), trên rustyfiles 1.1.6
+
+- Thay công tắc Dock cạnh phải bằng mục **Vị trí Dock** với ba lựa chọn **Trái**, **Giữa** (cạnh dưới) và **Phải**.
+
+## Islet 0.13.4 (10/12/2026), trên rustyfiles 1.1.6
+
+- Các ô trong Công cụ văn phòng có cùng chiều rộng và chiều cao ở mọi nhóm.
+- Islet Next có màu đen OLED, nhập bảng màu sáng/tối từ tệp `theme.toml` của Rustyfiles và chọn chất liệu cửa sổ Mica, Mica Alt, Acrylic, HyperGlass hoặc nền đặc. Cấu hình giao diện được lưu riêng cho bản độc lập.
+- Đảo thu gọn hiển thị giờ giữa thời tiết và ngày. Thanh bên Rustyfiles đặt Thùng rác ngay trên Cài đặt. Sửa lỗi chữ mô tả trong Cài đặt tiếp tục bị bôi xanh sau khi thả chuột.
+
 ## Islet 0.13.3 (10/12/2026), trên rustyfiles 1.1.6
 
 - Nâng nền Rustyfiles lên [1.1.6](https://github.com/gelenmedya/rustyfiles/releases/tag/v1.1.6), có chế độ Ảnh, ghim và đặt tên tab, sắp xếp theo nhiều cột cùng các bản sửa lỗi bảo mật của upstream.

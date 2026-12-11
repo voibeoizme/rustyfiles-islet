@@ -24,6 +24,8 @@ pub fn pipe_app() -> &'static str {
 pub enum Command {
     Stop,
     Reload,
+    Screenshot,
+    Recording,
     /// Send these files: the island lists the devices for them.
     Share(Vec<PathBuf>),
     /// Open Tools with these files.

@@ -6149,10 +6149,21 @@ impl Workspace {
             ));
         }
         col = col.child(div().h_2().when(explorer_look, |d| d.flex_shrink_0()));
-        // HyperDownload and the Recycle Bin: at the bottom, above Settings, where they stay while the list scrolls; or in the list,
-        // under the tags, as before (Settings › Appearance › Sidebar sections)
         let in_list = cx.global::<crate::settings::Settings>().sidebar_bin_in_list;
         let mut bottom: Vec<AnyElement> = Vec::new();
+        bottom.push(self.sidebar_item(
+            "sb-tools".into(),
+            L::Briefcase,
+            p.accent,
+            t!("Araçlar").into(),
+            Location::Tools,
+            cur == Location::Tools,
+            false,
+            None,
+            p,
+            cx,
+            &[],
+        ).into_any_element());
         // HyperDownload's page, when the add-on is installed (above the Recycle Bin)
         if self.hd_installed && !hd_top {
             let row = self.sidebar_item(
@@ -6178,37 +6189,20 @@ impl Workspace {
         // (it can be left out, Settings › Appearance › Sidebar sections: discussion 720)
         if shown("recycle") {
             let row = self.sidebar_item(
-            "sb-recycle".into(),
-            L::Trash,
-            p.text_secondary,
-            t!("Geri Dönüşüm Kutusu").into(),
-            Location::RecycleBin,
-            cur == Location::RecycleBin,
-            false,
-            None,
-            p,
-            cx,
-            &["user-trash"],
+                "sb-recycle".into(),
+                L::Trash,
+                p.text_secondary,
+                t!("Geri Dönüşüm Kutusu").into(),
+                Location::RecycleBin,
+                cur == Location::RecycleBin,
+                false,
+                None,
+                p,
+                cx,
+                &["user-trash"],
             );
-            if in_list {
-                col = col.child(row);
-            } else {
-                bottom.push(row.into_any_element());
-            }
+            bottom.push(row.into_any_element());
         }
-        bottom.push(self.sidebar_item(
-            "sb-tools".into(),
-            L::Briefcase,
-            p.accent,
-            t!("Araçlar").into(),
-            Location::Tools,
-            cur == Location::Tools,
-            false,
-            None,
-            p,
-            cx,
-            &[],
-        ).into_any_element());
         let settings = self.sidebar_item(
             "sb-settings".into(),
             L::Settings,

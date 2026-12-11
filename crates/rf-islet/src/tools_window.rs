@@ -854,7 +854,27 @@ impl ToolsWindow {
         row
     }
 
-    fn grid(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+    fn grid(&self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> Div {
+        const WIDTH: f32 = 210.;
+        const PAD: f32 = 14.;
+        const GAP: f32 = 6.;
+        const ICON: f32 = 22.;
+        const TITLE_LINE: f32 = 21.;
+        const BODY_LINE: f32 = 18.;
+        let inset = 2. * (PAD + 1.); // padding and border on both sides
+        let text_height = |text: &'static str, size: f32, line: f32, weight: FontWeight| {
+            let mut font = window.text_style().font();
+            font.weight = weight;
+            let run = TextRun { len: text.len(), font, color: p.text, background_color: None, underline: None, strikethrough: None };
+            window.text_system().shape_text(text.into(), px(size), &[run], Some(px(WIDTH - inset)), None)
+                .map(|lines| lines.iter().map(|l| f32::from(l.size(px(line)).height)).sum::<f32>())
+                .unwrap_or(line)
+        };
+        let card_height = Tool::ALL.into_iter().map(|tool| {
+            let title = text_height(name(tool), 14., TITLE_LINE, FontWeight::SEMIBOLD);
+            let body = text_height(self.missing_office(tool).unwrap_or(about(tool)), 12., BODY_LINE, FontWeight::NORMAL);
+            inset + ICON + 2. * GAP + title + body
+        }).fold(176., f32::max);
         let fits = Tool::for_files(&self.files);
         let mut col = v_flex().gap(px(16.)).child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(t!("Tools")));
         col = col.child(self.drop_zone(p, cx));
@@ -872,17 +892,19 @@ impl ToolsWindow {
                 row = row.child(
                     v_flex()
                         .id(id)
-                        .w(px(210.))
-                        .p(px(14.))
-                        .gap(px(6.))
+                        .w(px(WIDTH))
+                        .h(px(card_height))
+                        .flex_shrink_0()
+                        .p(px(PAD))
+                        .gap(px(GAP))
                         .rounded(px(12.))
                         .border_1()
                         .border_color(p.border)
                         .when(dim, |d| d.opacity(0.4))
                         .when(!dim, |d| d.cursor_pointer().hover(|s| s.bg(p.hover)))
-                        .child(Icon::new(icon(t)).size(px(22.)).text_color(p.accent))
-                        .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(name(t)))
-                        .child(div().text_size(px(12.)).text_color(p.text_secondary).child(no_office.unwrap_or(about(t))))
+                        .child(Icon::new(icon(t)).size(px(ICON)).text_color(p.accent))
+                        .child(div().w_full().text_size(px(14.)).line_height(px(TITLE_LINE)).font_weight(FontWeight::SEMIBOLD).child(name(t)))
+                        .child(div().w_full().text_size(px(12.)).line_height(px(BODY_LINE)).font_weight(FontWeight::NORMAL).text_color(p.text_secondary).child(no_office.unwrap_or(about(t))))
                         .when(!dim, |d| {
                             d.on_mouse_down(
                                 MouseButton::Left,
@@ -1306,7 +1328,7 @@ impl Render for ToolsWindow {
             self.open_with(tool, files, cx);
         }
         let main = match self.tool {
-            None => self.grid(&p, cx),
+            None => self.grid(&p, window, cx),
             Some(t) => self.tool_page(t, &p, cx),
         };
         let drop_fill = p.hover;
@@ -1340,7 +1362,8 @@ struct StandaloneToolsWin {
 }
 
 impl Render for StandaloneToolsWin {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        theme::apply_window_style(window, cx);
         let p = Palette::for_window(window);
         if self.last_dark != Some(p.dark) {
             self.last_dark = Some(p.dark);

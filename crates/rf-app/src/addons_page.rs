@@ -508,6 +508,9 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             }
             (None, Some(h)) => {
                 let mut row = h_flex().gap_2();
+                if id == crate::dock::actions::HYPERTASK_ADDON {
+                    row = row.child(button("addon-open-hypertask", p, t!("Aç"), |_, _| crate::dock::actions::open_hypertask()));
+                }
                 if available && addons::newer(&info.version, &h.version) {
                     let i = info.clone();
                     row = row.child(button(SharedString::from(format!("addon-update-{id}")), p, t!("Güncelle"), move |_, cx| install(i.clone(), cx)));

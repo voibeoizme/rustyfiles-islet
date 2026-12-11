@@ -39,6 +39,53 @@ pub const ARCHIVE_EXTS: [&str; 9] = [".zip", ".7z", ".rar", ".tar", ".tgz", ".tx
 const PROGID: &str = "rustyfiles.Archive";
 /// Name under RegisteredApplications (`ms-settings:defaultapps?registeredAppUser=rustyfiles`).
 pub const APP_NAME: &str = "rustyfiles";
+pub const OPEN_PDF_ARG: &str = "--open-pdf";
+const PDF_PROGID: &str = "rustyfiles.PDF";
+const PDF_APP: &str = "rustyfiles.PDF";
+
+/// Registers only PDF, independently of the default file manager and archive settings.
+pub fn register_pdf(exe: &str, classes_root: &str) -> anyhow::Result<()> {
+    let base = CURRENT_USER.create(classes_root)?;
+    let pdf = base.create(PDF_PROGID)?;
+    pdf.set_string("", "PDF")?;
+    pdf.create(r"shell\open\command")?.set_string("", format!("\"{exe}\" {OPEN_PDF_ARG} \"%1\""))?;
+    pdf.create("DefaultIcon")?.set_string("", format!("\"{exe}\",0"))?;
+    let app = pdf.create("Application")?;
+    app.set_string("ApplicationName", "Rustyfiles PDF")?;
+    app.set_string("ApplicationIcon", format!("\"{exe}\",0"))?;
+    base.create(r".pdf\OpenWithProgids")?.set_string(PDF_PROGID, "")?;
+    let root = software_root(classes_root);
+    let caps_path = format!(r"{root}\{PDF_APP}\Capabilities");
+    let caps = CURRENT_USER.create(&caps_path)?;
+    caps.set_string("ApplicationName", "Rustyfiles PDF")?;
+    caps.set_string("ApplicationDescription", "Rustyfiles PDF")?;
+    caps.create("FileAssociations")?.set_string(".pdf", PDF_PROGID)?;
+    CURRENT_USER.create(format!(r"{root}\RegisteredApplications"))?.set_string(PDF_APP, &caps_path)?;
+    Ok(())
+}
+
+pub fn open_pdf_defaults(exe: &str) -> anyhow::Result<()> {
+    register_pdf(exe, CLASSES)?;
+    unsafe {
+        use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+    }
+    crate::shell::open(std::path::Path::new("ms-settings:defaultapps?registeredAppUser=rustyfiles.PDF"))
+}
+
+pub fn unregister_pdf(classes_root: &str) {
+    if let Ok(base) = CURRENT_USER.open(classes_root) {
+        if let Ok(with) = base.open(r".pdf\OpenWithProgids") {
+            let _ = with.remove_value(PDF_PROGID);
+        }
+        let _ = base.remove_tree(PDF_PROGID);
+    }
+    let root = software_root(classes_root);
+    let _ = CURRENT_USER.remove_tree(format!(r"{root}\{PDF_APP}"));
+    if let Ok(apps) = CURRENT_USER.open(format!(r"{root}\RegisteredApplications")) {
+        let _ = apps.remove_value(PDF_APP);
+    }
+}
 
 /// `Software` for `Software\Classes` (tests use a scratch root).
 fn software_root(classes_root: &str) -> &str {
@@ -342,6 +389,24 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn pdf_registration_is_independent_of_the_default_file_manager() {
+        let root = format!(r"Software\rustyfiles-test-pdf-{}\Classes", std::process::id());
+        let exe = r"C:\Program Files\Rustyfiles\rustyfiles.exe";
+        register_pdf(exe, &root).unwrap();
+        assert_eq!(
+            verb_command(&root, r"rustyfiles.PDF\shell\open").as_deref(),
+            Some(r#""C:\Program Files\Rustyfiles\rustyfiles.exe" --open-pdf "%1""#),
+        );
+        assert!(!is_enabled(&root));
+        enable(exe, &root).unwrap();
+        disable(&root).unwrap();
+        assert!(verb_command(&root, r"rustyfiles.PDF\shell\open").is_some());
+        unregister_pdf(&root);
+        assert!(verb_command(&root, r"rustyfiles.PDF\shell\open").is_none());
+        let _ = CURRENT_USER.remove_tree(software_root(&root));
+    }
 
     #[test]
     fn enable_disable_in_scratch_key() {

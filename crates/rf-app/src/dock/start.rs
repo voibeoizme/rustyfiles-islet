@@ -217,6 +217,7 @@ pub struct StartView {
     power_items: Vec<PowerAction>,
     /// The Start button's own menu (a right click on the logo: `sys_menu.rs`) is open, and the row the keyboard is on.
     sys_menu: bool,
+    system_menu_only: bool,
     sys_hi: usize,
     /// When the "Emin misiniz?" question appeared (an "Evet" in the first moments is not an answer: `power::yes_counts`).
     power_since: Option<Instant>,
@@ -450,6 +451,7 @@ impl StartView {
             power_hi: 0,
             power_items: power::items(false),
             sys_menu: false,
+            system_menu_only: false,
             sys_hi: 0,
             power_since: None,
             confirm_yes: false,
@@ -494,6 +496,11 @@ impl StartView {
         self.anim = Some((Instant::now(), true));
         self.app_menu = None;
         self.sys_menu = super::sys_menu::take_wanted();
+        self.system_menu_only = self.sys_menu;
+        if self.system_menu_only {
+            self._watch = None;
+            self.popup = None;
+        }
         self.sys_hi = 0;
         self.power = PowerMenu::Closed;
         self.power_since = None;
@@ -563,7 +570,7 @@ impl StartView {
 
     /// The window is on the screen: the glass goes on, the keyboard goes to the field.
     pub fn on_shown(&mut self, dark: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.popup.is_none() && self.shown {
+        if self.popup.is_none() && self.shown && !self.system_menu_only {
             // an island growing into this panel: its glass is a shape in the window that the growth moves (grow_host.rs)
             self.popup = Some(match super::grow_host::shape_for_attach(PanelId::START, cx) {
                 Some((shape, radius)) => PopupGlass::start_dock_panel_shaped(self.hwnd, dark, shape, radius),
@@ -571,8 +578,12 @@ impl StartView {
             });
             self._watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
         }
-        self.sync_placeholder(window, cx);
-        self.focus_field(window, cx);
+        if self.system_menu_only {
+            self.page_focus.focus(window, cx);
+        } else {
+            self.sync_placeholder(window, cx);
+            self.focus_field(window, cx);
+        }
         cx.notify();
     }
 
@@ -999,14 +1010,30 @@ impl StartView {
 
     /// The Start button's own menu, in the open panel (a right click on the logo; `panel::start_system_menu_on`).
     pub fn open_sys_menu(&mut self, cx: &mut Context<Self>) {
-        if !self.live() {
+        if !self.open() {
             return;
         }
+        self.folder = None;
         self.app_menu = None;
         self.power = PowerMenu::Closed;
         self.sys_menu = true;
+        self.system_menu_only = true;
+        self.popup = None;
+        self._watch = None;
         self.sys_hi = 0;
         cx.notify();
+    }
+
+    /// Windows draws the native frame around the HWND, so its bounds must follow the menu itself.
+    pub fn system_menu_size(&self) -> Option<(f32, f32)> {
+        if !self.system_menu_only || !self.open() {
+            return None;
+        }
+        Some(match self.power {
+            PowerMenu::Closed => (MENU_W + 12.0, super::sys_menu::height(&super::sys_menu::rows(), MENU_ROW) + 2.0),
+            PowerMenu::Open => (MENU_W, self.power_items.len() as f32 * MENU_ROW + 14.0),
+            PowerMenu::Confirming(_) => (MENU_W + 24.0, 132.0),
+        })
     }
 
     /// A row of the Start button's menu was chosen.
@@ -1282,6 +1309,9 @@ impl StartView {
         if menu == PowerMenu::Open && before == PowerMenu::Closed {
             self.power_items = power::items(power::hibernate_offered());
         }
+        if self.system_menu_only && menu != before && menu != PowerMenu::Closed {
+            cx.defer(|cx| super::panel::place_again(PanelId::START, cx));
+        }
         if matches!(menu, PowerMenu::Confirming(_)) {
             if before != menu {
                 self.power_since = Some(Instant::now());
@@ -1386,6 +1416,7 @@ impl StartView {
                 (_, "escape") => {
                     let (menu, _) = self.power.escape();
                     self.set_power(menu, cx);
+                    if self.system_menu_only && menu == PowerMenu::Closed { self.finish(cx); }
                     cx.stop_propagation();
                 }
                 (PowerMenu::Open, "up" | "down") => {
@@ -1419,6 +1450,7 @@ impl StartView {
             match key {
                 "escape" => {
                     self.sys_menu = false;
+                    self.finish(cx);
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -1654,6 +1686,15 @@ impl Render for StartView {
         // hidden: nothing to build
         if !self.shown {
             return div().size_full().into_any_element();
+        }
+        if self.system_menu_only {
+            let (pal, _) = super::host::frame_palette(&self.island, window);
+            if !self.page_focus.is_focused(window) { self.page_focus.focus(window, cx); }
+            return div().id("start-system-menu-only").track_focus(&self.page_focus).size_full().relative().text_size(px(13.))
+                .text_color(pal.text().hsla())
+                .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.on_key(ev, window, cx)))
+                .children(self.render_overlays(pal, window, cx))
+                .into_any_element();
         }
         let scale = cx.global::<Env>().scale;
         if (scale - self.icon_scale).abs() > 0.001 {
@@ -2006,7 +2047,6 @@ impl StartView {
         // ---- the Start button's own menu, at the bottom left above the logo (it scrolls when the panel is lower than the list)
         if self.sys_menu {
             let rows = super::sys_menu::rows();
-            let h = super::sys_menu::height(&rows, MENU_ROW).min((view_h - 16.0).max(MENU_ROW * 3.0));
             let hi = self.sys_hi.min(rows.len().saturating_sub(1));
             out.push(backdrop(cx).into_any_element());
             let mut col = v_flex().w_full();
@@ -2021,10 +2061,7 @@ impl StartView {
                 div()
                     .id("start-sys-menu")
                     .absolute()
-                    .left(px(8.))
-                    .bottom(px(extra_bottom + 8.0))
-                    .w(px(MENU_W + 12.0))
-                    .h(px(h))
+                    .inset_0()
                     .p(px(6.))
                     .rounded(theme::RADIUS)
                     .bg(menu_fill)
@@ -2080,7 +2117,7 @@ impl StartView {
                         .child(
                             v_flex()
                                 .id("start-power-menu")
-                                .w(px(MENU_W + 24.0))
+                                .map(|d| if self.system_menu_only { d.size_full() } else { d.w(px(MENU_W + 24.0)) })
                                 .p(px(14.))
                                 .gap_2()
                                 .rounded(theme::RADIUS)
@@ -2101,12 +2138,16 @@ impl StartView {
                 let mut col = v_flex()
                     .id("start-power-menu")
                     .absolute()
-                    .right(px(power_right))
-                    .map(|d| match head {
-                        Some(h) => d.top(px(h.power_menu_top())),
-                        None => d.bottom(px(BOTTOM_H + 6.0)),
+                    .map(|d| {
+                        if self.system_menu_only {
+                            return d.inset_0().overflow_y_scroll();
+                        }
+                        let d = d.right(px(power_right)).w(px(MENU_W));
+                        match head {
+                            Some(h) => d.top(px(h.power_menu_top())),
+                            None => d.bottom(px(BOTTOM_H + 6.0)),
+                        }
                     })
-                    .w(px(MENU_W))
                     .p(px(6.))
                     .rounded(theme::RADIUS)
                     .bg(menu_fill)
@@ -2127,6 +2168,7 @@ impl StartView {
 /// A mouse press outside a menu or the question: it goes away (and the click is not passed on to what lies under it).
 fn dismiss_listener(cx: &mut Context<StartView>) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
     cx.listener(|this: &mut StartView, _: &MouseDownEvent, _, cx| {
+        if this.system_menu_only { this.finish(cx); }
         this.app_menu = None;
         this.sys_menu = false;
         this.quiet();

@@ -347,6 +347,7 @@ impl NoteWindow {
 
 impl Render for NoteWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        theme::apply_window_style(window, cx);
         let p = Palette::for_window(window);
         let section = |icon: L, text: &'static str| {
             h_flex().gap(px(8.)).items_center().pt(px(6.)).text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(Icon::new(icon).size(px(16.))).child(text)

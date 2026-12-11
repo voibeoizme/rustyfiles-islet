@@ -728,7 +728,7 @@ impl MiddleIsland {
         for (item, &(x, w)) in self.items.iter().zip(&self.rest_items) {
             let DockItem::App(a) = item else { continue };
             let (left, right) = min_target_span(glass.left, x, w, unit);
-            let r = rf_win::dock::layout::edge_axes(rf_win::dock::layout::Rect::new(left, glass.top, right, glass.bottom), edge);
+            let r = rf_win::dock::layout::screen_axes(rf_win::dock::layout::Rect::new(left, glass.top, right, glass.bottom), edge);
             targets.extend(a.windows.iter().map(|&h| (h, [r.left, r.top, r.right, r.bottom])));
         }
         rf_win::shellhost::shellhook::set_min_targets(self.mon.0, targets);
@@ -1299,7 +1299,12 @@ impl Render for MiddleIsland {
         let env = host::env_on(self.mon, cx);
         let mon = self.mon;
         let vertical = host::vertical(cx);
-        let physical = |b: [f32; 4]| if vertical { [b[1], b[0], b[3], b[2]] } else { b };
+        let left_edge = host::dock_edge(cx) == rf_win::dock::layout::DockEdge::Left;
+        let window_width_px = f32::from(window.viewport_size().width) * window.scale_factor();
+        let physical = |b: [f32; 4]| if vertical {
+            let x = if left_edge { window_width_px - b[1] - b[3] } else { b[1] };
+            [x, b[0], b[3], b[2]]
+        } else { b };
         // the dock's size factor: the arithmetic below is in dock units, a length is drawn as units times `k`
         let k = env.size;
         let u = move |v: f32| px(v * k);
@@ -1339,7 +1344,10 @@ impl Render for MiddleIsland {
         }
         let mut inset = host::insets_on(mon, Kind::Middle, cx);
         inset.margins = inset.margins.map(|v| v / k);
-        if vertical { inset.margins = [inset.margins[1], inset.margins[0], inset.margins[3], inset.margins[2]]; }
+        if vertical {
+            let [left, top, right, bottom] = inset.margins;
+            inset.margins = if left_edge { [top, right, bottom, left] } else { [top, left, bottom, right] };
+        }
         inset.growth /= k;
         let [ml, _, mr, mb] = inset.margins;
         // The window may be narrower than the icons want (the side islands and the screen leave it less): lay the icons out for the
@@ -1477,7 +1485,7 @@ impl Render for MiddleIsland {
                 DockItem::Separator => div()
                     .absolute()
                     .when(!vertical, |d| d.left(u(x)).bottom(u(mb + baseline + (ICON_REST - 36.0) * sq.icon / 2.0)).w(u(w)).h(u(36. * sq.icon)))
-                    .when(vertical, |d| d.top(u(x)).right(u(mb + baseline + (ICON_REST - 36.0) * sq.icon / 2.0)).h(u(w)).w(u(36. * sq.icon)))
+                    .when(vertical, |d| d.top(u(x)).map(|d| if left_edge { d.left(u(mb + baseline + (ICON_REST - 36.0) * sq.icon / 2.0)) } else { d.right(u(mb + baseline + (ICON_REST - 36.0) * sq.icon / 2.0)) }).h(u(w)).w(u(36. * sq.icon)))
                     .bg(pal.separator().hsla())
                     .into_any_element(),
                 DockItem::App(_) | DockItem::Place(_) => {
@@ -1523,13 +1531,13 @@ impl Render for MiddleIsland {
                         picture
                     } else {
                         let g = grow * w;
-                        div().absolute().when(!vertical, |d| d.left(u(dx - g)).top(u(-up - g))).when(vertical, |d| d.top(u(dx - g)).left(u(-up - g))).w(u(w + 2.0 * g)).h(u(w + 2.0 * g)).opacity(opacity).child(picture).into_any_element()
+                        div().absolute().when(!vertical, |d| d.left(u(dx - g)).top(u(-up - g))).when(vertical, |d| d.top(u(dx - g)).map(|d| if left_edge { d.right(u(-up - g)) } else { d.left(u(-up - g)) })).w(u(w + 2.0 * g)).h(u(w + 2.0 * g)).opacity(opacity).child(picture).into_any_element()
                     };
                     div()
                         .id(("dock-item", ix))
                         .absolute()
                         .when(!vertical, |d| d.left(u(x)).bottom(u(mb + baseline)))
-                        .when(vertical, |d| d.top(u(x)).right(u(mb + baseline)))
+                        .when(vertical, |d| d.top(u(x)).map(|d| if left_edge { d.left(u(mb + baseline)) } else { d.right(u(mb + baseline)) }))
                         .w(u(w))
                         .h(u(w))
                         .cursor_pointer()
@@ -1609,7 +1617,7 @@ impl Render for MiddleIsland {
                             };
                             let (dw, dh) = (dw * size, dh * size);
                             // the mark stays under its icon: it is the icon's child, and the icons stand on one baseline
-                            d.child(div().absolute().when(!vertical, |d| d.bottom(u(-DOT_DROP - if labels { LABEL_H } else { 0.0 })).left(u((w - dw) / 2.0)).w(u(dw)).h(u(dh))).when(vertical, |d| d.right(u(-DOT_DROP - if labels { LABEL_H } else { 0.0 })).top(u((w - dw) / 2.0)).w(u(dh)).h(u(dw))).rounded_full().bg(color))
+                            d.child(div().absolute().when(!vertical, |d| d.bottom(u(-DOT_DROP - if labels { LABEL_H } else { 0.0 })).left(u((w - dw) / 2.0)).w(u(dw)).h(u(dh))).when(vertical, |d| d.map(|d| if left_edge { d.left(u(-DOT_DROP - if labels { LABEL_H } else { 0.0 })) } else { d.right(u(-DOT_DROP - if labels { LABEL_H } else { 0.0 })) }).top(u((w - dw) / 2.0)).w(u(dh)).h(u(dw))).rounded_full().bg(color))
                         })
                         .on_mouse_down(MouseButton::Left, cx.listener(move |me, ev: &MouseDownEvent, _, cx| me.item_pressed(ix, ev.position, cx)))
                         .on_click(cx.listener(move |me, _, _, cx| me.click(ix, cx)))
@@ -1648,7 +1656,7 @@ impl Render for MiddleIsland {
             div()
                 .absolute()
                 .when(!vertical, |d| d.left(u(pic.glass[0])).top(u(pic.glass[1])).w(u(pic.glass[2])).h(px(glass_h)))
-                .when(vertical, |d| d.top(u(pic.glass[0])).left(u(pic.glass[1])).h(u(pic.glass[2])).w(px(glass_h)))
+                .when(vertical, |d| d.top(u(pic.glass[0])).map(|d| if left_edge { d.right(u(pic.glass[1])) } else { d.left(u(pic.glass[1])) }).h(u(pic.glass[2])).w(px(glass_h)))
                 .rounded(u(radius()))
                 .bg(pal.fallback_fill().hsla())
         });
@@ -1658,7 +1666,7 @@ impl Render for MiddleIsland {
             .text_color(pal.text().hsla())
             .children(fill)
             // the quiet highlight while an app dragged out of the Start panel is over the island (nothing at rest: `drop_hint.rs`)
-            .children(super::drop_hint::overlay(cx, pal, if vertical { [u(pic.glass[1]), u(pic.glass[0]), px(glass_h), u(pic.glass[2])] } else { [u(pic.glass[0]), u(pic.glass[1]), u(pic.glass[2]), px(glass_h)] }, u(radius())))
+            .children(super::drop_hint::overlay(cx, pal, if vertical { [if left_edge { u(vh - pic.glass[1]) - px(glass_h) } else { u(pic.glass[1]) }, u(pic.glass[0]), px(glass_h), u(pic.glass[2])] } else { [u(pic.glass[0]), u(pic.glass[1]), u(pic.glass[2]), px(glass_h)] }, u(radius())))
             .child(
                 // The row covers the whole window, so the pointer over an icon that has grown out of the glass is still over the dock.
                 // (What of the window the system hands to this view at all is the region, see `hit`.)

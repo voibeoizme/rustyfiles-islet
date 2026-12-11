@@ -46,12 +46,42 @@ impl Rect {
 }
 
 /// Convert between screen coordinates and the dock's along-edge/inward axes.
-/// The right edge's along-edge coordinate is screen Y. This conversion is its own inverse.
+/// Vertical docks keep screen Y as their along-edge coordinate.
 pub fn edge_axes(rect: Rect, edge: DockEdge) -> Rect {
     match edge {
         DockEdge::Bottom => rect,
         DockEdge::Right => Rect::new(rect.top, rect.left, rect.bottom, rect.right),
+        DockEdge::Left => Rect::new(rect.top, -rect.right, rect.bottom, -rect.left),
     }
+}
+
+pub fn screen_axes(rect: Rect, edge: DockEdge) -> Rect {
+    match edge {
+        DockEdge::Bottom | DockEdge::Right => edge_axes(rect, edge),
+        DockEdge::Left => Rect::new(-rect.bottom, rect.left, -rect.top, rect.right),
+    }
+}
+
+pub fn edge_point(x: i32, y: i32, edge: DockEdge) -> (i32, i32) {
+    match edge {
+        DockEdge::Bottom => (x, y),
+        DockEdge::Right => (y, x),
+        DockEdge::Left => (y, -x),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn left_dock_mirrors_the_right_dock_without_reversing_the_island_order() {
+    let work = Rect::new(-1920, 80, 0, 1160);
+    let mirror = |r: Rect| Rect::new(-r.right, r.top, -r.left, r.bottom);
+    let widths = Widths { left: 120., middle: 280., right: 160. };
+    let left = islands_on_edge(work, 1.25, widths, SIDE_HEIGHT, DockEdge::Left);
+    let right = islands_on_edge(mirror(work), 1.25, widths, SIDE_HEIGHT, DockEdge::Right);
+    assert_eq!(left.left, mirror(right.left));
+    assert_eq!(left.middle, mirror(right.middle));
+    assert_eq!(left.right, mirror(right.right));
+    assert_eq!(screen_axes(edge_axes(work, DockEdge::Left), DockEdge::Left), work);
 }
 
 /// Distance of every island's bottom edge from the bottom of the work area, logical px. The same room is kept above the middle island
@@ -189,9 +219,9 @@ pub fn islands_with(work: Rect, scale: f32, widths: Widths, side_height: f32) ->
 pub fn islands_on_edge(work: Rect, scale: f32, widths: Widths, side_height: f32, edge: DockEdge) -> Islands {
     let layout = islands_with(edge_axes(work, edge), scale, widths, side_height);
     Islands {
-        left: edge_axes(layout.left, edge),
-        middle: edge_axes(layout.middle, edge),
-        right: edge_axes(layout.right, edge),
+        left: screen_axes(layout.left, edge),
+        middle: screen_axes(layout.middle, edge),
+        right: screen_axes(layout.right, edge),
     }
 }
 
@@ -257,8 +287,8 @@ pub fn placements_on_edge(islands: &Islands, monitor: Rect, scale: f32, shadow: 
     };
     let p = placements(&logical, edge_axes(monitor, edge), scale, shadow);
     let physical = |p: Placement| Placement {
-        window: edge_axes(p.window, edge),
-        glass: edge_axes(p.glass, edge),
+        window: screen_axes(p.window, edge),
+        glass: screen_axes(p.glass, edge),
     };
     Placements { left: physical(p.left), middle: physical(p.middle), right: physical(p.right) }
 }
@@ -306,7 +336,7 @@ pub fn placement_area(work: Rect, band: Option<Rect>, monitor: Rect) -> Rect {
 }
 
 pub fn placement_area_on_edge(work: Rect, band: Option<Rect>, monitor: Rect, edge: DockEdge) -> Rect {
-    edge_axes(placement_area(edge_axes(work, edge), band.map(|b| edge_axes(b, edge)), edge_axes(monitor, edge)), edge)
+    screen_axes(placement_area(edge_axes(work, edge), band.map(|b| edge_axes(b, edge)), edge_axes(monitor, edge)), edge)
 }
 
 #[cfg(test)]

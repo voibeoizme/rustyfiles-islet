@@ -8,7 +8,7 @@ use rf_islet::settings::{FPS, HOME_APPS, IsletScreen, MusicColors, RecordArea, S
 use rf_islet::t;
 use rf_islet::ui::theme::{self, RADIUS, RADIUS_SM, WindowPalette};
 
-use crate::config::{self, LangMode, StandaloneSettings, ThemeMode};
+use crate::config::{self, LangMode, StandaloneSettings, Material, ThemeMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
@@ -92,12 +92,23 @@ fn mutate_settings(cx: &mut App, edit: impl FnOnce(&mut StandaloneSettings)) {
     config::apply_component_theme(cx);
     crate::nearby::apply(cx);
     cx.refresh_windows();
-    std::thread::spawn(move || {
-        if let Err(e) = to_save.save() {
-            log::warn!("islet-next: cannot save settings: {e}");
-        }
-        let _ = rf_win::single_instance::send_to(rf_islet::pipe::STANDALONE_APP, "reload");
+    // Rapid theme changes must reach disk in the same order as the clicks.
+    static WRITER: std::sync::OnceLock<std::sync::mpsc::Sender<StandaloneSettings>> = std::sync::OnceLock::new();
+    let writer = WRITER.get_or_init(|| {
+        let (send, receive) = std::sync::mpsc::channel::<StandaloneSettings>();
+        std::thread::spawn(move || {
+            while let Ok(first) = receive.recv() {
+                let latest = receive.try_iter().last().unwrap_or(first);
+                if let Err(e) = latest.save() {
+                    log::warn!("islet-next: cannot save settings: {e}");
+                    continue;
+                }
+                let _ = rf_win::single_instance::send_to(rf_islet::pipe::STANDALONE_APP, "reload");
+            }
+        });
+        send
     });
+    let _ = writer.send(to_save);
 }
 
 pub fn open(cx: &mut App) {
@@ -154,7 +165,7 @@ struct SettingsWin {
 }
 
 fn card_fill(p: &WindowPalette) -> Hsla {
-    if p.dark { hsla(0., 0., 1., 0.045) } else { hsla(0., 0., 1., 0.72) }
+    p.card_bg
 }
 
 fn tray_fill(p: &WindowPalette) -> Hsla {
@@ -311,6 +322,58 @@ fn add_app(_window: &mut Window, cx: &mut App) {
     .detach();
 }
 
+struct ThemeImportError(String);
+impl Global for ThemeImportError {}
+
+fn import_theme(_: &mut Window, cx: &mut App) {
+    let (send, receive) = futures::channel::oneshot::channel();
+    rf_win::sta::run(move |owner| {
+        let Some(path) = rf_win::dialogs::pick(owner, t!("Import theme"), rf_win::dialogs::Pick::File { filters: &[("theme.toml", "*.toml")] }) else { return };
+        let load = || -> Result<String, String> {
+            let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+            let text = rf_islet::theme_file::toml_text(&bytes).ok_or_else(|| t!("Invalid theme file").to_string())?;
+            let (dark, light) = rf_islet::theme_file::parse_colors(&text)?;
+            if dark.is_empty() && light.is_empty() { return Err(t!("Invalid theme file").to_string()); }
+            Ok(text)
+        };
+        let _ = send.send(load());
+    });
+    cx.spawn(async move |cx| {
+        match receive.await {
+            Ok(Ok(text)) => cx.update(|cx| {
+                cx.set_global(ThemeImportError(String::new()));
+                mutate_settings(cx, |s| s.theme_file = text);
+            }),
+            Ok(Err(err)) => cx.update(|cx| {
+                cx.set_global(ThemeImportError(err));
+                cx.refresh_windows();
+            }),
+            Err(_) => {}
+        }
+    }).detach();
+}
+
+fn capture_key(id: &'static str, p: &WindowPalette, s: &StandaloneSettings, recording: bool) -> AnyElement {
+    let (title, key, other) = if recording {
+        (t!("Screen recording shortcut"), &s.islet.recording_hotkey, &s.islet.screenshot_hotkey)
+    } else {
+        (t!("Screenshot shortcut"), &s.islet.screenshot_hotkey, &s.islet.recording_hotkey)
+    };
+    let label = if key.is_empty() { t!("Set shortcut").to_owned() } else { key.clone() };
+    let (key, other) = (key.clone(), other.clone());
+    action_button(id, p, label, move |window, cx| {
+        rf_islet::ui::prompt::capture_shortcut(title, key.clone(), other.clone(), Box::new(move |key, cx| {
+            mutate_settings(cx, |s| {
+                if recording {
+                    s.islet.recording_hotkey = key;
+                } else {
+                    s.islet.screenshot_hotkey = key;
+                }
+            });
+        }), window, cx);
+    })
+}
+
 fn edit_weather_city(current: String, window: &mut Window, cx: &mut App) {
     rf_islet::ui::prompt::ask_text(
         t!("City"),
@@ -392,7 +455,7 @@ impl SettingsWin {
         col
     }
 
-    fn content(&self, p: &WindowPalette, s: &StandaloneSettings) -> Vec<AnyElement> {
+    fn content(&self, p: &WindowPalette, s: &StandaloneSettings, cx: &App) -> Vec<AnyElement> {
         match self.section {
             Section::General => {
                 let city_label = if s.weather_city.trim().is_empty() {
@@ -430,9 +493,28 @@ impl SettingsWin {
                                 (ThemeMode::System, t!("System").into()),
                                 (ThemeMode::Light, t!("Light theme").into()),
                                 (ThemeMode::Dark, t!("Dark theme").into()),
+                                (ThemeMode::Black, t!("Black (OLED)").into()),
                             ],
                             |s, v| s.theme = v,
                         ),
+                    ),
+                    card(
+                        p, L::Palette, t!("Window material"), None,
+                        segmented_control("window-material", p, s.window_material(), vec![
+                            (Material::Mica, "Mica".into()),
+                            (Material::MicaAlt, "Mica Alt".into()),
+                            (Material::Acrylic, "Acrylic".into()),
+                            (Material::Glass, "HyperGlass".into()),
+                            (Material::Solid, t!("Solid background").into()),
+                        ], |s, v| s.material = Some(v)),
+                    ),
+                    card(
+                        p, L::Palette, t!("Custom theme"), Some(cx.try_global::<ThemeImportError>().filter(|e| !e.0.is_empty()).map(|e| e.0.clone()).unwrap_or_else(|| t!("Import the light and dark colors from a Rustyfiles theme.toml file.").into())),
+                        h_flex().gap_1()
+                            .child(action_button("theme-import", p, t!("Import theme"), import_theme))
+                            .when(!s.theme_file.is_empty(), |d| d.child(action_button("theme-reset", p, t!("Reset theme"), |_, cx| {
+                                mutate_settings(cx, |s| s.theme_file.clear());
+                            }))).into_any_element(),
                     ),
                     card(
                         p,
@@ -695,6 +777,8 @@ impl SettingsWin {
                 ]
             }
             Section::Capture => vec![
+                card(p, L::Crop, t!("Screenshot shortcut"), Some(t!("Open the screenshot picker from any app.").into()), capture_key("cap-shot-key", p, s, false)),
+                card(p, L::Video, t!("Screen recording shortcut"), Some(t!("Start or stop screen recording from any app.").into()), capture_key("cap-rec-key", p, s, true)),
                 card(
                     p,
                     L::Crop,
@@ -773,6 +857,7 @@ impl SettingsWin {
 
 impl Render for SettingsWin {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        config::apply_window_material(window, cx);
         let p = WindowPalette::for_window(window);
         if self.last_dark != Some(p.dark) {
             self.last_dark = Some(p.dark);
@@ -845,7 +930,7 @@ impl Render for SettingsWin {
                                             .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(self.section.nav_label()))
                                             .child(div().text_xs().text_color(p.text_secondary).child(self.section.subtitle())),
                                     )
-                                    .children(self.content(&p, &s)),
+                                    .children(self.content(&p, &s, cx)),
                             ),
                     ),
             )

@@ -105,12 +105,36 @@ pub struct IsletSettings {
     // ---- capture
     pub screenshot: bool,
     pub recording: bool,
+    pub screenshot_hotkey: String,
+    pub recording_hotkey: String,
     pub record_area: RecordArea,
     pub record_fps: u8,
     pub record_cursor: bool,
     pub record_cursor_highlight: bool,
     pub record_microphone: bool,
     pub record_system_audio: bool,
+}
+
+/// Empty disables the shortcut. Windows' parser accepts the same syntax as the Rustyfiles shortcut editor.
+pub fn capture_hotkey(input: &str, other: &str) -> Option<String> {
+    let key = input.trim().to_ascii_lowercase();
+    let key = if key.contains('+') {
+        key.split('+').map(str::trim).collect::<Vec<_>>().join("-")
+    } else {
+        key
+    };
+    if key.is_empty() { return Some(key); }
+    let chord = rf_win::hotkey::parse(&key)?;
+    (Some(chord) != rf_win::hotkey::parse(other)).then_some(key)
+}
+
+#[cfg(test)]
+#[test]
+fn capture_shortcuts_can_be_cleared_and_cannot_share_a_chord() {
+    assert_eq!(capture_hotkey("Ctrl + Alt + S", "").as_deref(), Some("ctrl-alt-s"));
+    assert_eq!(capture_hotkey("alt-ctrl-s", "ctrl-alt-s"), None);
+    assert_eq!(capture_hotkey("s", ""), None);
+    assert_eq!(capture_hotkey("  ", "ctrl-alt-s").as_deref(), Some(""));
 }
 
 impl Default for IsletSettings {
@@ -143,6 +167,8 @@ impl Default for IsletSettings {
             downloads: true,
             screenshot: true,
             recording: true,
+            screenshot_hotkey: String::new(),
+            recording_hotkey: String::new(),
             record_area: RecordArea::Region,
             record_fps: 30,
             record_cursor: true,

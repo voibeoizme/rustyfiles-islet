@@ -258,6 +258,13 @@ pub enum DockPosition {
     #[default]
     Bottom,
     Right,
+    Left,
+}
+
+impl ThemePref {
+    pub fn code(self) -> &'static str {
+        match self { Self::System => "system", Self::Light => "light", Self::Dark => "dark", Self::Black => "black" }
+    }
 }
 
 impl DockPosition {
@@ -265,6 +272,7 @@ impl DockPosition {
         match self {
             Self::Bottom => rf_win::dock::layout::DockEdge::Bottom,
             Self::Right => rf_win::dock::layout::DockEdge::Right,
+            Self::Left => rf_win::dock::layout::DockEdge::Left,
         }
     }
 }
@@ -1251,8 +1259,7 @@ pub struct Settings {
     pub sidebar_user_folders: bool,
     /// HyperDownload's row stands with the pinned folders, at the top of the sidebar, instead of above the Recycle Bin.
     pub hd_pinned_top: bool,
-    /// HyperDownload and the Recycle Bin stand in the sidebar's list, under the tags, and scroll with it: where they were before
-    /// they moved to the bottom, above Settings (the user, 2026-12-08). Off: at the bottom.
+    /// HyperDownload scrolls with the sidebar list under the tags. Keep the stored key for existing settings.
     pub sidebar_bin_in_list: bool,
     /// A newer version of an installed add-on is installed by itself, once HyperDownload is not downloading anything (the user,
     /// 2026-12-08). Off: the status bar says it is there and one click installs it.
@@ -1430,6 +1437,7 @@ pub struct Settings {
     /// A thin "Show desktop" strip at the right end of the primary monitor's right island, after the bell, as on Windows' taskbar (off;
     /// issue 127).
     pub dock_show_desktop: bool,
+    pub dock_hypertask: bool,
     /// The Dock's clock shows the seconds, and is then drawn again every second (off by default).
     pub dock_clock_seconds: bool,
     /// The battery button shows the percentage under its symbol, and both take a colour when it runs low or charges (off). A user
@@ -1882,6 +1890,7 @@ impl Default for Settings {
             dock_adaptive_tone: true,
             dock_performance: false,
             dock_show_desktop: false,
+            dock_hypertask: false,
             dock_clock_seconds: false,
             dock_battery_level: false,
             dock_labels: false,
@@ -1966,6 +1975,12 @@ static COMMAND_BAR_HEIGHT: std::sync::atomic::AtomicU8 = std::sync::atomic::Atom
 /// The chosen material is one a Windows without materials can still give the MAIN window (Acrylic, HyperGlass): see
 /// [`main_window_only`].
 static MAIN_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+static DOCK_HYPERTASK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn dock_hypertask() -> bool {
+    DOCK_HYPERTASK.load(Ordering::Relaxed)
+}
 
 static ANIM: AtomicU8 = AtomicU8::new(0);
 
@@ -2435,6 +2450,7 @@ impl Settings {
         let dock_still = self.dock_performance && crate::background::DOCK_PROCESS.load(Ordering::Relaxed);
         ANIM.store(if dock_still { AnimPref::Off as u8 } else { self.animations as u8 }, Ordering::Relaxed);
         SCROLLBAR_ALWAYS.store(self.scrollbar_always, Ordering::Relaxed);
+        DOCK_HYPERTASK.store(self.dock_hypertask, Ordering::Relaxed);
         // HyperGlass: the engine redraws every glass window once when the look changes, and does nothing for the same look again
         HG_SURFACE.store(self.hg_surface.min(100), Ordering::Relaxed);
         rf_win::glass::set_look(self.hyperglass_look());

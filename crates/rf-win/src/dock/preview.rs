@@ -245,6 +245,14 @@ pub fn above_icon(icon_center: i32, glass_top: i32, size: (f32, f32), scale: f32
 }
 
 /// Place an upright pop-up inward from a vertical dock, centred on its icon.
+pub fn beside_icon_on(icon_center: i32, glass_face: i32, size: (f32, f32), scale: f32, dock: f32, work: Rect, edge: super::layout::DockEdge) -> Rect {
+    if edge == super::layout::DockEdge::Left {
+        let flip = |r: Rect| Rect::new(-r.right, r.top, -r.left, r.bottom);
+        return flip(beside_icon(icon_center, -glass_face, size, scale, dock, flip(work)));
+    }
+    beside_icon(icon_center, glass_face, size, scale, dock, work)
+}
+
 pub fn beside_icon(icon_center: i32, glass_left: i32, size: (f32, f32), scale: f32, dock: f32, work: Rect) -> Rect {
     let right = (glass_left - px(icon_gap(dock), scale)).min(work.right).max(work.left + 1);
     let w = px(size.0, scale).clamp(1, right - work.left);

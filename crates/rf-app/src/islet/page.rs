@@ -82,6 +82,27 @@ pub(crate) fn intro() -> &'static str {
     t!("Islet is the dynamic island at the top of the screen: the song playing, timers and alarms, batteries, the clipboard and file sharing. It is being brought over from the Islet app step by step: the settings are saved now and take effect as each part arrives.")
 }
 
+fn capture_key(id: &'static str, p: &Palette, s: &Settings, recording: bool) -> AnyElement {
+    let (title, key, other) = if recording {
+        (t!("Screen recording shortcut"), &s.islet.recording_hotkey, &s.islet.screenshot_hotkey)
+    } else {
+        (t!("Screenshot shortcut"), &s.islet.screenshot_hotkey, &s.islet.recording_hotkey)
+    };
+    let label = if key.is_empty() { t!("Set shortcut").to_owned() } else { key.clone() };
+    let (key, other) = (key.clone(), other.clone());
+    crate::settings_view::button(id, p, label, move |window, cx| {
+        rf_islet::ui::prompt::capture_shortcut(title, key.clone(), other.clone(), Box::new(move |key, cx| {
+            crate::settings::update(cx, |s| {
+                if recording {
+                    s.islet.recording_hotkey = key;
+                } else {
+                    s.islet.screenshot_hotkey = key;
+                }
+            });
+        }), window, cx);
+    })
+}
+
 fn scale_choice(id: &'static str, p: &Palette, s: &Settings) -> AnyElement {
     let labels = SCALES.iter().map(|&v| (v, if v == 85 { format!("{v} % ({})", t!("default")) } else { format!("{v} %") })).collect();
     dropdown(id, p, s.islet.scale, labels, |s, v| s.islet.scale = v)
@@ -316,6 +337,8 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("A short setup on the island, a 3-second countdown, then a timer with pause, stop and mute. While recording: one main island and at most two bubbles."),
             Switch(|s| s.islet.recording, |s, v| s.islet.recording = v),
         ),
+        e("islet-shot-hotkey", Capture, L::Crop, t!("Screenshot shortcut"), t!("Open the screenshot picker from any app."), Choice(|id, p, s| capture_key(id, p, s, false))),
+        e("islet-record-hotkey", Capture, L::Video, t!("Screen recording shortcut"), t!("Start or stop screen recording from any app."), Choice(|id, p, s| capture_key(id, p, s, true))),
         e("islet-record-area", Capture, L::Square, t!("What to record"), t!("A region or the whole screen."), Choice(area_choice)),
         e("islet-record-fps", Capture, L::Gauge, t!("Frame rate"), t!("Frames per second of the video."), Choice(fps_choice)),
         e(

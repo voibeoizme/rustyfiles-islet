@@ -455,7 +455,10 @@ impl Render for LeftIsland {
             .on_mouse_up(MouseButton::Left, cx.listener(|me, _, _, cx| me.logo_release(true, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|me, _, _, cx| me.logo_release(false, cx)))
             // the user's click is the only thing that ever sends the Windows key (and only when our own Start is switched off)
-            .on_click(move |_, _, cx| press_start(mon, cx));
+            .on_click(move |ev, _, cx| {
+                if matches!(ev, ClickEvent::Mouse(m) if m.up.button != MouseButton::Left) { return; }
+                press_start(mon, cx);
+            });
 
         // on a narrow secondary monitor the field is a button: the search picture alone; the setting can make it a button anywhere, or
         // hide it (`plan::shown_search`)

@@ -265,6 +265,7 @@ impl PairView {
 
 impl Render for PairView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::config::apply_window_material(window, cx);
         let p = WindowPalette::for_window(window);
         let spaced = if self.code.len() == 6 {
             format!("{} {}", &self.code[..3], &self.code[3..])
@@ -275,7 +276,7 @@ impl Render for PairView {
             .size_full()
             .p(px(18.))
             .gap(px(12.))
-            .bg(p.card_bg)
+            .bg(p.window_bg)
             .text_color(p.text)
             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!("{}: {}", t!("Pair"), self.peer_name)))
             .child(div().text_xl().font_weight(FontWeight::BOLD).child(spaced))

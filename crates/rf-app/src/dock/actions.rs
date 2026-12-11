@@ -103,13 +103,38 @@ fn gate_ms() -> u64 {
 /// forward. The shell call is made on the shell thread (`rf_win::sta`), not on a thread of our own: a worker that calls the shell
 /// becomes an apartment that never pumps, which that module's comment says the shell does not survive. The gate is opened from the
 /// same job when the call returns, so it stays shut for as long as the call is held (an elevation prompt waiting for an answer).
+pub(crate) const HYPERTASK_ADDON: &str = "hypertask";
+
+fn launch_hypertask() -> anyhow::Result<()> {
+    let path = crate::addons::program(HYPERTASK_ADDON).ok_or_else(|| anyhow::anyhow!("HyperTask is not installed"))?;
+    let lang = crate::i18n::active().code();
+    let theme = crate::settings::theme_override().code();
+    rf_win::dock::launch::start(&Launch::Exe { path, args: format!("--lang {lang} --theme {theme}") }).map(|_| ())
+}
+
+pub(crate) fn open_hypertask() {
+    rf_win::sta::run(|_| {
+        if let Err(e) = launch_hypertask() {
+            log::warn!("HyperTask: {e:#}");
+        }
+    });
+}
+
 pub fn open_task_manager() {
     let go = TASK_MANAGER.lock().map(|mut g| g.begin(gate_ms())).unwrap_or(false);
     if !go {
         return;
     }
     rf_win::sta::run(|_| {
-        match rf_win::dock::launch::start(&rf_win::dock::taskmgr::launch()) {
+        let result = if crate::settings::dock_hypertask() {
+            launch_hypertask().or_else(|e| {
+                log::info!("HyperTask: {e:#}");
+                rf_win::dock::launch::start(&rf_win::dock::taskmgr::launch()).map(|_| ())
+            })
+        } else {
+            rf_win::dock::launch::start(&rf_win::dock::taskmgr::launch()).map(|_| ())
+        };
+        match result {
             Ok(()) => {}
             // the user said no at the prompt Task Manager's manifest asked for: an answer, not a fault
             Err(e) if rf_win::dock::taskmgr::was_cancelled(&e) => log::debug!("dock: Task Manager was not started: the prompt was declined"),

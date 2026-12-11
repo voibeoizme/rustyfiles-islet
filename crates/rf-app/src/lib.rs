@@ -760,11 +760,17 @@ pub fn main() {
     let settings_arg = std::env::args().nth(1).and_then(|a| a.strip_prefix("--settings=").map(str::to_string));
     let open_look_settings = settings_arg.is_some();
     // `--tools=<n> <file>...`: the office tools' page (Islet fork; the island asks for it), with a tool and the files given
-    let tools_msg = std::env::args().nth(1).filter(|a| a.starts_with(islet::tools_window::ARG)).map(|first| {
+    let pdf_msg = (std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(rf_win::default_fm::OPEN_PDF_ARG)))
+        .then(|| {
+            let file = std::env::args_os().nth(2).map(PathBuf::from)?;
+            let tool = rf_tools::Tool::ViewPdf;
+            tool.takes(&file).then(|| islet::tools_window::message(Some(tool), &[file]))
+        }).flatten();
+    let tools_msg = pdf_msg.or_else(|| std::env::args().nth(1).filter(|a| a.starts_with(islet::tools_window::ARG)).map(|first| {
         let tool = first.strip_prefix(islet::tools_window::ARG).and_then(|n| n.parse::<usize>().ok()).and_then(|i| rf_tools::Tool::ALL.get(i).copied());
         let files: Vec<PathBuf> = std::env::args().skip(2).map(PathBuf::from).collect();
         islet::tools_window::message(tool, &files)
-    });
+    }));
     // `--pick <pipe>`: an app's Open/Save dialog (rustyfiles_dialog.dll) asks for a file
     let pick = (std::env::args().nth(1).as_deref() == Some("--pick")).then(|| std::env::args().nth(2)).flatten();
     // `--bar-preview`: our taskbar, as an ordinary window (see taskbar_preview)
