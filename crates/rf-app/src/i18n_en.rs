@@ -559,6 +559,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Adalar arasındaki boşlukta Dock menüsü", "Dock menu in the gap between islands"),
     ("Dock'un adaları arasındaki boşluğa ya da Dock ile ekranın kenarı arasındaki ince şeride sağ tıklayınca masaüstünün menüsü yerine Dock'un kendi menüsü açılır. Açıkken buralardaki sol tık ve tekerlek arkadaki pencereye ya da masaüstüne ulaşmaz; sürüklenen dosyalar yine arkadakine bırakılır.", "A right click in the gap between the dock's islands, or in the thin strip between the dock and the screen's edge, opens the dock's own menu instead of the desktop's. While on, a left click and the wheel there do not reach the window or the desktop behind it; a dragged file is still dropped on what is behind."),
     ("Windows Görev Yöneticisi yerine HyperTask'ı aç", "Open HyperTask instead of Windows' Task Manager"),
+    ("Görev Yöneticisi (HyperTask)", "Task Manager (HyperTask)"),
     ("Dock'un sağ tık menüsündeki ve Başlat'taki Görev Yöneticisi, HyperTask kuruluysa onu açar (Ayarlar › Eklentiler). Kurulu değilse Windows'un Görev Yöneticisi eskisi gibi açılır.", "Task Manager in the Dock's right-click menu and in Start opens HyperTask when it is installed (Settings › Add-ons). Without it, Windows' Task Manager opens as before."),
     ("Masaüstünü göster", "Show desktop"),
     ("Sekmelerde terminal düğmesi", "Terminal button on tabs"),

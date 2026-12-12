@@ -577,14 +577,7 @@ impl StartView {
 
     /// The window is on the screen: the glass goes on, the keyboard goes to the field.
     pub fn on_shown(&mut self, dark: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.popup.is_none() && self.shown && !self.system_menu_only {
-            // an island growing into this panel: its glass is a shape in the window that the growth moves (grow_host.rs)
-            self.popup = Some(match super::grow_host::shape_for_attach(PanelId::START, cx) {
-                Some((shape, radius)) => PopupGlass::start_dock_panel_shaped(self.hwnd, dark, shape, radius),
-                None => PopupGlass::start_dock_panel(self.hwnd, dark),
-            });
-            self._watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
-        }
+        self.attach_glass(dark, cx);
         if self.system_menu_only {
             self.page_focus.focus(window, cx);
         } else {
@@ -592,6 +585,20 @@ impl StartView {
             self.focus_field(window, cx);
         }
         cx.notify();
+    }
+
+    /// The glass behind the window, once it is on the screen. The Start button's menu alone gets it too: its window is the menu's
+    /// size, so the glass covers the menu and nothing else.
+    fn attach_glass(&mut self, dark: bool, cx: &mut Context<Self>) {
+        if self.popup.is_some() || !self.shown {
+            return;
+        }
+        // an island growing into this panel: its glass is a shape in the window that the growth moves (grow_host.rs)
+        self.popup = Some(match super::grow_host::shape_for_attach(PanelId::START, cx) {
+            Some((shape, radius)) => PopupGlass::start_dock_panel_shaped(self.hwnd, dark, shape, radius),
+            None => PopupGlass::start_dock_panel(self.hwnd, dark),
+        });
+        self._watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
     }
 
     /// The panel is being put away: ease out, stop what was running for it.
@@ -1697,6 +1704,8 @@ impl Render for StartView {
         if self.system_menu_only {
             let (pal, _) = super::host::frame_palette(&self.island, window);
             if !self.page_focus.is_focused(window) { self.page_focus.focus(window, cx); }
+            // (a right click on the logo while Start is open dropped Start's own glass, which may be a shape: a new one here)
+            self.attach_glass(pal.mix < 0.5, cx);
             return div().id("start-system-menu-only").track_focus(&self.page_focus).size_full().relative().text_size(px(13.))
                 .text_color(pal.text().hsla())
                 .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.on_key(ev, window, cx)))
@@ -1984,7 +1993,9 @@ impl StartView {
     fn render_overlays(&mut self, pal: Palette, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
         let dark = pal.mix < 0.5;
-        let menu_fill = glass_watch::dock_panel_fill(dark, true);
+        // (alone in its window the menu is a wash over the glass; over the Start panel it is a plain, dense sheet)
+        let plain = !self.system_menu_only || self.popup.as_ref().is_none_or(|g| g.fallback());
+        let menu_fill = glass_watch::dock_panel_fill(dark, plain);
         let (hover, pressed) = (pal.hover_fill().hsla(), pal.pressed_fill().hsla());
         let text = pal.text().hsla();
         let border = pal.separator().hsla();

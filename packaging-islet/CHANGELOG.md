@@ -2,6 +2,12 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.13.9 (11/12/2026), trên rustyfiles 1.2.0
+
+- Phím tắt chụp và quay màn hình giờ được ghi bằng cách bấm tổ hợp phím, không phải gõ chữ.
+- Đã cài HyperTask thì dòng Task Manager trong menu chuột phải của Dock và logo Windows ghi **(HyperTask)** và mở HyperTask. Công tắc này trong Cài đặt Dock giờ bật sẵn.
+- Menu chuột phải của logo Windows có lại hiệu ứng kính làm nhoè phía sau.
+
 ## Islet 0.13.8 (11/12/2026), trên rustyfiles 1.2.0
 
 Bản hợp nhất, gồm cả bản sửa 0.13.7.

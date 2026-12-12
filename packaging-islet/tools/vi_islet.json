@@ -437,7 +437,6 @@
  "Send and receive files over Wi-Fi with nearby phones or PCs.": "Gửi và nhận file qua Wi-Fi với điện thoại hoặc máy tính gần đây.",
  "Auto-accept from trusted devices": "Tự động nhận từ thiết bị tin cậy",
  "Incoming files from paired devices save straight to Downloads.": "File gửi từ thiết bị đã ghép đôi tự lưu thẳng vào Tải xuống.",
- "Device name": "Tên thiết bị",
  "Name shown on the local network.": "Tên hiển thị trên mạng nội bộ.",
  "Transfer interrupted.": "Truyền file bị gián đoạn.",
  "Region": "Vùng chọn",
@@ -490,5 +489,8 @@
  "That shortcut is invalid or already assigned to the other capture action.": "Tổ hợp phím không hợp lệ hoặc đã dùng cho thao tác ghi hình còn lại.",
  "Enter a shortcut like ctrl-alt-s. Leave it empty to disable it.": "Nhập tổ hợp phím như ctrl-alt-s. Để trống để tắt.",
  "Windows could not register these shortcuts:": "Windows không đăng ký được các phím tắt sau:",
- "Capture shortcuts": "Phím tắt chụp và quay màn hình"
+ "Capture shortcuts": "Phím tắt chụp và quay màn hình",
+ "Press the keys…": "Hãy bấm phím…",
+ "Press the key combination. Backspace turns the shortcut off.": "Bấm tổ hợp phím muốn dùng. Backspace để tắt phím tắt.",
+ "That combination cannot be used. Hold Ctrl, Alt, Shift or Win with another key, different from the other capture shortcut.": "Không dùng được tổ hợp này. Giữ Ctrl, Alt, Shift hoặc Win kèm một phím khác, và khác phím tắt chụp/quay còn lại."
 }

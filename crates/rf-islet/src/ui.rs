@@ -289,33 +289,169 @@ pub mod prompt {
         show_builtin(title, detail, initial, placeholder, ok_label, on_ok, window, cx);
     }
 
-    /// Edit a capture shortcut, retrying invalid input from the original settings window.
-    pub fn capture_shortcut(
-        title: &'static str, initial: String, other: String, save: Box<dyn FnOnce(String, &mut App)>,
-        window: &mut Window, cx: &mut App,
-    ) {
-        capture_shortcut_prompt(title, initial, other, false, save, window, cx);
+    type ShortcutSave = Box<dyn FnOnce(String, &mut App)>;
+
+    /// The shortcut a key press stands for, as settings.toml stores it ("ctrl-alt-s").
+    fn pressed_chord(k: &Keystroke) -> String {
+        let m = &k.modifiers;
+        let mut chord = String::new();
+        for (held, name) in [(m.control, "ctrl-"), (m.alt, "alt-"), (m.shift, "shift-"), (m.platform, "win-")] {
+            if held {
+                chord.push_str(name);
+            }
+        }
+        chord.push_str(&k.key);
+        chord
     }
 
-    fn capture_shortcut_prompt(
-        title: &'static str, initial: String, other: String, invalid: bool,
-        save: Box<dyn FnOnce(String, &mut App)>, window: &mut Window, cx: &mut App,
-    ) {
-        let parent = window.window_handle();
-        let detail = if invalid {
-            crate::t!("That shortcut is invalid or already assigned to the other capture action.")
-        } else {
-            crate::t!("Enter a shortcut like ctrl-alt-s. Leave it empty to disable it.")
+    /// "ctrl-alt-s" as it is shown: "Ctrl + Alt + S".
+    fn shown_chord(chord: &str) -> String {
+        let (mods, key) = match chord.strip_suffix("--") {
+            Some(m) => (m, "-"),
+            None => chord.rsplit_once('-').unwrap_or(("", chord)),
         };
-        ask_text(title, Some(detail.into()), initial, "ctrl-alt-s".into(), crate::t!("Save"), Box::new(move |value, _, cx| {
-            if let Some(key) = crate::settings::capture_hotkey(&value, &other) {
-                save(key, cx);
-            } else {
-                cx.defer(move |cx| {
-                    let _ = parent.update(cx, |_, window, cx| capture_shortcut_prompt(title, value, other, true, save, window, cx));
-                });
+        mods.split('-')
+            .filter(|p| !p.is_empty())
+            .chain([key])
+            .map(|p| {
+                let mut c = p.chars();
+                c.next().map_or_else(String::new, |first| first.to_uppercase().chain(c).collect())
+            })
+            .collect::<Vec<_>>()
+            .join(" + ")
+    }
+
+    /// The window a capture shortcut is recorded in: the combination is pressed, not typed.
+    struct ShortcutRecorder {
+        title: &'static str,
+        chord: String,
+        other: String,
+        refused: bool,
+        focus: FocusHandle,
+        save: Option<ShortcutSave>,
+        _keys: Subscription,
+    }
+
+    impl ShortcutRecorder {
+        fn pressed(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+            let m = &k.modifiers;
+            let bare = !m.control && !m.alt && !m.shift && !m.platform;
+            match k.key.as_str() {
+                "escape" if bare => return window.remove_window(),
+                "enter" if bare => return self.submit(window, cx),
+                "backspace" | "delete" if bare => {
+                    self.chord.clear();
+                    self.refused = false;
+                }
+                _ => match crate::settings::capture_hotkey(&pressed_chord(k), &self.other) {
+                    Some(chord) => {
+                        self.chord = chord;
+                        self.refused = false;
+                    }
+                    None => self.refused = true,
+                },
             }
-        }), window, cx);
+            cx.notify();
+        }
+
+        fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+            if let Some(save) = self.save.take() {
+                window.remove_window();
+                save(std::mem::take(&mut self.chord), cx);
+            }
+        }
+    }
+
+    impl Render for ShortcutRecorder {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            super::theme::apply_window_style(window, cx);
+            let p = super::theme::WindowPalette::for_window(window);
+            let (shown, color) = if self.chord.is_empty() {
+                (crate::t!("Press the keys…").to_string(), p.text_tertiary)
+            } else {
+                (shown_chord(&self.chord), p.text)
+            };
+            let (note, note_color) = if self.refused {
+                (crate::t!("That combination cannot be used. Hold Ctrl, Alt, Shift or Win with another key, different from the other capture shortcut."), p.danger)
+            } else {
+                (crate::t!("Press the key combination. Backspace turns the shortcut off."), p.text_secondary)
+            };
+            let button = |id: &'static str, label: &'static str| {
+                div().id(id).px(px(12.)).py(px(6.)).rounded(super::theme::RADIUS_SM).cursor_pointer().text_xs().child(label)
+            };
+            v_flex()
+                .track_focus(&self.focus)
+                .size_full()
+                .p(px(16.))
+                .pt(px(36.))
+                .gap(px(10.))
+                .bg(p.card_bg)
+                .text_color(p.text)
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(self.title))
+                .child(div().text_xs().text_color(note_color).child(note))
+                .child(
+                    div()
+                        .h(px(34.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .rounded(super::theme::RADIUS_SM)
+                        .border_1()
+                        .border_color(if self.refused { p.danger } else { p.accent })
+                        .text_sm()
+                        .text_color(color)
+                        .child(shown),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(button("islet-keys-cancel", crate::t!("Cancel")).bg(p.hover).on_click(|_, window, _| window.remove_window()))
+                        .child(
+                            button("islet-keys-save", crate::t!("Save"))
+                                .bg(p.accent)
+                                .text_color(p.accent_text)
+                                .on_click(cx.listener(|me, _, window, cx| me.submit(window, cx))),
+                        ),
+                )
+        }
+    }
+
+    /// Records a capture shortcut in a small window over the settings window.
+    pub fn capture_shortcut(
+        title: &'static str, initial: String, other: String, save: ShortcutSave,
+        parent: &mut Window, cx: &mut App,
+    ) {
+        let mut bounds = parent.bounds();
+        bounds.origin.x += (bounds.size.width - px(360.)) / 2.;
+        bounds.origin.y += (bounds.size.height - px(210.)) / 2.;
+        bounds.size = size(px(360.), px(210.));
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions { title: Some(title.into()), appears_transparent: true, ..Default::default() }),
+            is_resizable: false,
+            is_minimizable: false,
+            window_background: super::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
+            ..Default::default()
+        };
+        let _ = gpui_kit::open_window(opts, cx, move |window, cx| {
+            let own = window.window_handle();
+            let view = cx.new(|cx: &mut Context<ShortcutRecorder>| {
+                let me = cx.weak_entity();
+                // before the key bindings: a combination bound to an action must be recorded, not run
+                let keys = cx.intercept_keystrokes(move |ev, window, cx| {
+                    if window.window_handle() == own {
+                        cx.stop_propagation();
+                        let _ = me.update(cx, |me, cx| me.pressed(&ev.keystroke, window, cx));
+                    }
+                });
+                ShortcutRecorder { title, chord: initial, other, refused: false, focus: cx.focus_handle(), save: Some(save), _keys: keys }
+            });
+            let focus = view.read(cx).focus.clone();
+            window.focus(&focus, cx);
+            view
+        });
     }
 
     struct BuiltinPrompt {

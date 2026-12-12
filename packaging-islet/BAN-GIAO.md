@@ -1,7 +1,7 @@
 # Bàn giao: Rustyfiles + Islet & Islet Next
 
 Tài liệu này để bất kỳ ai (người hay công cụ AI khác như Cursor, Codex, Copilot...) mở repo là nắm được kiến trúc, quy trình build/phát hành và các cạm bẫy kỹ thuật để làm tiếp ngay.
-Cập nhật ngày **11/12/2026**. Bản đã đóng gói trên máy là **Islet 0.13.8 trên Rustyfiles 1.2.0, Windows x64** (bản thử cục bộ tại `dist/islet-0.13.8-local`, chưa phát hành lên GitHub), gồm bản sửa viền kính của menu chuột phải trên Dock. **Chỉ build khi chủ dự án yêu cầu rõ.**
+Cập nhật ngày **11/12/2026**. Bản đã đóng gói trên máy là **Islet 0.13.9 trên Rustyfiles 1.2.0, Windows x64** (bản thử cục bộ tại `dist/islet-0.13.9-local`, chưa phát hành lên GitHub), gồm kính HyperGlass cho menu chuột phải của logo Windows, HyperTask trong menu Dock và ghi phím tắt chụp/quay. Cần thử trên máy thật. **Chỉ build khi chủ dự án yêu cầu rõ.**
 
 ## Trạng thái để tiếp tục công việc
 
@@ -15,9 +15,9 @@ Khi hợp nhất 1.2.0: OCR dùng `rf-win/src/ocr.rs` của upstream, thêm `rea
 | 0.13.4 | Thanh bên xếp từ trên xuống **Công cụ → HyperDownload → Thùng rác → Cài đặt**. Đảo thu gọn xếp **thời tiết → giờ → ngày**. Sửa lỗi di chuột sau khi thả nút vẫn bôi chọn chữ trong Cài đặt. Các ô Công cụ văn phòng dùng chung kích thước, tính chiều cao theo chữ xuống dòng. |
 | 0.13.4, giao diện | Islet Next có nền đen OLED, nhập bảng màu sáng/tối từ `theme.toml` của Rustyfiles, chọn Mica, Mica Alt, Acrylic, HyperGlass hoặc nền đặc. Bản độc lập lưu lựa chọn riêng. Điểm vào nằm trong `crates/islet-next/src/settings_win.rs` và `config.rs`. |
 | 0.13.5 | **Vị trí Dock** có ba lựa chọn **Trái**, **Giữa** (cạnh dưới) và **Phải**. Thay đổi bao gồm vùng làm việc Windows và vị trí các cửa sổ bật ra ở cạnh Dock. |
-| 0.13.6, HyperTask | Bổ sung HyperTask từ upstream sau mốc 1.1.6. Vào **Tiện ích bổ sung** để cài rồi bấm **Mở** trên thẻ HyperTask. Trong cài đặt Dock có lựa chọn dùng HyperTask khi gọi Trình quản lý tác vụ, mặc định tắt. Danh mục tích hợp vẫn cung cấp mục này khi danh mục tải về thiếu HyperTask. |
+| 0.13.6, HyperTask | Bổ sung HyperTask từ upstream sau mốc 1.1.6. Vào **Tiện ích bổ sung** để cài rồi bấm **Mở** trên thẻ HyperTask. Trong cài đặt Dock có lựa chọn dùng HyperTask khi gọi Trình quản lý tác vụ (từ 0.13.9 bật sẵn, khoá `dock_use_hypertask`; dòng menu ghi **(HyperTask)** khi đã cài). Danh mục tích hợp vẫn cung cấp mục này khi danh mục tải về thiếu HyperTask. |
 | 0.13.6, PDF | Trong Rustyfiles, vào **Cài đặt → Tệp → Kho nén → Mở PDF bằng Rustyfiles → Ứng dụng mặc định**, rồi chọn **Rustyfiles PDF** cho `.pdf` trong Windows. Khi mở tệp, `--open-pdf` chuyển đường dẫn tới trình xem PDF của Công cụ. |
-| 0.13.6, chụp và quay | Cài đặt Islet ở cả hai ứng dụng cho phép gán phím tắt toàn hệ thống khi đảo chạy. Để trống để tắt. Phím quay dùng để bắt đầu, huỷ đếm ngược hoặc dừng quay theo trạng thái hiện tại. |
+| 0.13.6, chụp và quay | Cài đặt Islet ở cả hai ứng dụng cho phép gán phím tắt toàn hệ thống khi đảo chạy. Từ 0.13.9 phím được ghi bằng cách bấm tổ hợp (`prompt::capture_shortcut` trong `rf-islet/src/ui.rs`), Backspace để tắt. Phím quay dùng để bắt đầu, huỷ đếm ngược hoặc dừng quay theo trạng thái hiện tại. |
 | 0.13.6, nút Windows | Nhấp chuột phải mở danh sách công cụ hệ thống riêng. Sau khi dùng bản này, chủ dự án xác nhận nội dung Start đã ẩn nhưng vẫn thấy viền kính lớn trên desktop. |
 
 ### Sửa viền kính (0.13.7) — cần thử trên cửa sổ thật
@@ -55,7 +55,7 @@ Repo `voibeoizme/rustyfiles-islet` (công khai trên GitHub, nhánh `main`) là 
 | Đường dẫn | Vai trò |
 | --- | --- |
 | `crates/rf-islet/` | **Lõi Islet dùng chung** cho cả Rustyfiles + Islet và Islet Next |
-| `rf-islet/src/lib.rs` | Hằng số `VERSION` (`"0.13.8"`), khai báo toàn bộ module chia sẻ |
+| `rf-islet/src/lib.rs` | Hằng số `VERSION` (`"0.13.9"`), khai báo toàn bộ module chia sẻ |
 | `rf-islet/src/host.rs` | Trait `Host` trừu tượng hoá host (`HostSettings`, `TraySpec`, `NearbyNews`, `DownloadsBridge`, mở Công cụ/Cài đặt, `--snip`, mở thư mục...) |
 | `rf-islet/src/glass.rs` | `IslandGlass`, `Tone`, `Machine` tự chủ gọi thẳng `rf_win::glass` & `rf_win::dock::layout` (không phụ thuộc `crates/rf-app/src/dock/`) |
 | `rf-islet/src/ui.rs` | `hwnd_of`, `raise`, `set_reveal_file`, `weather_code_label`, `theme::WindowPalette`, `prompt::ask_text` (kèm hộp thoại GPUI dựng sẵn) |

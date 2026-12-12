@@ -57,7 +57,7 @@ pub fn rows() -> Vec<Row> {
         r(t!("Hizmetler"), L::Cog, Act::Open("services.msc"), 0),
         r(t!("Terminal"), L::Terminal, Act::Open("wt.exe"), 1),
         r(t!("Terminal (Yönetici)"), L::ShieldCheck, Act::TerminalAdmin, 1),
-        r(t!("Görev Yöneticisi"), L::Activity, Act::TaskManager, 1),
+        r(super::actions::task_manager_label(), L::Activity, Act::TaskManager, 1),
         r(t!("Denetim Masası"), L::SlidersHorizontal, Act::Open("control.exe"), 1),
         r(t!("Windows Ayarları"), L::Settings, Act::Uri("ms-settings:"), 1),
         r(t!("rustyfiles ayarları"), L::Settings2, Act::OwnSettings, 1),

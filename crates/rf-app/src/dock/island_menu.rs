@@ -766,7 +766,7 @@ fn ticked(row: Row, cx: &App) -> Option<bool> {
 /// A row's glyph, its text and the shortcut written at its right end.
 fn label(row: Row) -> (Option<L>, String, Option<&'static str>) {
     match row {
-        Row::TaskManager => (Some(L::Activity), t!("Görev Yöneticisi").to_string(), None),
+        Row::TaskManager => (Some(L::Activity), super::actions::task_manager_label().to_string(), None),
         Row::ShowDesktop => (Some(L::Monitor), t!("Masaüstünü göster").to_string(), Some(t!("Çift tık"))),
         Row::Shown(s) => (None, super::status_card::name(s).to_string(), None),
         Row::DesktopStrip => (None, t!("Masaüstünü göster şeridi").to_string(), None),

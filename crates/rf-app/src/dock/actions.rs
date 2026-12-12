@@ -97,6 +97,15 @@ fn gate_ms() -> u64 {
     START.elapsed().as_millis() as u64
 }
 
+/// What the menus call the Task Manager row: it says so when it is HyperTask that will open.
+pub fn task_manager_label() -> &'static str {
+    if crate::settings::dock_hypertask() && crate::addons::program(HYPERTASK_ADDON).is_some() {
+        crate::t!("Görev Yöneticisi (HyperTask)")
+    } else {
+        crate::t!("Görev Yöneticisi")
+    }
+}
+
 /// A right click on the empty glass of an island: Windows' Task Manager, as a right click on Windows' taskbar offers it. Started
 /// through the shell's "open" (no elevation is asked for by us: Task Manager's own manifest decides what it needs), once: a second
 /// right click while it starts, or in the moment after, starts nothing. If Task Manager is already open, starting it again brings it

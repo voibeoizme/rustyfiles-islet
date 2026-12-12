@@ -1501,8 +1501,9 @@ pub struct Settings {
     /// issue 127).
     pub dock_show_desktop: bool,
     /// Task Manager from the Dock (the menu of a right click on an island's empty glass, Start) is the HyperTask add-on when it is
-    /// installed, not Windows' own (off; issue 1096).
-    pub dock_hypertask: bool,
+    /// installed, not Windows' own (issue 1096). The Islet fork has it on by default, under a key of its own so that the "off"
+    /// an earlier version saved does not keep it off.
+    pub dock_use_hypertask: bool,
     /// The Dock's clock shows the seconds, and is then drawn again every second (off by default).
     pub dock_clock_seconds: bool,
     /// The battery button shows the percentage under its symbol, and both take a colour when it runs low or charges (off). A user
@@ -1997,7 +1998,7 @@ impl Default for Settings {
             dock_adaptive_tone: true,
             dock_performance: false,
             dock_show_desktop: false,
-            dock_hypertask: false,
+            dock_use_hypertask: true,
             dock_clock_seconds: false,
             dock_battery_level: false,
             dock_labels: false,
@@ -2094,7 +2095,7 @@ static MAIN_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 
 static ANIM: AtomicU8 = AtomicU8::new(0);
 
-/// [`Settings::dock_hypertask`], read by the Dock's actions (where there is no `App`).
+/// [`Settings::dock_use_hypertask`], read by the Dock's actions (where there is no `App`).
 static DOCK_HYPERTASK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn dock_hypertask() -> bool {
@@ -2576,7 +2577,7 @@ impl Settings {
         let dock_still = self.dock_performance && crate::background::DOCK_PROCESS.load(Ordering::Relaxed);
         ANIM.store(if dock_still { AnimPref::Off as u8 } else { self.animations as u8 }, Ordering::Relaxed);
         SCROLLBAR_ALWAYS.store(self.scrollbar_always, Ordering::Relaxed);
-        DOCK_HYPERTASK.store(self.dock_hypertask, Ordering::Relaxed);
+        DOCK_HYPERTASK.store(self.dock_use_hypertask, Ordering::Relaxed);
         // HyperGlass: the engine redraws every glass window once when the look changes, and does nothing for the same look again
         HG_SURFACE.store(self.hg_surface.min(100), Ordering::Relaxed);
         rf_win::glass::set_look(self.hyperglass_look());

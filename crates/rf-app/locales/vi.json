@@ -3580,5 +3580,9 @@
  "a4340fac": "Tổ hợp phím không hợp lệ hoặc đã dùng cho thao tác ghi hình còn lại.",
  "bb94393b": "Nhập tổ hợp phím như ctrl-alt-s. Để trống để tắt.",
  "8681215b": "Windows không đăng ký được các phím tắt sau:",
- "a849bc96": "Phím tắt chụp và quay màn hình"
+ "a849bc96": "Phím tắt chụp và quay màn hình",
+ "46667a9a": "Trình quản lý tác vụ (HyperTask)",
+ "43fa43db": "Hãy bấm phím…",
+ "7ce1960c": "Không dùng được tổ hợp này. Giữ Ctrl, Alt, Shift hoặc Win kèm một phím khác, và khác phím tắt chụp/quay còn lại.",
+ "5cead474": "Bấm tổ hợp phím muốn dùng. Backspace để tắt phím tắt."
 }
