@@ -1,11 +1,18 @@
 # Bàn giao: Rustyfiles + Islet & Islet Next
 
 Tài liệu này để bất kỳ ai (người hay công cụ AI khác như Cursor, Codex, Copilot...) mở repo là nắm được kiến trúc, quy trình build/phát hành và các cạm bẫy kỹ thuật để làm tiếp ngay.
-Cập nhật ngày **11/12/2026**. Bản đã đóng gói trên máy là **Islet 0.13.9 trên Rustyfiles 1.2.0, Windows x64** (bản thử cục bộ tại `dist/islet-0.13.9-local`, chưa phát hành lên GitHub), gồm kính HyperGlass cho menu chuột phải của logo Windows, HyperTask trong menu Dock và ghi phím tắt chụp/quay. Cần thử trên máy thật. **Chỉ build khi chủ dự án yêu cầu rõ.**
+Cập nhật ngày **18/12/2026**. Bản mới nhất là **Islet 0.13.9 trên Rustyfiles 1.2.0, Windows x64**, đã phát hành tại https://github.com/voibeoizme/rustyfiles-islet/releases/tag/islet-v0.13.9 (bộ cài `-Setup.exe` và `.zip` cho cả Rustyfiles + Islet và Islet Next), gồm kính HyperGlass cho menu chuột phải của logo Windows, HyperTask trong menu Dock và ghi phím tắt chụp/quay. Cần thử trên máy thật. **Chỉ build khi chủ dự án yêu cầu rõ.**
+
+## Bắt đầu phiên mới trên máy Windows
+
+1. Mở thư mục repo trên PC (`C:\Users\phamk\Downloads\rustyfiles-islet`) rồi chạy `git pull --ff-only`. `main` phải ở commit của mục "Trạng thái" bên dưới hoặc mới hơn.
+2. Mở Claude Code trong thư mục đó. `CLAUDE.md` tự nạp `AGENTS.md` và file này; trả lời bằng tiếng Việt.
+3. Việc nên làm đầu tiên là **thử bản 0.13.9 trên máy thật**, vì phần giao diện chưa ai thử: tải `Rustyfiles-Islet-0.13.9.zip` hoặc `Islet-Next-0.13.9.zip` từ trang release, giải nén vào thư mục riêng. Bản zip là portable (có `.portable`, dữ liệu nằm trong `data\`, không đụng cài đặt thật). Các mục cần thử: nhấp phải logo Windows trên Dock (đóng, đang mở, vừa thu lại), HyperTask trong menu Dock và Tiện ích bổ sung, ghi phím tắt chụp/quay, chọn Rustyfiles PDF làm mặc định rồi mở `.pdf` từ Explorer.
+4. Máy Windows build được trực tiếp bằng `packaging-islet\build.ps1` (cần MSVC, Windows SDK có `rc.exe`, `vpk` 1.2.161 và `gh` đã đăng nhập). Xem mục 5.
 
 ## Trạng thái để tiếp tục công việc
 
-Làm việc tại `C:\Users\phamk\Downloads\rustyfiles-islet`, trên nhánh `main` của fork. Commit `7e792641` hợp nhất tag upstream `v1.1.6` (`855359a5`). Các thay đổi từ 0.13.3 đến 0.13.7 đã được commit trên `main` sau commit hợp nhất đó; 0.13.8 hợp nhất tag upstream `v1.2.0`.
+Làm việc tại `C:\Users\phamk\Downloads\rustyfiles-islet`, trên nhánh `main` của fork. Bản 0.13.9 phát hành từ commit `1c3dd253` (code 0.13.9 `8e7fe126` cộng việc viết lại `.github/workflows/build.yml`); các commit sau đó chỉ sửa tài liệu. Commit `7e792641` hợp nhất tag upstream `v1.1.6` (`855359a5`). Các thay đổi từ 0.13.3 đến 0.13.7 đã được commit trên `main` sau commit hợp nhất đó; 0.13.8 hợp nhất tag upstream `v1.2.0`.
 
 Khi hợp nhất 1.2.0: OCR dùng `rf-win/src/ocr.rs` của upstream, thêm `reads_vietnamese`, `recognize_text` và ưu tiên tiếng Việt. HyperTask theo upstream. Code Dock mới của upstream chỉ biết cạnh phải, đã đổi sang `!= DockEdge::Bottom` (`dock/host.rs`, `shell/live.rs`, `settings.rs`, `rf-win/src/dock/layout.rs`); lần hợp nhất sau cần soát lại chỗ này. Bỏ `.github/workflows/moderate.yml`. Cỡ ngang của menu chuột phải logo Windows được ước lượng theo số chữ (`rough_menu_w` trong `dock/start.rs`). Xem lịch sử theo từng phiên bản trong [CHANGELOG.md](CHANGELOG.md).
 
@@ -28,9 +35,9 @@ Khi có bản thử mới, nhấp phải logo Windows lần lượt khi Start đ
 
 ### Bản đã build và phạm vi kiểm thử
 
-Bốn gói nằm tại [dist/islet-0.13.6-local](../dist/islet-0.13.6-local/). Rustyfiles + Islet và Islet Next mỗi ứng dụng có một bộ cài `-Setup.exe` và một tệp portable `.zip`. Đã kiểm tra cấu trúc gói và phiên bản EXE. Đây là bản build cục bộ, chưa phát hành 0.13.6 lên GitHub.
+Bốn gói 0.13.9 (hai `-Setup.exe`, hai `.zip`) nằm trong release `islet-v0.13.9`. Chúng build ngày 16/12/2026 bằng GitHub Actions ([run 49746417933](https://github.com/voibeoizme/rustyfiles-islet/actions/runs/49746417933), nhánh `ci/islet-build`, commit `1c3dd253`), mất 37 phút. Bản build cục bộ cũ `dist/islet-0.13.9-local` (11/12) không còn dùng, vì không đối chiếu được với commit và không có kết quả test.
 
-[Log build 0.13.6](../dist/islet-0.13.6-build.log) ghi **1.532 test đạt, 12 bỏ qua, 0 lỗi**: 1.457 của `rf-app`, 71 của `rf-islet`, 4 của `islet-next`. Script không chạy bộ unit test riêng của `rf-win`. Cần thử trực tiếp việc chọn PDF mặc định và mở PDF từ Explorer, cài/mở HyperTask từ giao diện, đăng ký phím tắt và dừng quay ở cả hai ứng dụng. Khi thử thẻ Công cụ, dùng tiếng Việt và cửa sổ hẹp để kiểm tra cả kích thước thẻ lẫn phần chữ cuối dòng.
+Kết quả test của lần build đó: **1.646 đạt, 12 bỏ qua, 0 lỗi** (`rf-app` 1.571, `rf-islet` 71, `islet-next` 4). Script không chạy bộ unit test riêng của `rf-win`. **Chưa thử trên máy thật:** việc chọn PDF mặc định và mở PDF từ Explorer, cài/mở HyperTask từ giao diện, đăng ký phím tắt và dừng quay ở cả hai ứng dụng, kính của menu chuột phải logo Windows, viền kính ở mục trên. Khi thử thẻ Công cụ, dùng tiếng Việt và cửa sổ hẹp để kiểm tra cả kích thước thẻ lẫn phần chữ cuối dòng.
 
 ### Hai câu hỏi đã chốt
 
@@ -96,7 +103,7 @@ Repo `voibeoizme/rustyfiles-islet` (công khai trên GitHub, nhánh `main`) là 
 3. **Gọn nhẹ & riêng tư:** gộp popup vào đảo, không skin/theme cho đảo, không cloud/tài khoản.
 4. **Không `cargo fmt`:** repo gốc không format bằng `rustfmt`; không chạy `cargo fmt` và không format lại các dòng không liên quan để dễ review/merge.
 5. **Phiên bản & nhật ký:** `VERSION` nằm duy nhất ở `crates/rf-islet/src/lib.rs` (3 số, số thứ 2 và 3 tối đa 10 rồi quay vòng: `0.13.2 → ... → 0.13.10 → 0.14.0`). Mỗi bản cập nhật ghi 1 mục tiếng Việt lên đầu `packaging-islet/CHANGELOG.md`.
-6. **Không chạy build trên GitHub Actions:** luôn build cục bộ qua `packaging-islet/build.ps1`.
+6. **Build:** chủ repo đã để repo công khai nên Actions trên runner tiêu chuẩn không bị tính phút. Có thể build bằng `packaging-islet/build.ps1` trên PC Windows, hoặc bằng GitHub Actions (mục 5). Workflow `build.yml` chạy tay và không tự đăng release; đăng release là bước riêng, chỉ làm khi chủ repo yêu cầu.
 7. **Ngôn ngữ giao tiếp:** chủ repo dùng tiếng Việt; trả lời bằng tiếng Việt.
 
 ---
@@ -113,6 +120,12 @@ Repo `voibeoizme/rustyfiles-islet` (công khai trên GitHub, nhánh `main`) là 
 - Chạy bản thử Islet Next với cấu hình riêng:
   `ISLET_NEXT_CONFIG_DIR=<thư mục rỗng>`.
 - Lưu ý trong sandbox hạn chế quyền hệ thống, 2 test tạo `icacls` / junction `/J` trong `%TEMP%` (`grant_tests::app_packages_can_read_the_dialog_folder` và `organizer::tests::a_junction_to_a_protected_place_is_refused_like_the_place_itself`) chỉ qua khi chạy ngoài sandbox (như trong `build.ps1`).
+
+### Build trên GitHub Actions
+
+Workflow `.github/workflows/build.yml` chỉ chạy tay (`gh workflow run build.yml --ref <nhánh>`). Nó chạy đúng `build.ps1 -NoPull` trên `windows-latest` (có test, cài `vpk` 1.2.161) và để 4 gói trong artifact `islet-packages` (giữ 90 ngày). **Không** tự đăng release. Để đăng: `gh run download <id> -n islet-packages`, rồi `gh release create islet-v<ver> <4 tệp> --target <commit> --title "Rustyfiles + Islet & Islet Next <ver>" --notes-file <mục của bản trong CHANGELOG>`. Phải đẩy commit lên `origin` trước.
+
+Thời gian lần build 0.13.9 là **37 phút**: khoảng 19,5 phút cho test và 16,5 phút cho build release và đóng gói. Workflow chỉ nạp cache `release-x64` (do `cache.yml` tạo trên `main`), nên bước test vẫn biên dịch khoảng 676 gói debug từ đầu. Hướng làm nhanh hơn (chưa làm, chưa đo): tách hai job chạy song song, job test nạp cache `test` và chạy `cargo test`, job build nạp `release-x64` và chạy `build.ps1 -SkipTests`; ước tính còn khoảng 17–20 phút. Cache chỉ có tác dụng khi `Cargo.lock` và `Cargo.toml` chưa đổi.
 
 ### Build cục bộ và phát hành
 
