@@ -21,6 +21,7 @@ pub mod cert;
 pub mod clipboard;
 pub mod collate;
 pub mod quickpaste;
+pub mod volkeys;
 pub mod vfiles;
 pub mod complete;
 pub mod ctxmenu;
