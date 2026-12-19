@@ -1,0 +1,211 @@
+//! What the idle island shows: the items in the user's order, the text of each, and the pure rules that change the list. Pure.
+
+use chrono::NaiveDate;
+use rf_win::sysstatus::power::BatterySnapshot;
+
+use crate::settings::{REST_IDS, RestEntry};
+use crate::t;
+
+/// The longest own line, in characters.
+pub const TEXT_MAX: usize = 40;
+/// The widest the idle island gets (logical px at 100 %).
+pub const MAX_W: f32 = 560.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestItem {
+    Weather,
+    Time,
+    Date,
+    Lunar,
+    Battery,
+    Countdown,
+    Text,
+}
+
+impl RestItem {
+    pub const ALL: [RestItem; 7] = [RestItem::Weather, RestItem::Time, RestItem::Date, RestItem::Lunar, RestItem::Battery, RestItem::Countdown, RestItem::Text];
+
+    /// The id kept in the settings (one of [`REST_IDS`]).
+    pub fn id(self) -> &'static str {
+        REST_IDS[Self::ALL.iter().position(|i| *i == self).unwrap_or(0)]
+    }
+
+    pub fn from_id(id: &str) -> Option<RestItem> {
+        REST_IDS.iter().position(|i| *i == id).map(|p| Self::ALL[p])
+    }
+}
+
+/// The items to draw, in order: those that are on and have something to show (`has`); with none, the time.
+pub fn visible(list: &[RestEntry], has: impl Fn(RestItem) -> bool) -> Vec<RestItem> {
+    let v: Vec<RestItem> = list.iter().filter(|e| e.on).filter_map(|e| RestItem::from_id(&e.id)).filter(|i| has(*i)).collect();
+    if v.is_empty() { vec![RestItem::Time] } else { v }
+}
+
+/// The list with item `id` switched (an id that is not in the list changes nothing).
+pub fn toggled(list: &[RestEntry], id: &str) -> Vec<RestEntry> {
+    list.iter().map(|e| if e.id == id { RestEntry { on: !e.on, ..e.clone() } } else { e.clone() }).collect()
+}
+
+/// The list with item `id` moved by `delta` places (stopped at both ends).
+pub fn moved(list: &[RestEntry], id: &str, delta: i32) -> Vec<RestEntry> {
+    let mut v = list.to_vec();
+    let Some(from) = v.iter().position(|e| e.id == id) else { return v };
+    let to = (from as i32 + delta).clamp(0, v.len() as i32 - 1) as usize;
+    let e = v.remove(from);
+    v.insert(to, e);
+    v
+}
+
+/// One line of the own text: whitespace and line breaks become one space, at most [`TEXT_MAX`] characters, and a letter is never left
+/// without the accent that was typed after it (text typed with combining marks).
+pub fn clip_text(s: &str) -> String {
+    let line = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars: Vec<char> = line.chars().collect();
+    if chars.len() > TEXT_MAX {
+        let cut_in_a_mark = ('\u{300}'..='\u{36F}').contains(&chars[TEXT_MAX]);
+        chars.truncate(TEXT_MAX);
+        if cut_in_a_mark {
+            chars.pop();
+        }
+    }
+    chars.into_iter().collect::<String>().trim_end().to_string()
+}
+
+/// A day typed as `YYYY-MM-DD` (exactly that, and a real day).
+pub fn parse_date(s: &str) -> Option<(i32, u32, u32)> {
+    let mut p = s.trim().split('-');
+    let (y, m, d) = (p.next()?, p.next()?, p.next()?);
+    if p.next().is_some() || y.len() != 4 || m.len() != 2 || d.len() != 2 || !(y.chars().chain(m.chars()).chain(d.chars())).all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let (y, m, d) = (y.parse().ok()?, m.parse().ok()?, d.parse().ok()?);
+    NaiveDate::from_ymd_opt(y, m, d).map(|_| (y, m, d))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Count {
+    Left(i64),
+    Today,
+}
+
+/// Days from `today` to `date`: `None` for a day that does not read or has passed.
+pub fn countdown(date: &str, today: (i32, u32, u32)) -> Option<Count> {
+    let (y, m, d) = parse_date(date)?;
+    let target = NaiveDate::from_ymd_opt(y, m, d)?;
+    let now = NaiveDate::from_ymd_opt(today.0, today.1, today.2)?;
+    match (target - now).num_days() {
+        n if n < 0 => None,
+        0 => Some(Count::Today),
+        n => Some(Count::Left(n)),
+    }
+}
+
+/// The battery to show: this PC's, else the lowest Bluetooth device's (with its name).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BatteryPart {
+    pub label: Option<String>,
+    pub percent: u8,
+    pub charging: bool,
+}
+
+pub fn battery_part(pc: &BatterySnapshot, devices: &[(String, u8)]) -> Option<BatteryPart> {
+    if pc.present && let Some(percent) = pc.percent {
+        return Some(BatteryPart { label: None, percent, charging: pc.charging });
+    }
+    devices.iter().min_by_key(|(_, p)| *p).map(|(name, p)| BatteryPart { label: Some(name.clone()), percent: *p, charging: false })
+}
+
+/// `12/11 ÂL`, a leap month `12/6N ÂL`.
+pub fn lunar_label(year: i32, month: u32, day: u32) -> String {
+    let x = crate::lunar::from_solar(year, month, day);
+    format!("{}/{}{} {}", x.day, x.month, if x.leap { "N" } else { "" }, t!("Lunar"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rf_win::sysstatus::power::from_status;
+
+    fn e(id: &str, on: bool) -> RestEntry {
+        RestEntry { id: id.into(), on }
+    }
+
+    fn ids(l: &[RestEntry]) -> Vec<&str> {
+        l.iter().map(|e| e.id.as_str()).collect()
+    }
+
+    #[test]
+    fn the_item_ids_are_the_settings_ids() {
+        for (i, item) in RestItem::ALL.iter().enumerate() {
+            assert_eq!(item.id(), REST_IDS[i]);
+            assert_eq!(RestItem::from_id(item.id()), Some(*item));
+        }
+        assert_eq!(RestItem::from_id("zzz"), None);
+    }
+
+    #[test]
+    fn visible_keeps_the_order_and_drops_what_has_nothing_to_show() {
+        let list = [e("date", true), e("weather", true), e("time", true), e("lunar", false)];
+        assert_eq!(visible(&list, |_| true), [RestItem::Date, RestItem::Weather, RestItem::Time]);
+        assert_eq!(visible(&list, |i| i != RestItem::Weather), [RestItem::Date, RestItem::Time]);
+    }
+
+    #[test]
+    fn with_nothing_left_it_is_the_time() {
+        assert_eq!(visible(&[e("date", false)], |_| true), [RestItem::Time]);
+        assert_eq!(visible(&[e("date", true)], |_| false), [RestItem::Time]);
+        assert_eq!(visible(&[], |_| true), [RestItem::Time]);
+    }
+
+    #[test]
+    fn toggled_and_moved_change_what_they_say() {
+        let l = [e("weather", true), e("time", true), e("date", true)];
+        assert!(!toggled(&l, "time")[1].on && toggled(&l, "zzz") == l.to_vec());
+        assert_eq!(ids(&moved(&l, "weather", 1)), ["time", "weather", "date"]);
+        assert_eq!(ids(&moved(&l, "weather", -1)), ["weather", "time", "date"], "stopped at the top");
+        assert_eq!(ids(&moved(&l, "date", 1)), ["weather", "time", "date"], "stopped at the bottom");
+        assert_eq!(moved(&l, "zzz", 1), l.to_vec());
+    }
+
+    #[test]
+    fn the_own_line_is_one_short_line() {
+        assert_eq!(clip_text("  Khôi  Phạm\nKý "), "Khôi Phạm Ký");
+        assert_eq!(clip_text(&"x".repeat(60)).chars().count(), TEXT_MAX);
+        assert_eq!(clip_text(""), "");
+        let typed_with_marks = "Vie\u{0302}\u{0323}t Nam";
+        assert_eq!(clip_text(typed_with_marks), typed_with_marks, "short text is left alone");
+        // a mark that would be cut from its letter takes the letter with it
+        let edge = format!("{}e\u{0301}x", "a".repeat(39));
+        assert_eq!(clip_text(&edge), "a".repeat(39));
+    }
+
+    #[test]
+    fn countdown_reads_only_real_future_days() {
+        let today = (2026, 12, 31);
+        assert_eq!(countdown("2027-01-01", today), Some(Count::Left(1)));
+        assert_eq!(countdown("2027-01-02", today), Some(Count::Left(2)), "across the year");
+        assert_eq!(countdown("2026-12-31", today), Some(Count::Today));
+        assert_eq!(countdown("2026-12-30", today), None);
+        for bad in ["2026-02-30", "abc", "", "2027-2-3", "2027-01-01-05", "27-01-01"] {
+            assert_eq!(countdown(bad, today), None, "{bad}");
+        }
+        assert_eq!(countdown("2028-02-29", (2028, 2, 28)), Some(Count::Left(1)), "a leap day");
+        assert_eq!(parse_date(" 2027-01-01 "), Some((2027, 1, 1)));
+    }
+
+    #[test]
+    fn the_battery_is_this_pcs_or_the_lowest_device() {
+        let laptop = from_status(1, 8, 80, 0, u32::MAX);
+        let none = from_status(0, 128, 0, 0, 0);
+        let devices = vec![("Mouse".to_string(), 60), ("Buds".to_string(), 35)];
+        assert_eq!(battery_part(&laptop, &devices), Some(BatteryPart { label: None, percent: 80, charging: true }));
+        assert_eq!(battery_part(&none, &devices), Some(BatteryPart { label: Some("Buds".into()), percent: 35, charging: false }));
+        assert_eq!(battery_part(&none, &[]), None);
+    }
+
+    #[test]
+    fn the_lunar_label_is_day_slash_month() {
+        assert!(lunar_label(2026, 12, 20).starts_with("12/11 "));
+        assert!(lunar_label(2025, 8, 1).starts_with("8/6N "), "a leap month");
+    }
+}
