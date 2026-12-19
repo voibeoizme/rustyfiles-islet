@@ -516,3 +516,24 @@ mod tests {
         assert!(!BrightnessSnapshot::default().available);
     }
 }
+
+/// The level after `notches` turns of the wheel: 5 % of the display's range each, kept inside it.
+pub fn brightness_step(current: u32, min: u32, max: u32, notches: i32) -> u32 {
+    let span = max.saturating_sub(min) as f32;
+    let delta = (span * 0.05 * notches as f32).round() as i64;
+    (i64::from(current) + delta).clamp(i64::from(min), i64::from(max.max(min))) as u32
+}
+
+#[cfg(test)]
+mod step_tests {
+    use super::brightness_step;
+
+    #[test]
+    fn a_notch_is_five_percent_of_the_range_and_stays_inside_it() {
+        assert_eq!(brightness_step(50, 0, 100, 1), 55);
+        assert_eq!(brightness_step(98, 0, 100, 1), 100);
+        assert_eq!(brightness_step(3, 0, 100, -1), 0);
+        assert_eq!(brightness_step(40, 10, 90, 2), 48);
+        assert_eq!(brightness_step(40, 0, 100, 0), 40);
+    }
+}
