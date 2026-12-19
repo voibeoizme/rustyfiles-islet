@@ -1439,7 +1439,7 @@ pub fn open_standalone(tool: Option<Tool>, files: Vec<PathBuf>, cx: &mut App) ->
         show: true,
         ..gpui_kit::component::TitleBar::window_options()
     };
-    match gpui_kit::open_window(opts, cx, |_, cx| {
+    match crate::ui::open_root_window_now(opts, cx, |_, cx| {
         let inner = cx.new(ToolsWindow::page);
         cx.new(|_| StandaloneToolsWin { inner, last_dark: None })
     }) {

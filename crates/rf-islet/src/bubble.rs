@@ -43,6 +43,9 @@ pub struct BubbleWin {
     pub placed: Option<(Rect, bool)>,
 }
 
+/// Where a bubble waits before it is first shown (device px).
+const OFF_SCREEN: Rect = Rect::new(-32000, -32000, -31960, -31960);
+
 /// Opens bubble `slot`'s window, hidden until the island places it.
 pub fn open(owner: WeakEntity<Island>, slot: usize, dev: f32, light: bool, cx: &mut App) -> Option<BubbleWin> {
     let glass = Rc::new(RefCell::new(IslandGlass::new()));
@@ -61,7 +64,7 @@ pub fn open(owner: WeakEntity<Island>, slot: usize, dev: f32, light: bool, cx: &
     let made: Rc<RefCell<Option<(Entity<Bubble>, isize)>>> = Rc::new(RefCell::new(None));
     let put = made.clone();
     let mine = glass.clone();
-    if let Err(e) = cx.open_window(opts, move |window, cx| {
+    if let Err(e) = cx.open_window_sync(opts, move |window, cx| {
         let hwnd = crate::ui::hwnd_of(window);
         let view = cx.new(|_| Bubble { island: owner, slot, glass: mine });
         *put.borrow_mut() = Some((view.clone(), hwnd));
@@ -78,6 +81,11 @@ pub fn open(owner: WeakEntity<Island>, slot: usize, dev: f32, light: bool, cx: &
                 if let Err(e) = island::make_island(hwnd) {
                     log::warn!("islet: bubble style: {e:#}");
                 }
+                // Off every screen until `sync_bubbles` first shows it. Windows 11 lets a window that was made hidden and has never been
+                // shown take the pointer from XAML programs all the same (Sticky Notes, Explorer's command bar, the new context menus):
+                // nothing under it could be clicked, and the pointer kept the shape it came with. `WindowFromPoint` does not show it, and
+                // neither a region nor an empty one helps.
+                island::place(hwnd, OFF_SCREEN);
                 glass.borrow_mut().start(hwnd, !light, dev, backdrop::now_ms());
             })
             .detach();

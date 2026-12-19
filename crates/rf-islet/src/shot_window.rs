@@ -87,7 +87,7 @@ fn open_with(island: WeakEntity<Island>, path: PathBuf, title: String, marks: Ve
         show: true,
         ..Default::default()
     };
-    let r = gpui_kit::open_window(opts, cx, move |_, cx| {
+    let r = crate::ui::open_root_window_now(opts, cx, move |_, cx| {
         cx.new(|_| ShotWindow { island, path, w: pw as f32, h: ph as f32, tool: Tool::Pen, color: 0, marks, drawing: None, said: None, done })
     });
     match r {
@@ -217,7 +217,7 @@ impl ShotWindow {
         self.rendered(cx, |w, r, cx| {
             match r {
                 Ok(png) => {
-                    cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png)));
+                    cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::PNG, png)));
                     w.said = Some(t!("Copied").to_string());
                 }
                 Err(e) => w.said = Some(format!("{}: {e}", t!("Could not copy"))),

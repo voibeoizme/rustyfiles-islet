@@ -3533,7 +3533,7 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
     };
     let slot: Rc<RefCell<Option<Entity<Island>>>> = Rc::new(RefCell::new(None));
     let put = slot.clone();
-    if let Err(e) = cx.open_window(opts, move |window, cx| {
+    if let Err(e) = cx.open_window_sync(opts, move |window, cx| {
         me.hwnd = crate::ui::hwnd_of(window);
         let view = cx.new(|_| me);
         *put.borrow_mut() = Some(view.clone());

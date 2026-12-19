@@ -435,7 +435,7 @@ pub mod prompt {
             window_background: super::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
             ..Default::default()
         };
-        let _ = gpui_kit::open_window(opts, cx, move |window, cx| {
+        let _ = super::open_root_window_now(opts, cx, move |window, cx| {
             let own = window.window_handle();
             let view = cx.new(|cx: &mut Context<ShortcutRecorder>| {
                 let me = cx.weak_entity();
@@ -542,7 +542,7 @@ pub mod prompt {
             window_background: super::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
             ..Default::default()
         };
-        let _ = gpui_kit::open_window(opts, cx, move |window, cx| {
+        let _ = super::open_root_window_now(opts, cx, move |window, cx| {
             let input = cx.new(|cx| {
                 let mut st = gpui_kit::component::input::InputState::new(window, cx).placeholder(placeholder);
                 if !initial.is_empty() {
@@ -553,6 +553,27 @@ pub mod prompt {
             cx.new(|_| BuiltinPrompt { title, detail, input, ok_label, on_ok: Some(on_ok) })
         });
     }
+}
+
+/// `gpui_kit::open_window` the way it was before kit 1.0 (as rf-app's `look::window::open_root_window_now`): the window exists when
+/// this returns. Kit 1.0 opens it through a task, and a task that is dropped never opens its window.
+pub fn open_root_window_now<V: gpui_kit::Render>(
+    options: gpui_kit::WindowOptions,
+    cx: &mut gpui_kit::App,
+    build: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> gpui_kit::Entity<V> + 'static,
+) -> anyhow::Result<(gpui_kit::AnyWindowHandle, gpui_kit::Entity<V>)> {
+    use gpui_kit::AppContext as _;
+    let built = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let window = cx.open_window_sync(options, {
+        let built = built.clone();
+        move |window, cx| {
+            let view = build(window, cx);
+            *built.borrow_mut() = Some(view.clone());
+            cx.new(|cx| gpui_kit::base::Root::new(view, window, cx))
+        }
+    })?;
+    let view = built.borrow_mut().take().expect("open_window_sync ran its build closure");
+    Ok((window.into(), view))
 }
 
 #[cfg(test)]

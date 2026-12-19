@@ -13,11 +13,16 @@
 //! * 8 bits a channel, except a 16-bit PNG or TIFF written as PNG or TIFF (`picture_more::read_deep`); colour profiles are not
 //!   carried over, EXIF only when asked for ([`Metadata`]; the platform hands the picture upright, so nothing ends up turned);
 //! * WebP is lossy (the `webp-lossy` crate) below quality 100 and lossless at 100; AVIF is written by rav1e (slow for a big photo).
+//!
+//! [`mp3`] is an MP3 encoder of our own (there is none in pure Rust). Nothing calls it yet: [`audio`] writes MP3 through Windows'
+//! encoders.
 
 pub mod audio;
 pub mod doc;
 mod doc_read;
 mod doc_write;
+pub mod mp3;
+mod mp3_tables;
 pub mod pdf;
 pub mod picture_more;
 pub mod table;
@@ -172,7 +177,7 @@ pub fn picture_targets<'a>(exts: impl IntoIterator<Item = &'a str>) -> Vec<Pictu
 }
 
 /// How a picture is written.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PictureOptions {
     /// 1 to 100, for the formats that are [`PictureFormat::lossy`]. 90 is the usual "looks the same" setting.
     pub quality: u8,

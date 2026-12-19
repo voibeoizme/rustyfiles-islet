@@ -52,7 +52,7 @@ cargo run -p rf-app --bin rustyfiles
 ```
 
 ### GitHub Actions
-`.github/workflows/build.yml` chỉ chạy **bằng tay** (Actions → Build → Run workflow, khoảng 64 phút máy Windows của GitHub). Đẩy code lên không tự build. Bình thường dùng build trên PC (có cache, nhanh hơn nhiều).
+Không dùng nữa (từ 18/12/2026). Repo không còn workflow nào; luôn build trên PC bằng `packaging-islet/build.ps1`.
 
 ## 4. Cấu trúc mã nguồn
 

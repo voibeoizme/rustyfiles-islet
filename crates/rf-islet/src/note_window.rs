@@ -78,7 +78,7 @@ pub fn open(island: WeakEntity<Island>, id: u64, note: Option<Note>, folders: Ve
         titlebar: Some(TitlebarOptions { title: Some(name.into()), ..TitleBar::title_bar_options() }),
         ..TitleBar::window_options()
     };
-    match gpui_kit::open_window(opts, cx, move |window, cx| cx.new(|cx| NoteWindow::new(island, id, note, folders, window, cx))) {
+    match crate::ui::open_root_window_now(opts, cx, move |window, cx| cx.new(|cx| NoteWindow::new(island, id, note, folders, window, cx))) {
         Ok((handle, _)) => {
             crate::ui::raise(handle, cx);
             Some(handle)
@@ -316,11 +316,11 @@ impl NoteWindow {
                 ClipboardEntry::Image(i) => {
                     let Some(dir) = notes::images_dir(self.id) else { return };
                     let _ = std::fs::create_dir_all(&dir);
-                    let ext = match i.format {
-                        ImageFormat::Jpeg => "jpg",
-                        ImageFormat::Gif => "gif",
-                        ImageFormat::Webp => "webp",
-                        ImageFormat::Bmp => "bmp",
+                    let ext = match &i.format {
+                        f if *f == ImageFormat::JPEG => "jpg",
+                        f if *f == ImageFormat::GIF => "gif",
+                        f if *f == ImageFormat::WEBP => "webp",
+                        f if *f == ImageFormat::BMP => "bmp",
                         _ => "png",
                     };
                     let name = picture_name(ext);

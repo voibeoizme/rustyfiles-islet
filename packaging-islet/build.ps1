@@ -1,4 +1,4 @@
-﻿# Local build of Rustyfiles + Islet (the same steps as .github/workflows/build.yml, without the GitHub upload/release).
+# Local build of Rustyfiles + Islet (the only way it is built: no GitHub Actions).
 # Run it from anywhere; by default it builds this repository and writes the packages to <repo>\dist (not in git).
 # Usage: powershell -ExecutionPolicy Bypass -File packaging-islet\build.ps1 [-SkipTests] [-NoPull] [-Release] [-Repo <path>] [-OutDir <path>]
 param(

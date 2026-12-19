@@ -24,6 +24,7 @@ pub mod quickpaste;
 pub mod vfiles;
 pub mod complete;
 pub mod ctxmenu;
+pub mod cursor_blur;
 pub mod extpin;
 pub mod memory;
 pub mod menu_theme;
@@ -58,7 +59,8 @@ pub mod syncroots;
 pub mod git;
 pub mod git_program;
 pub mod wt_profiles;
-pub mod glass;
+/// The glass backdrop lives in its own crate (rf-glass) so the HyperTask add-on can use it without the rest of rf-win.
+pub use rf_glass as glass;
 pub mod hotkey;
 pub mod hash;
 pub mod indexer;
@@ -66,6 +68,8 @@ pub mod inputlang;
 pub mod known;
 pub mod libraries;
 pub mod ftp;
+pub mod remote;
+pub mod sftp;
 pub mod keys;
 pub mod explorer_catch;
 pub mod look;
@@ -82,6 +86,7 @@ pub mod pkgverbs;
 pub mod portable;
 pub mod neighbours;
 pub mod openrules;
+pub mod openwith;
 pub mod ownfolder;
 pub mod picker_uia;
 pub mod taskbar_autohide;
@@ -94,9 +99,13 @@ pub mod pe;
 pub mod security;
 pub mod signature;
 pub mod shell_switch;
+/// Waking a packaged app that Windows left suspended, when no Explorer is the shell (issue 2279).
+pub mod plm;
+pub mod desktop_colour;
 pub mod statepipe;
 pub mod compat;
 pub mod folder_custom;
+pub mod fp_guard;
 pub mod fileactions;
 pub mod fileinfo;
 pub mod journal;
@@ -140,6 +149,7 @@ pub mod removal;
 pub mod pane_picture;
 pub mod rotate;
 pub mod thumb_disk;
+mod thumb_limit;
 pub mod thumbs;
 pub mod tray;
 pub mod tray_wire;
@@ -161,8 +171,8 @@ pub mod ui_watch;
 pub mod wide;
 pub mod workfit;
 
-/// Held by tests that measure short times and by tests that load every core (the glass tests draw with the software renderer, which
-/// uses them all), so the two kinds never run at the same moment: with both in one parallel run the keyboard hook's "under one
+/// Held by tests that measure short times and by tests that load every core (the glass tests, now in rf-glass's own test binary,
+/// drew with the software renderer, which uses them all), so the two kinds never run at the same moment: with both in one parallel run the keyboard hook's "under one
 /// millisecond" test failed in half of the runs.
 #[cfg(test)]
 pub(crate) static TEST_QUIET: std::sync::Mutex<()> = std::sync::Mutex::new(());

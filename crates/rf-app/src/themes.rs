@@ -20,7 +20,7 @@ use gpui_kit::Hsla;
 use crate::theme::Palette;
 
 pub use rf_islet::theme_file::{COLOR_KEYS, parse_colors, parse_hex};
-use rf_islet::theme_file::toml_text;
+pub(crate) use rf_islet::theme_file::toml_text;
 
 const ICON_EXTS: &[&str] = &["png", "svg", "ico"];
 

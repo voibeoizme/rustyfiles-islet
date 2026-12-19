@@ -17,7 +17,6 @@ rf-tools.workspace = true
 rf-nearby.workspace = true
 rf-core.workspace = true
 gpui-kit.workspace = true
-gpui-pre-windows = "0.3.11"
 velopack = "=1.2.161"
 serde.workspace = true
 serde_json.workspace = true

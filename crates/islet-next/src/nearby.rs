@@ -338,7 +338,7 @@ fn show_pairing(peer_id: String, code: String, cx: &mut App) {
         window_background: rf_islet::ui::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
         ..Default::default()
     };
-    if let Ok((handle, _)) = gpui_kit::open_window(opts, cx, move |_, cx| {
+    if let Ok((handle, _)) = rf_islet::ui::open_root_window_now(opts, cx, move |_, cx| {
         cx.new(|_| PairView { peer_id, peer_name, code })
     }) {
         if let Some(typed) = handle.downcast::<PairView>() {

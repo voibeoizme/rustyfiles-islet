@@ -22,6 +22,8 @@ pub enum Slot {
     QuickSearch,
     Screenshot,
     Recording,
+    /// Stopping or resuming a USB drive (#3065).
+    UsbStop,
 }
 
 impl Slot {
@@ -134,6 +136,16 @@ pub fn set_for(slot: Slot, keys: Option<&str>) -> Result<(), HotkeyError> {
     rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or(Err(HotkeyError::Taken))
 }
 
+/// Where a press of the USB stop key goes (called on the hotkey thread; the newest caller wins).
+pub fn set_second_handler(f: impl Fn() + Send + 'static) {
+    set_handler_for(Slot::UsbStop, f);
+}
+
+/// The USB stop key: makes `keys` the hotkey, or drops it (`None` unregisters it). Same answer as [`set`].
+pub fn set_second(keys: Option<&str>) -> Result<(), HotkeyError> {
+    set_for(Slot::UsbStop, keys)
+}
+
 /// "alt-space" → (MOD_ALT, VK_SPACE). A modifier is required (a bare key would be taken from
 /// every app).
 pub fn parse(keys: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
@@ -215,5 +227,13 @@ mod tests {
         assert_eq!(set(Some("ctrl-alt-shift-f23")), Ok(()));
         assert_eq!(set(None), Ok(()));
         assert_eq!(set(Some("space")), Err(HotkeyError::Invalid));
+    }
+
+    /// The second hotkey registers and unregisters on its own, without touching the first.
+    #[test]
+    fn registers_and_drops_the_second() {
+        assert_eq!(set_second(Some("ctrl-alt-shift-f22")), Ok(()));
+        assert_eq!(set_second(None), Ok(()));
+        assert_eq!(set_second(Some("space")), Err(HotkeyError::Invalid));
     }
 }

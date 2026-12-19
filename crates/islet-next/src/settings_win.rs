@@ -150,7 +150,7 @@ pub fn open_section(section: Section, cx: &mut App) {
         show: true,
         ..TitleBar::window_options()
     };
-    match gpui_kit::open_window(opts, cx, move |_, cx| cx.new(|_| SettingsWin { section, last_dark: None })) {
+    match rf_islet::ui::open_root_window_now(opts, cx, move |_, cx| cx.new(|_| SettingsWin { section, last_dark: None })) {
         Ok((handle, _)) => {
             cx.set_global(SettingsWindowHandle(Some(handle)));
             rf_islet::ui::raise(handle, cx);

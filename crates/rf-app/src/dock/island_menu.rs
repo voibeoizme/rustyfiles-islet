@@ -63,6 +63,10 @@ pub enum Spot {
     Bell,
     /// The Recycle Bin's icon on the middle island (discussion 1439: empty it from the Dock).
     RecycleBin,
+    /// The Downloads folder's icon on the middle island.
+    Downloads,
+    /// Task Manager's icon on the middle island (PR #583's option).
+    TaskManager,
 }
 
 /// A page of Windows' Settings (or Windows Security) a row opens.
@@ -100,6 +104,8 @@ pub enum Row {
     DesktopStrip,
     TrayCompact,
     TrayTwoRows,
+    /// Every tray icon stands in the strip: no cap, nothing waits in the hidden-icons panel.
+    TrayAllIcons,
     /// The dock's quick switches, ticked while on: hide it until the pointer comes, keep the icons where they are (no drag moves
     /// them), the apps' names under their icons.
     AutoHide,
@@ -116,6 +122,10 @@ pub enum Row {
     OpenBin,
     RestoreLastDeleted,
     EmptyBin,
+    /// The Downloads folder's row: open it.
+    OpenDownloads,
+    /// Hide the Recycle Bin or Downloads independently from the middle island, or turn Task Manager off there.
+    HidePlace(rf_win::dock::Place),
     /// The IME mode button's rows with a Japanese IME: put the window's IME in a mode (the one it is in is ticked), and open the
     /// settings of one of the user's IMEs (the index into [`ImeMenu::tools`]).
     ImeMode(rf_win::inputlang::ImeMode),
@@ -180,7 +190,24 @@ pub fn items(spot: Spot, right: bool, home: bool, offered: &[Status], tray: bool
         }
         Spot::Clock => v.push(Item::Row(Row::Page(Page::DateTime))),
         Spot::Bell => v.push(Item::Row(Row::Page(Page::Notifications))),
-        Spot::RecycleBin => return vec![Item::Row(Row::OpenBin), Item::Separator, Item::Row(Row::RestoreLastDeleted), Item::Row(Row::EmptyBin)],
+        Spot::RecycleBin => {
+            v.push(Item::Row(Row::OpenBin));
+            v.push(Item::Separator);
+            v.push(Item::Row(Row::RestoreLastDeleted));
+            v.push(Item::Row(Row::EmptyBin));
+            v.push(Item::Separator);
+            v.push(Item::Row(Row::HidePlace(rf_win::dock::Place::RecycleBin)));
+        }
+        Spot::Downloads => {
+            v.push(Item::Row(Row::OpenDownloads));
+            v.push(Item::Separator);
+            v.push(Item::Row(Row::HidePlace(rf_win::dock::Place::Downloads)));
+        }
+        Spot::TaskManager => {
+            v.push(Item::Row(Row::TaskManager));
+            v.push(Item::Separator);
+            v.push(Item::Row(Row::HidePlace(rf_win::dock::Place::TaskManager)));
+        }
         Spot::Glass => {
             v.push(Item::Row(Row::TaskManager));
             v.push(Item::Row(Row::ShowDesktop));
@@ -189,7 +216,7 @@ pub fn items(spot: Spot, right: bool, home: bool, offered: &[Status], tray: bool
             v.extend([Row::AutoHide, Row::LockIcons, Row::Labels].map(Item::Row));
             v.push(Item::Separator);
             v.push(Item::Header(Head::Magnify));
-            v.extend([DockMagnify::Off, DockMagnify::Subtle, DockMagnify::Full].map(|m| Item::Row(Row::Magnify(m))));
+            v.extend([DockMagnify::Off, DockMagnify::Highlight, DockMagnify::Subtle, DockMagnify::Full].map(|m| Item::Row(Row::Magnify(m))));
             if right && home && !offered.is_empty() {
                 v.push(Item::Separator);
                 v.push(Item::Header(Head::Symbols));
@@ -201,6 +228,7 @@ pub fn items(spot: Spot, right: bool, home: bool, offered: &[Status], tray: bool
                 if tray {
                     v.push(Item::Row(Row::TrayCompact));
                     v.push(Item::Row(Row::TrayTwoRows));
+                    v.push(Item::Row(Row::TrayAllIcons));
                 }
             }
         }
@@ -444,7 +472,17 @@ fn open_now(req: MenuRequest, cx: &mut App) {
     let ime = req.ime.clone();
     let _ = handle.update(cx, |v, _, cx| v.on_open(items, ime, req.glass.clone(), cx));
     let k = if req.kind == host::Kind::Middle { host::size_on(req.mon, cx) } else { host::side_size_on(req.mon, cx) };
-    let rect = if host::vertical(cx) { let y = geo::cursor().map_or(req.anchor_x.round() as i32, |(_, y)| y); place::beside_icon_on(y, glass_top, (w, h), scale, k, work, host::dock_edge(cx)) } else { place::above_icon(req.anchor_x.round() as i32, glass_top, (w, h), scale, k, work) };
+    // (a right click on the empty glass of a bottom dock opens the menu at the pointer, as a context menu: placed above the glass as from
+    // an icon, it stood the room an icon grows into and the pointer's height in the glass above the click, issue 2069)
+    let at_pointer = (req.spot == Spot::Glass && !host::vertical(cx)).then(geo::cursor).flatten();
+    let rect = if let Some(c) = at_pointer {
+        place::at_pointer(c, (w, h), scale, work)
+    } else if host::vertical(cx) {
+        let y = geo::cursor().map_or(req.anchor_x.round() as i32, |(_, y)| y);
+        place::beside_icon_on(y, glass_top, (w, h), scale, k, work, host::dock_edge(cx))
+    } else {
+        place::above_icon(req.anchor_x.round() as i32, glass_top, (w, h), scale, k, work)
+    };
     host_g(cx).rect = rect;
     cx.spawn(async move |cx| {
         rf_win::window::set_dark_mode(hwnd, dark);
@@ -470,6 +508,10 @@ fn open_now(req: MenuRequest, cx: &mut App) {
 fn watch_once(serial: u64, cx: &mut App) -> bool {
     let Some(h) = cx.try_global::<MenuHost>() else { return false };
     let (Some(made), true) = (h.made.as_ref(), h.open && h.serial == serial) else { return false };
+    if crate::snip::active(cx) {
+        cx.global_mut::<MenuHost>().mouse_was_down = geo::any_button_down();
+        return true;
+    }
     let hwnd = made.hwnd;
     let (rect, opened_at, been_front, was_down, then, mon, kind) = (h.rect, h.opened_at, h.been_front, h.mouse_was_down, h.basis, h.mon, h.kind);
     if host::is_fullscreen(cx) {
@@ -488,6 +530,10 @@ fn watch_once(serial: u64, cx: &mut App) -> bool {
         let h = cx.global_mut::<MenuHost>();
         h.been_front |= front;
         h.mouse_was_down = down;
+    }
+    // (a screenshot is being taken: the menu stays to be in the picture, as the dock's panels do; see `panel::watch_once`)
+    if fg != 0 && fg != hwnd && rf_win::dock::fullscreen::is_capture_overlay(fg) {
+        return true;
     }
     if outside {
         close(CloseCause::ClickOutside, cx);
@@ -622,6 +668,7 @@ impl MenuView {
         if !self.live() {
             return;
         }
+        let before = super::control::MenuSettings::of(cx.global::<crate::settings::Settings>());
         match row {
             Row::TaskManager => super::actions::open_task_manager(),
             Row::ShowDesktop => {
@@ -640,6 +687,7 @@ impl MenuView {
             Row::DesktopStrip => crate::settings::update(cx, |st| st.dock_show_desktop = !st.dock_show_desktop),
             Row::TrayCompact => crate::settings::update(cx, |st| st.dock_tray_compact = !st.dock_tray_compact),
             Row::TrayTwoRows => crate::settings::update(cx, |st| st.dock_tray_two_rows = !st.dock_tray_two_rows),
+            Row::TrayAllIcons => crate::settings::update(cx, |st| st.dock_tray_all_icons = !st.dock_tray_all_icons),
             Row::AutoHide => crate::settings::update(cx, |st| st.dock_autohide = !st.dock_autohide),
             Row::LockIcons => crate::settings::update(cx, |st| st.dock_lock_icons = !st.dock_lock_icons),
             Row::Labels => crate::settings::update(cx, |st| st.dock_labels = !st.dock_labels),
@@ -659,6 +707,20 @@ impl MenuView {
                 // (Windows' question comes to the front)
                 rf_win::look::win::allow_any_foreground();
                 super::actions::empty_bin();
+            }
+            Row::OpenDownloads => {
+                rf_win::look::win::allow_any_foreground();
+                super::actions::open_place(rf_win::dock::Place::Downloads);
+            }
+            Row::HidePlace(p) => {
+                crate::settings::update(cx, move |st| match p {
+                    rf_win::dock::Place::RecycleBin => st.dock_hide_recycle_bin = true,
+                    rf_win::dock::Place::Downloads => st.dock_hide_downloads = true,
+                    rf_win::dock::Place::TaskManager => st.dock_show_task_manager = false,
+                });
+                if p == rf_win::dock::Place::RecycleBin {
+                    super::bin_feed::on_settings(cx);
+                }
             }
             Row::ImeMode(m) => {
                 if let Some((target, _)) = self.ime.as_ref().and_then(|i| i.target) {
@@ -697,6 +759,11 @@ impl MenuView {
                     }
                 });
             }
+        }
+        // an open Settings window of the main app shows the change at once, and does not write the old value back (issue 2717)
+        let s = cx.global::<crate::settings::Settings>();
+        if super::control::MenuSettings::of(s) != before {
+            super::control::tell_main_app(s);
         }
         self.closing = true;
         cx.defer(|cx| close(CloseCause::Chosen, cx));
@@ -755,6 +822,7 @@ fn ticked(row: Row, cx: &App) -> Option<bool> {
         Row::DesktopStrip => Some(st.is_some_and(|s| s.dock_show_desktop)),
         Row::TrayCompact => Some(st.is_some_and(|s| s.dock_tray_compact)),
         Row::TrayTwoRows => Some(st.is_some_and(|s| s.dock_tray_two_rows)),
+        Row::TrayAllIcons => Some(st.is_some_and(|s| s.dock_tray_all_icons)),
         Row::AutoHide => Some(st.is_some_and(|s| s.dock_autohide)),
         Row::LockIcons => Some(st.is_some_and(|s| s.dock_lock_icons)),
         Row::Labels => Some(st.is_some_and(|s| s.dock_labels)),
@@ -772,10 +840,12 @@ fn label(row: Row) -> (Option<L>, String, Option<&'static str>) {
         Row::DesktopStrip => (None, t!("Masaüstünü göster şeridi").to_string(), None),
         Row::TrayCompact => (None, t!("Sıkışık tepsi").to_string(), None),
         Row::TrayTwoRows => (None, t!("Tepsi iki satırda").to_string(), None),
+        Row::TrayAllIcons => (None, t!("Tepsi simgelerinin tümü adada").to_string(), None),
         Row::AutoHide => (None, t!("Dock'u otomatik gizle").to_string(), None),
         Row::LockIcons => (None, t!("Simgeleri kilitle").to_string(), None),
         Row::Labels => (None, t!("İkonların altında adlar").to_string(), None),
         Row::Magnify(DockMagnify::Off) => (None, t!("Kapalı").to_string(), None),
+        Row::Magnify(DockMagnify::Highlight) => (None, t!("Highlight").to_string(), None),
         Row::Magnify(DockMagnify::Subtle) => (None, t!("Hafif").to_string(), None),
         Row::Magnify(DockMagnify::Full) => (None, t!("Tam").to_string(), None),
         Row::DockSettings => (Some(L::Settings), t!("Dock ayarları").to_string(), None),
@@ -790,6 +860,8 @@ fn label(row: Row) -> (Option<L>, String, Option<&'static str>) {
         Row::OpenBin => (Some(L::SquareArrowOutUpRight), t!("Aç").to_string(), None),
         Row::RestoreLastDeleted => (Some(L::Undo2), t!("Son silineni geri yükle").to_string(), None),
         Row::EmptyBin => (Some(L::Trash), t!("Geri Dönüşüm Kutusunu boşalt").to_string(), None),
+        Row::OpenDownloads => (Some(L::SquareArrowOutUpRight), t!("Aç").to_string(), None),
+        Row::HidePlace(_) => (Some(L::EyeOff), t!("Bu simgeyi gizle").to_string(), None),
         Row::ImeMode(m) => (None, mode_name(m).to_string(), None),
         // (the IME's name goes in at drawing: `MenuView::ime`)
         Row::ImeSettings(_) => (Some(L::Settings), t!("{ime} ayarları").to_string(), None),
@@ -981,7 +1053,10 @@ mod tests {
         assert_eq!(rows(&items(Spot::Status(Status::Eject), true, true, &[], true)), [Row::Hide(Status::Eject), Row::DockSettings], "safe removal has no page");
         assert_eq!(rows(&items(Spot::Clock, true, false, &[], false)), [Row::Page(Page::DateTime), Row::DockSettings]);
         assert_eq!(rows(&items(Spot::Bell, true, false, &[], false)), [Row::Page(Page::Notifications), Row::DockSettings]);
-        assert_eq!(rows(&items(Spot::RecycleBin, false, true, &[], false)), [Row::OpenBin, Row::RestoreLastDeleted, Row::EmptyBin]);
+        // discussion 1439: the Recycle Bin's icon can empty it, and either place can be hidden on its own
+        assert_eq!(rows(&items(Spot::RecycleBin, false, true, &[], false)), [Row::OpenBin, Row::RestoreLastDeleted, Row::EmptyBin, Row::HidePlace(rf_win::dock::Place::RecycleBin), Row::DockSettings]);
+        assert_eq!(rows(&items(Spot::Downloads, false, true, &[], false)), [Row::OpenDownloads, Row::HidePlace(rf_win::dock::Place::Downloads), Row::DockSettings]);
+        assert_eq!(rows(&items(Spot::TaskManager, false, true, &[], false)), [Row::TaskManager, Row::HidePlace(rf_win::dock::Place::TaskManager), Row::DockSettings]);
     }
 
     #[test]
@@ -991,14 +1066,15 @@ mod tests {
         let m = rows(&items(Spot::Glass, true, true, &offered, true));
         assert_eq!(&m[..2], [Row::TaskManager, Row::ShowDesktop]);
         assert!(m.contains(&Row::Shown(Status::Language)));
-        assert!(m.contains(&Row::TrayCompact) && m.contains(&Row::DesktopStrip));
+        assert!(m.contains(&Row::TrayCompact) && m.contains(&Row::DesktopStrip) && m.contains(&Row::TrayAllIcons));
         assert_eq!(m.last(), Some(&Row::DockSettings));
         assert!(!super::offered(false, true).contains(&Status::Language), "one keyboard layout: no language symbol to offer");
         // a secondary monitor's right island has no symbols, tray or strip, only the dock's switches
-        let quick = [Row::AutoHide, Row::LockIcons, Row::Labels, Row::Magnify(DockMagnify::Off), Row::Magnify(DockMagnify::Subtle), Row::Magnify(DockMagnify::Full)];
+        let quick = [Row::AutoHide, Row::LockIcons, Row::Labels, Row::Magnify(DockMagnify::Off), Row::Magnify(DockMagnify::Highlight), Row::Magnify(DockMagnify::Subtle), Row::Magnify(DockMagnify::Full)];
         let plain: Vec<Row> = [Row::TaskManager, Row::ShowDesktop].into_iter().chain(quick).chain([Row::DockSettings]).collect();
         assert_eq!(rows(&items(Spot::Glass, true, false, &offered, true)), plain);
         assert!(!rows(&items(Spot::Glass, true, true, &offered, false)).contains(&Row::TrayCompact), "no tray strip: no tray rows");
+        assert!(!rows(&items(Spot::Glass, true, true, &offered, false)).contains(&Row::TrayAllIcons), "no tray strip: no tray rows");
         // the middle and the left island's empty glass: the dock's switches, none of the right island's own groups
         assert_eq!(rows(&items(Spot::Glass, false, true, &offered, true)), plain);
     }

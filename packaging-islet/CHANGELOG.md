@@ -2,6 +2,20 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.13.10 (18/12/2026), trên rustyfiles 1.3.0
+
+- Nâng nền lên [rustyfiles 1.3.0](https://github.com/gelenmedya/rustyfiles/releases/tag/v1.3.0), gồm cả [1.2.1](https://github.com/gelenmedya/rustyfiles/releases/tag/v1.2.1) và [1.2.2](https://github.com/gelenmedya/rustyfiles/releases/tag/v1.2.2):
+  - Các bản vá bảo mật khi giải nén, xem trước, tạo ảnh thu nhỏ, gửi tệp và trong trợ lý quản trị.
+  - Cửa hàng tiện ích và giao diện, HyperMouse, Ctrl+G để nhảy nhanh tới thư mục, tab xếp dọc bên trái, duyệt SFTP trong tab.
+  - Dock: kiểu một thanh, ứng dụng nằm bên trái, HyperIsland (thử nghiệm), trộn âm lượng theo ứng dụng, sửa lỗi Dock tự thoát lúc khởi động và phím Windows mở nhầm Start của Windows.
+  - Lớp vẽ giao diện mới, dùng chung cho cả Rustyfiles + Islet và Islet Next.
+- Menu chuột phải của logo Windows dùng cửa sổ riêng của bản gốc, thay cho cách vá trước đây. Vẫn ghi **(HyperTask)** khi đã cài và đã bật công tắc HyperTask.
+- Những phần bản gốc đã có giờ dùng nguyên bản gốc: công tắc HyperTask (mặc định tắt, cần bật lại trong Cài đặt Dock), menu Thùng rác trên Dock (có thêm mục ẩn biểu tượng).
+- Dock cạnh trái dùng được với các tính năng Dock mới.
+- Ba nhãn của HyperIsland (pin yếu, đang dùng pin, rút thiết bị an toàn) có tiếng Anh và tiếng Việt, bản gốc còn để tiếng Thổ Nhĩ Kỳ.
+- **Sửa lỗi không bấm được Sticky Notes, menu chuột phải và nút của Explorer khi Islet chạy:** hai cửa sổ bong bóng của đảo, dù đang ẩn, vẫn chắn chuột của các ứng dụng giao diện mới trên Windows 11.
+- Bỏ tuỳ chọn **Luôn giữ Dock mỏng**. Thay bằng **Kiểu Dock → Luôn luôn một thanh** của bản gốc.
+
 ## Islet 0.13.9 (11/12/2026), trên rustyfiles 1.2.0
 
 - Phím tắt chụp và quay màn hình giờ được ghi bằng cách bấm tổ hợp phím, không phải gõ chữ.

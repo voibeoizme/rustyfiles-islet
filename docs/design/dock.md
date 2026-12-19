@@ -958,6 +958,10 @@ the view: `rf-app/src/dock/start_drag.rs` (a child of `start.rs`); the island's 
 
 ## The control centre
 
+When the right island grows into the control centre, the cards use the width of the expanded panel.
+The top tiles share a row. The media controls, volume, brightness and mixer use the space between the same side margins.
+The sliders use their rendered bounds for pointer input at the monitor's scale.
+
 The network and volume glyphs of the right island open our own panel instead of Windows' quick settings. It is the same machinery as
 the Start panel (`panel.rs`: one slot per panel, placed 8 px above the island's visible glass, lined up with its right edge, one panel
 open at a time), about 360 logical px wide and as tall as what it shows, on HyperGlass (`glass_watch::PopupGlass`, a plain fill until
@@ -1511,7 +1515,7 @@ The dock process is told to read the settings file again when any of these chang
   setting on Auto the dock is kept on the graphics card (`settings::renderer_mode`), so a busy card cannot make it build a software
   device; a user who chose the software renderer keeps it. The glass shaders are compiled when rustyfiles is built (`rf-win/build.rs`),
   not at the dock's start.
-* What the glass engine costs (`crates/rf-win/src/glass`, shared with the main window and the popups; measured windowless with
+* What the glass engine costs (`crates/rf-glass` (once `crates/rf-win/src/glass`), shared with the main window and the popups; measured windowless with
   `examples/glass_session_cost.rs`, `glass_cover_probe.rs`, `glass_capture_check.rs`):
   * Every D3D11 device of a process has a thread of the graphics driver (`nvwgf2umx.dll` here) that wakes about 100 times a second
     from the moment the device exists, with no capture and no frame: the engine's device and GPUI's device each have one. It is the

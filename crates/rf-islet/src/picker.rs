@@ -60,7 +60,7 @@ fn open_on(mon: Rect, dev: f32, shared: std::rc::Rc<std::cell::RefCell<Shared>>,
         ..Default::default()
     };
     let mine = shared.clone();
-    let made = cx.open_window(opts, move |window, cx| {
+    let made = cx.open_window_sync(opts, move |window, cx| {
         let hwnd = crate::ui::hwnd_of(window);
         cx.new(|_| Picker { mon, dev, from: None, to: None, shared: mine, hwnd })
     });

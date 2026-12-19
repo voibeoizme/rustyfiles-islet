@@ -1,20 +1,33 @@
 # Bàn giao: Rustyfiles + Islet & Islet Next
 
 Tài liệu này để bất kỳ ai (người hay công cụ AI khác như Cursor, Codex, Copilot...) mở repo là nắm được kiến trúc, quy trình build/phát hành và các cạm bẫy kỹ thuật để làm tiếp ngay.
-Cập nhật ngày **18/12/2026**. Bản mới nhất là **Islet 0.13.9 trên Rustyfiles 1.2.0, Windows x64**, đã phát hành tại https://github.com/voibeoizme/rustyfiles-islet/releases/tag/islet-v0.13.9 (bộ cài `-Setup.exe` và `.zip` cho cả Rustyfiles + Islet và Islet Next), gồm kính HyperGlass cho menu chuột phải của logo Windows, HyperTask trong menu Dock và ghi phím tắt chụp/quay. Cần thử trên máy thật. **Chỉ build khi chủ dự án yêu cầu rõ.**
+Cập nhật ngày **20/12/2026**. Mã nguồn đang ở **Islet 0.13.10 trên Rustyfiles 1.3.0, Windows x64**, đã đóng gói trên máy chủ dự án (`dist/islet-0.13.10-local`, 19/12/2026), chưa phát hành. Bản phát hành gần nhất là [0.13.9 trên Rustyfiles 1.2.0](https://github.com/voibeoizme/rustyfiles-islet/releases/tag/islet-v0.13.9). **Chỉ build khi chủ dự án yêu cầu rõ.**
 
 ## Bắt đầu phiên mới trên máy Windows
 
 1. Mở thư mục repo trên PC (`C:\Users\phamk\Downloads\rustyfiles-islet`) rồi chạy `git pull --ff-only`. `main` phải ở commit của mục "Trạng thái" bên dưới hoặc mới hơn.
 2. Mở Claude Code trong thư mục đó. `CLAUDE.md` tự nạp `AGENTS.md` và file này; trả lời bằng tiếng Việt.
-3. Việc nên làm đầu tiên là **thử bản 0.13.9 trên máy thật**, vì phần giao diện chưa ai thử: tải `Rustyfiles-Islet-0.13.9.zip` hoặc `Islet-Next-0.13.9.zip` từ trang release, giải nén vào thư mục riêng. Bản zip là portable (có `.portable`, dữ liệu nằm trong `data\`, không đụng cài đặt thật). Các mục cần thử: nhấp phải logo Windows trên Dock (đóng, đang mở, vừa thu lại), HyperTask trong menu Dock và Tiện ích bổ sung, ghi phím tắt chụp/quay, chọn Rustyfiles PDF làm mặc định rồi mở `.pdf` từ Explorer.
+3. Việc nên làm đầu tiên là **thử kỹ bản 0.13.10 trên máy thật**, vì phần lớn giao diện chưa được thử. Bản zip là portable (có `.portable`, dữ liệu nằm trong `data\`, không đụng cài đặt thật). Các mục cần thử: đảo và mọi cửa sổ của Islet Next trên lớp vẽ mới (gpui-kit 1.0), nhấp phải logo Windows trên Dock, HyperTask trong menu Dock và Tiện ích bổ sung, ghi phím tắt chụp/quay, Dock trái với kiểu một thanh, chọn Rustyfiles PDF làm mặc định rồi mở `.pdf` từ Explorer.
 4. Máy Windows build được trực tiếp bằng `packaging-islet\build.ps1` (cần MSVC, Windows SDK có `rc.exe`, `vpk` 1.2.161 và `gh` đã đăng nhập). Xem mục 5.
 
 ## Trạng thái để tiếp tục công việc
 
 Làm việc tại `C:\Users\phamk\Downloads\rustyfiles-islet`, trên nhánh `main` của fork. Bản 0.13.9 phát hành từ commit `1c3dd253` (code 0.13.9 `8e7fe126` cộng việc viết lại `.github/workflows/build.yml`); các commit sau đó chỉ sửa tài liệu. Commit `7e792641` hợp nhất tag upstream `v1.1.6` (`855359a5`). Các thay đổi từ 0.13.3 đến 0.13.7 đã được commit trên `main` sau commit hợp nhất đó; 0.13.8 hợp nhất tag upstream `v1.2.0`.
 
-Khi hợp nhất 1.2.0: OCR dùng `rf-win/src/ocr.rs` của upstream, thêm `reads_vietnamese`, `recognize_text` và ưu tiên tiếng Việt. HyperTask theo upstream. Code Dock mới của upstream chỉ biết cạnh phải, đã đổi sang `!= DockEdge::Bottom` (`dock/host.rs`, `shell/live.rs`, `settings.rs`, `rf-win/src/dock/layout.rs`); lần hợp nhất sau cần soát lại chỗ này. Bỏ `.github/workflows/moderate.yml`. Cỡ ngang của menu chuột phải logo Windows được ước lượng theo số chữ (`rough_menu_w` trong `dock/start.rs`). Xem lịch sử theo từng phiên bản trong [CHANGELOG.md](CHANGELOG.md).
+Khi hợp nhất 1.3.0 (tag `v1.3.0`, commit `e8df0b43`):
+
+- **Lớp vẽ đổi** từ `gpui-kit 0.9` và `gpui-pre-windows` sang `gpui-kit 1.0` trên `rf-gpui`. `islet-next` đã bỏ phụ thuộc `gpui-pre-windows`. `open_window` giờ trả về Task, bỏ Task thì cửa sổ không mở. Code của Islet dùng `cx.open_window_sync` hoặc `rf_islet::ui::open_root_window_now`.
+- **Menu chuột phải logo Windows** lấy nguyên cửa sổ riêng của upstream (`dock/sys_menu.rs`). Đã bỏ phần vá cũ của fork (`system_menu_only`, `rough_menu_w`, `start_system_menu_on`). Fork chỉ giữ `task_manager_label()` và nhánh `DockEdge::Left`.
+- **Phím tắt toàn hệ thống** giữ kiểu `Slot` của fork trong `rf-win/src/hotkey.rs`. Phím dừng USB mới của upstream là `Slot::UsbStop`; `set_second` và `set_second_handler` gọi vào đó.
+- **Khởi động** các dịch vụ chính đã chuyển sang `activate_main_services` trong `lib.rs`; `islet::control::start_if_wanted` nằm ở đó. Tiến trình `--islet` phải được loại khỏi `cursor_blur::MAIN_OWNER`.
+- **Dock trái:** code mới của upstream vẫn chỉ biết cạnh phải, đã đổi như lần 1.2.0. Lần sau tìm `DockEdge::Right` trong phần upstream thêm vào.
+- **Đã bỏ phần fork trùng với 1.3.0, dùng code upstream:** khoá và công tắc HyperTask (`dock_hypertask`, tắt sẵn), mục HyperTask dự phòng trong `addons.rs`, menu Thùng rác trên Dock, tuỳ chọn **Luôn giữ Dock mỏng** (`dock_always_thin`, thay bằng **Kiểu Dock → Luôn luôn một thanh**), bản vá bôi chọn chữ trong Cài đặt (gpui-base 1.0 tự xử lý). Đừng thêm lại khi hợp nhất. Fork chỉ giữ nhãn **(HyperTask)** trong menu.
+- **`settings_reset.rs`:** mọi trường cài đặt mới của fork phải có trong `FIELD_NAMES` và một danh sách đặt lại, nếu thiếu thì test báo lỗi.
+- **Kiểm thử 0.13.10 (19/12/2026, bản debug trên máy chủ dự án):** 5.739 đạt, 72 bỏ qua, 0 lỗi (`rf-islet`, `islet-next`, `rf-app`, `rf-win`, `rf-core`, `rf-shellguard`). Islet Next mở được đảo và cửa sổ Cài đặt. Chưa thử Rustyfiles trên cửa sổ thật.
+- **Test chập chờn của upstream:** `transfer_view::tests::speeds_are_in_the_apps_own_sizes` đôi khi lỗi ("МБ" thay vì "MB") vì một test khác đổi ngôn ngữ cùng lúc. Chạy riêng thì đạt; gặp lỗi này thì chạy lại. Máy ít bộ nhớ (lỗi 1455) thì đặt `CARGO_BUILD_JOBS=1`.
+- **Đã xoá toàn bộ `.github/workflows`.** Lần hợp nhất sau nếu upstream đưa lại thì xoá tiếp.
+
+Khi hợp nhất 1.2.0: OCR dùng `rf-win/src/ocr.rs` của upstream, thêm `reads_vietnamese`, `recognize_text` và ưu tiên tiếng Việt. HyperTask theo upstream. Code Dock mới của upstream chỉ biết cạnh phải, đã đổi sang `!= DockEdge::Bottom` (`dock/host.rs`, `shell/live.rs`, `settings.rs`, `rf-win/src/dock/layout.rs`); lần hợp nhất sau cần soát lại chỗ này. Xem lịch sử theo từng phiên bản trong [CHANGELOG.md](CHANGELOG.md).
 
 | Mốc | Thay đổi người dùng có thể thấy |
 | --- | --- |
@@ -22,14 +35,14 @@ Khi hợp nhất 1.2.0: OCR dùng `rf-win/src/ocr.rs` của upstream, thêm `rea
 | 0.13.4 | Thanh bên xếp từ trên xuống **Công cụ → HyperDownload → Thùng rác → Cài đặt**. Đảo thu gọn xếp **thời tiết → giờ → ngày**. Sửa lỗi di chuột sau khi thả nút vẫn bôi chọn chữ trong Cài đặt. Các ô Công cụ văn phòng dùng chung kích thước, tính chiều cao theo chữ xuống dòng. |
 | 0.13.4, giao diện | Islet Next có nền đen OLED, nhập bảng màu sáng/tối từ `theme.toml` của Rustyfiles, chọn Mica, Mica Alt, Acrylic, HyperGlass hoặc nền đặc. Bản độc lập lưu lựa chọn riêng. Điểm vào nằm trong `crates/islet-next/src/settings_win.rs` và `config.rs`. |
 | 0.13.5 | **Vị trí Dock** có ba lựa chọn **Trái**, **Giữa** (cạnh dưới) và **Phải**. Thay đổi bao gồm vùng làm việc Windows và vị trí các cửa sổ bật ra ở cạnh Dock. |
-| 0.13.6, HyperTask | Bổ sung HyperTask từ upstream sau mốc 1.1.6. Vào **Tiện ích bổ sung** để cài rồi bấm **Mở** trên thẻ HyperTask. Trong cài đặt Dock có lựa chọn dùng HyperTask khi gọi Trình quản lý tác vụ (từ 0.13.9 bật sẵn, khoá `dock_use_hypertask`; dòng menu ghi **(HyperTask)** khi đã cài). Danh mục tích hợp vẫn cung cấp mục này khi danh mục tải về thiếu HyperTask. |
+| 0.13.6, HyperTask | Bổ sung HyperTask từ upstream sau mốc 1.1.6. Vào **Tiện ích bổ sung** để cài rồi bấm **Mở** trên thẻ HyperTask. Trong cài đặt Dock có lựa chọn dùng HyperTask khi gọi Trình quản lý tác vụ (từ 0.13.10 theo bản gốc: tắt sẵn, khoá `dock_hypertask`; dòng menu ghi **(HyperTask)** khi đã cài). |
 | 0.13.6, PDF | Trong Rustyfiles, vào **Cài đặt → Tệp → Kho nén → Mở PDF bằng Rustyfiles → Ứng dụng mặc định**, rồi chọn **Rustyfiles PDF** cho `.pdf` trong Windows. Khi mở tệp, `--open-pdf` chuyển đường dẫn tới trình xem PDF của Công cụ. |
 | 0.13.6, chụp và quay | Cài đặt Islet ở cả hai ứng dụng cho phép gán phím tắt toàn hệ thống khi đảo chạy. Từ 0.13.9 phím được ghi bằng cách bấm tổ hợp (`prompt::capture_shortcut` trong `rf-islet/src/ui.rs`), Backspace để tắt. Phím quay dùng để bắt đầu, huỷ đếm ngược hoặc dừng quay theo trạng thái hiện tại. |
 | 0.13.6, nút Windows | Nhấp chuột phải mở danh sách công cụ hệ thống riêng. Sau khi dùng bản này, chủ dự án xác nhận nội dung Start đã ẩn nhưng vẫn thấy viền kính lớn trên desktop. |
 
-### Sửa viền kính (0.13.7) — cần thử trên cửa sổ thật
+### Sửa viền kính (0.13.7) — đã thay bằng cửa sổ riêng của upstream ở 0.13.10, vẫn cần thử trên cửa sổ thật
 
-Viền trong ảnh báo lỗi bao quanh cửa sổ Start cũ. Bản 0.13.6 đã ẩn phần nội dung nhưng cửa sổ Windows vẫn chiếm toàn bộ kích thước bảng Start. Thay đổi sau build tại `crates/rf-app/src/dock/start.rs` và `panel.rs` đặt kích thước cửa sổ theo menu đang hiện, kể cả khi chuyển từ Start đang mở sang menu chuột phải. Danh sách **Nguồn** và hộp xác nhận cũng có kích thước riêng. Đã biên dịch và qua test tự động, **chưa thử trên cửa sổ thật**.
+Viền trong ảnh báo lỗi bao quanh cửa sổ Start cũ. Bản 0.13.6 đã ẩn phần nội dung nhưng cửa sổ Windows vẫn chiếm toàn bộ kích thước bảng Start. Bản 0.13.7 sửa trong `crates/rf-app/src/dock/start.rs` và `panel.rs` để đặt kích thước cửa sổ theo menu đang hiện, kể cả khi chuyển từ Start đang mở sang menu chuột phải. Danh sách **Nguồn** và hộp xác nhận cũng có kích thước riêng. Đã biên dịch và qua test tự động, **chưa thử trên cửa sổ thật**.
 
 Khi có bản thử mới, nhấp phải logo Windows lần lượt khi Start đang đóng, đang mở và vừa bắt đầu thu lại. Kiểm tra viền khít menu, nhấp ra desktop đóng được menu và chuột trái vẫn mở Start bình thường. Mở **Nguồn**, chọn một mục có bước xác nhận rồi **huỷ** để kiểm tra kích thước hộp con. Lặp lại với Dock trái/phải và màn hình có tỉ lệ hiển thị khác nếu có.
 
@@ -53,7 +66,7 @@ Repo `voibeoizme/rustyfiles-islet` (công khai trên GitHub, nhánh `main`) là 
 1. **Rustyfiles + Islet** (`rustyfiles.exe` + tiến trình đảo `rustyfiles.exe --islet`, `directlook.exe`, `rustyfiles-shellguard.exe`, `rustyfiles_dialog.dll`): giữ đầy đủ các tuỳ biến Rustyfiles cá nhân, tích hợp đảo ở **Cài đặt › Dock và vỏ hệ thống › Islet** và nút bật trong **Thiết lập nhanh (Quick setup)**.
 2. **Islet Next** (`islet.exe` ở `crates/islet-next`): bản đảo độc lập dành cho người không muốn dùng Rustyfiles. Gồm đầy đủ tính năng đảo: nhạc + lời bài hát (LRCLIB / NetEase) + chọn thiết bị âm thanh, đồng hồ/hẹn giờ/bấm giờ/báo thức, thời tiết 7 ngày (Open-Meteo), pin Bluetooth, lịch sử clipboard & Dán nhanh, ghi chú, chụp màn hình kèm chú thích/OCR (`--snip`), quay màn hình MP4, cửa sổ **Công cụ văn phòng** độc lập, chia sẻ file LAN + QR (`rf-isletlan` + `rf-nearby`), và cửa sổ **Cài đặt** riêng.
 3. **Tự nhường chỗ khi chạy chung:** khi `islet.exe` (Islet Next) đang chạy và trả lời trên pipe `"islet-next"`, Rustyfiles tự dừng/không bật `rustyfiles.exe --islet` để không bao giờ hiện đè hai đảo; khi tắt Islet Next, Rustyfiles tự bật lại đảo nếu công tắc Islet trong Rustyfiles vẫn mở.
-4. **Nguyên tắc sản phẩm:** chỉ chạy cục bộ trên máy Windows (MSVC + `gpui-kit 0.9` + `windows 0.62`), không cloud, không tài khoản, không skin/theme cho đảo; nguồn ngoài (lời bài hát, thời tiết) phải miễn phí. Cập nhật tự động từ rustyfiles gốc luôn tắt (`installer::UPDATES_FROM_UPSTREAM = false`).
+4. **Nguyên tắc sản phẩm:** chỉ chạy cục bộ trên máy Windows (MSVC + `gpui-kit 1.0` + `windows 0.62`), không cloud, không tài khoản, không skin/theme cho đảo; nguồn ngoài (lời bài hát, thời tiết) phải miễn phí. Cập nhật tự động từ rustyfiles gốc luôn tắt (`installer::UPDATES_FROM_UPSTREAM = false`).
 
 ---
 
@@ -62,7 +75,7 @@ Repo `voibeoizme/rustyfiles-islet` (công khai trên GitHub, nhánh `main`) là 
 | Đường dẫn | Vai trò |
 | --- | --- |
 | `crates/rf-islet/` | **Lõi Islet dùng chung** cho cả Rustyfiles + Islet và Islet Next |
-| `rf-islet/src/lib.rs` | Hằng số `VERSION` (`"0.13.9"`), khai báo toàn bộ module chia sẻ |
+| `rf-islet/src/lib.rs` | Hằng số `VERSION` (`"0.13.10"`), khai báo toàn bộ module chia sẻ |
 | `rf-islet/src/host.rs` | Trait `Host` trừu tượng hoá host (`HostSettings`, `TraySpec`, `NearbyNews`, `DownloadsBridge`, mở Công cụ/Cài đặt, `--snip`, mở thư mục...) |
 | `rf-islet/src/glass.rs` | `IslandGlass`, `Tone`, `Machine` tự chủ gọi thẳng `rf_win::glass` & `rf_win::dock::layout` (không phụ thuộc `crates/rf-app/src/dock/`) |
 | `rf-islet/src/ui.rs` | `hwnd_of`, `raise`, `set_reveal_file`, `weather_code_label`, `theme::WindowPalette`, `prompt::ask_text` (kèm hộp thoại GPUI dựng sẵn) |
@@ -103,7 +116,7 @@ Repo `voibeoizme/rustyfiles-islet` (công khai trên GitHub, nhánh `main`) là 
 3. **Gọn nhẹ & riêng tư:** gộp popup vào đảo, không skin/theme cho đảo, không cloud/tài khoản.
 4. **Không `cargo fmt`:** repo gốc không format bằng `rustfmt`; không chạy `cargo fmt` và không format lại các dòng không liên quan để dễ review/merge.
 5. **Phiên bản & nhật ký:** `VERSION` nằm duy nhất ở `crates/rf-islet/src/lib.rs` (3 số, số thứ 2 và 3 tối đa 10 rồi quay vòng: `0.13.2 → ... → 0.13.10 → 0.14.0`). Mỗi bản cập nhật ghi 1 mục tiếng Việt lên đầu `packaging-islet/CHANGELOG.md`.
-6. **Build:** chủ repo đã để repo công khai nên Actions trên runner tiêu chuẩn không bị tính phút. Có thể build bằng `packaging-islet/build.ps1` trên PC Windows, hoặc bằng GitHub Actions (mục 5). Workflow `build.yml` chạy tay và không tự đăng release; đăng release là bước riêng, chỉ làm khi chủ repo yêu cầu.
+6. **Không dùng GitHub Actions** (chủ repo chốt lại ngày 18/12/2026): luôn build cục bộ qua `packaging-islet/build.ps1`. Repo không còn workflow nào. Đăng release là bước riêng, chỉ làm khi chủ repo yêu cầu.
 7. **Ngôn ngữ giao tiếp:** chủ repo dùng tiếng Việt; trả lời bằng tiếng Việt.
 
 ---
@@ -120,12 +133,6 @@ Repo `voibeoizme/rustyfiles-islet` (công khai trên GitHub, nhánh `main`) là 
 - Chạy bản thử Islet Next với cấu hình riêng:
   `ISLET_NEXT_CONFIG_DIR=<thư mục rỗng>`.
 - Lưu ý trong sandbox hạn chế quyền hệ thống, 2 test tạo `icacls` / junction `/J` trong `%TEMP%` (`grant_tests::app_packages_can_read_the_dialog_folder` và `organizer::tests::a_junction_to_a_protected_place_is_refused_like_the_place_itself`) chỉ qua khi chạy ngoài sandbox (như trong `build.ps1`).
-
-### Build trên GitHub Actions
-
-Workflow `.github/workflows/build.yml` chỉ chạy tay (`gh workflow run build.yml --ref <nhánh>`). Nó chạy đúng `build.ps1 -NoPull` trên `windows-latest` (có test, cài `vpk` 1.2.161) và để 4 gói trong artifact `islet-packages` (giữ 90 ngày). **Không** tự đăng release. Để đăng: `gh run download <id> -n islet-packages`, rồi `gh release create islet-v<ver> <4 tệp> --target <commit> --title "Rustyfiles + Islet & Islet Next <ver>" --notes-file <mục của bản trong CHANGELOG>`. Phải đẩy commit lên `origin` trước.
-
-Thời gian lần build 0.13.9 là **37 phút**: khoảng 19,5 phút cho test và 16,5 phút cho build release và đóng gói. Workflow chỉ nạp cache `release-x64` (do `cache.yml` tạo trên `main`), nên bước test vẫn biên dịch khoảng 676 gói debug từ đầu. Hướng làm nhanh hơn (chưa làm, chưa đo): tách hai job chạy song song, job test nạp cache `test` và chạy `cargo test`, job build nạp `release-x64` và chạy `build.ps1 -SkipTests`; ước tính còn khoảng 17–20 phút. Cache chỉ có tác dụng khi `Cargo.lock` và `Cargo.toml` chưa đổi.
 
 ### Build cục bộ và phát hành
 
@@ -178,6 +185,7 @@ Script thực hiện tự động:
 2. **Thứ tự đóng/mở cửa sổ từ đảo (GPUI panic & Z-order):**
    - Không mở hoặc di chuyển cửa sổ ngay khi đang cập nhật entity; dùng `cx.defer(...)` khi mở và `cx.foreground_executor().spawn(...)` khi dời.
    - Bất kỳ nút nào trên đảo mở cửa sổ riêng (`open_tools`, `open_settings`, `open_weather_settings`) **phải thu đảo ngay** (`if self.view != View::Rest { let v = self.rest_view(); self.go(v, cx); }`) trước khi mở. Lý do: `ui::raise` chỉ đặt cửa sổ mới lên `HWND_TOPMOST` trong 1 giây; nếu đảo vẫn đang mở to (`TOPMOST`), hết 1 giây đảo sẽ đè ngược lên trên cửa sổ vừa mở.
+   - **Cửa sổ tạo ẩn (`show: false`) và chưa từng hiện vẫn nuốt chuột của ứng dụng XAML** (Sticky Notes, nút Explorer, menu chuột phải mới) trên Windows 11 26300, trong cả khung của nó. `WindowFromPoint` không thấy, vùng `SetWindowRgn` cũng không giúp. Cửa sổ đã hiện một lần rồi ẩn thì không sao. Mọi cửa sổ ẩn mới phải đặt ngoài màn hình cho tới lần hiện đầu (`OFF_SCREEN` trong `rf-islet/src/bubble.rs`).
 3. **Thời tiết (`rf-win/src/weather_location.rs`):**
    - Dự báo từ Open-Meteo; tự động định vị dùng `Windows.Devices.Geolocation.Geolocator` (`PositionAccuracy::Default`). Trên máy bàn không GPS, Windows hay ước lượng lệch theo gateway IP nhà mạng.
    - `LocatedWeather` luôn ưu tiên `weather_location` trước `weather_city`. Do đó trong `islet-next/src/settings_win.rs`, khi người dùng lưu `weather_city` khác rỗng, hệ thống tự set `weather_location = false` để thành phố nhập tay có hiệu lực ngay. Nếu muốn giữ tự định vị nhưng chính xác hơn trên máy bàn, cân nhắc thêm nguồn dò IP công khai (tuỳ chọn rõ ràng cho người dùng) hoặc hiển thị tên thành phố đã resolve thay vì `"Where you are"`.

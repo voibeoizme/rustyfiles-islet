@@ -410,7 +410,7 @@ fn begin(captured: Captured, cx: &mut App) {
         let (x, y, w, h) = logical_bounds(m.rect, m.scale);
         let opts = hidden_popup(x, y, w, h, display_of(m, &infos, cx), WindowBackgroundAppearance::Opaque);
         let (st, image) = (state.clone(), sources[i].image.clone());
-        if let Ok(h) = cx.open_window(opts, move |_, cx| cx.new(|cx| OverlayView::new(i, st, image, cx)))
+        if let Ok(h) = cx.open_window_sync(opts, move |_, cx| cx.new(|cx| OverlayView::new(i, st, image, cx)))
             && let Ok(hwnd) = h.update(cx, |_, window, _| rf_islet::ui::hwnd_of(window))
         {
             placed.push((hwnd, m.rect));
@@ -425,7 +425,7 @@ fn begin(captured: Captured, cx: &mut App) {
     let bar = toolbar_rect(&monitors[on]);
     let (bx, by, bw, bh) = logical_bounds(bar, monitors[on].scale);
     let toolbar_info = cx
-        .open_window(hidden_popup(bx, by, bw, bh, display_of(&monitors[on], &infos, cx), WindowBackgroundAppearance::Transparent), {
+        .open_window_sync(hidden_popup(bx, by, bw, bh, display_of(&monitors[on], &infos, cx), WindowBackgroundAppearance::Transparent), {
             let st = state.clone();
             move |_, cx| cx.new(|cx| ToolbarView::new(st, cx))
         })
