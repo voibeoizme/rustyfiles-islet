@@ -52,6 +52,16 @@ pub const FPS: [u8; 3] = [24, 30, 60];
 /// How many app shortcuts the Home tab holds.
 pub const HOME_APPS: usize = 6;
 
+/// The items the idle island can show, by the id stored in `rest_items`, in the order they are first offered.
+pub const REST_IDS: [&str; 7] = ["weather", "time", "date", "lunar", "battery", "countdown", "text"];
+
+/// One item of the idle island's list: its id (one of [`REST_IDS`]) and whether it shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RestEntry {
+    pub id: String,
+    pub on: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IsletSettings {
@@ -113,6 +123,21 @@ pub struct IsletSettings {
     pub record_cursor_highlight: bool,
     pub record_microphone: bool,
     pub record_system_audio: bool,
+    // ---- quick alerts (volume, brightness, battery) and the idle island
+    /// Islet takes the volume keys and shows the volume on the island (the Windows volume box stays away).
+    pub flash_volume: bool,
+    pub flash_brightness: bool,
+    pub flash_battery: bool,
+    /// The wheel over the resting island changes the volume (with Ctrl: the brightness).
+    pub scroll_adjust: bool,
+    /// The idle island's items in order, `None` until the user changes them: then they follow `rest_weather` and `rest_date`.
+    /// Read it through [`IsletSettings::rest_list`].
+    pub rest_items: Option<Vec<RestEntry>>,
+    /// The idle island's own line (a signature), as typed.
+    pub rest_text: String,
+    /// The one countdown: its name and its day (`YYYY-MM-DD`).
+    pub countdown_name: String,
+    pub countdown_date: String,
 }
 
 /// Empty disables the shortcut. Windows' parser accepts the same syntax as the Rustyfiles shortcut editor.
@@ -175,11 +200,51 @@ impl Default for IsletSettings {
             record_cursor_highlight: false,
             record_microphone: false,
             record_system_audio: true,
+            flash_volume: true,
+            flash_brightness: true,
+            flash_battery: true,
+            scroll_adjust: true,
+            rest_items: None,
+            rest_text: String::new(),
+            countdown_name: String::new(),
+            countdown_date: String::new(),
         }
     }
 }
 
 impl IsletSettings {
+    /// The idle island's items, in order, always all of [`REST_IDS`]: what the user set (unknown ids and repeats dropped, missing ones
+    /// added at the end, off), or with nothing set the weather, the time and the date as the old switches say.
+    pub fn rest_list(&self) -> Vec<RestEntry> {
+        let mut out: Vec<RestEntry> = Vec::new();
+        match &self.rest_items {
+            Some(list) => {
+                for e in list {
+                    if REST_IDS.contains(&e.id.as_str()) && !out.iter().any(|o| o.id == e.id) {
+                        out.push(e.clone());
+                    }
+                }
+                for id in REST_IDS {
+                    if !out.iter().any(|o| o.id == id) {
+                        out.push(RestEntry { id: id.into(), on: false });
+                    }
+                }
+            }
+            None => {
+                for id in REST_IDS {
+                    let on = match id {
+                        "weather" => self.rest_weather,
+                        "time" => true,
+                        "date" => self.rest_date,
+                        _ => false,
+                    };
+                    out.push(RestEntry { id: id.into(), on });
+                }
+            }
+        }
+        out
+    }
+
     /// The effect as one of [`MUSIC_EFFECTS`] (an unknown id reads as Islet's default, "neon").
     pub fn effect(&self) -> &'static str {
         MUSIC_EFFECTS.iter().copied().find(|e| *e == self.music_effect).unwrap_or("neon")
@@ -204,6 +269,66 @@ mod tests {
         assert_eq!(s, IsletSettings::default());
         let s: IsletSettings = toml::from_str("enabled = true\nscreen = \"pointer\"\n").unwrap();
         assert!(s.enabled && s.screen == IsletScreen::Pointer && s.music);
+    }
+
+    fn listed(l: &[RestEntry]) -> Vec<(String, bool)> {
+        l.iter().map(|e| (e.id.clone(), e.on)).collect()
+    }
+
+    fn pairs(v: &[(&str, bool)]) -> Vec<(String, bool)> {
+        v.iter().map(|(i, o)| (i.to_string(), *o)).collect()
+    }
+
+    #[test]
+    fn the_default_list_is_weather_time_date_then_off_items() {
+        let want = pairs(&[("weather", true), ("time", true), ("date", true), ("lunar", false), ("battery", false), ("countdown", false), ("text", false)]);
+        assert_eq!(listed(&IsletSettings::default().rest_list()), want);
+    }
+
+    #[test]
+    fn a_file_without_the_new_keys_reads_as_before() {
+        let s: IsletSettings = toml::from_str("rest_weather = false\n").unwrap();
+        let want = pairs(&[("weather", false), ("time", true), ("date", true), ("lunar", false), ("battery", false), ("countdown", false), ("text", false)]);
+        assert_eq!(listed(&s.rest_list()), want);
+        let s: IsletSettings = toml::from_str("rest_date = false\n").unwrap();
+        assert!(!listed(&s.rest_list()).contains(&("date".to_string(), true)));
+    }
+
+    #[test]
+    fn an_explicit_list_wins_over_the_old_switches() {
+        let s: IsletSettings = toml::from_str("rest_weather = true\nrest_items = [{ id = \"date\", on = true }, { id = \"time\", on = true }]\n").unwrap();
+        let want = pairs(&[("date", true), ("time", true), ("weather", false), ("lunar", false), ("battery", false), ("countdown", false), ("text", false)]);
+        assert_eq!(listed(&s.rest_list()), want);
+    }
+
+    #[test]
+    fn unknown_and_duplicate_ids_are_dropped() {
+        let s: IsletSettings = toml::from_str("rest_items = [{ id = \"zzz\", on = true }, { id = \"time\", on = true }, { id = \"time\", on = false }]\n").unwrap();
+        let l = listed(&s.rest_list());
+        assert_eq!(l.iter().filter(|(i, _)| i == "time").count(), 1);
+        assert!(l.contains(&("time".to_string(), true)), "the first one wins");
+        assert!(l.iter().all(|(i, _)| i != "zzz"));
+        assert_eq!(l.len(), 7);
+    }
+
+    #[test]
+    fn the_list_round_trips_through_toml() {
+        let mut s = IsletSettings::default();
+        s.rest_items = Some(vec![RestEntry { id: "text".into(), on: true }, RestEntry { id: "time".into(), on: true }]);
+        s.rest_text = "Khôi".into();
+        s.countdown_date = "2027-02-06".into();
+        let back: IsletSettings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        assert_eq!(listed(&back.rest_list())[0], ("text".to_string(), true));
+    }
+
+    #[test]
+    fn new_flash_switches_default_on_and_the_text_empty() {
+        let d = IsletSettings::default();
+        assert!(d.flash_volume && d.flash_brightness && d.flash_battery && d.scroll_adjust);
+        assert!(d.rest_items.is_none() && d.rest_text.is_empty() && d.countdown_name.is_empty() && d.countdown_date.is_empty());
+        let s: IsletSettings = toml::from_str("").unwrap();
+        assert!(s.flash_volume && s.scroll_adjust);
     }
 
     #[test]
