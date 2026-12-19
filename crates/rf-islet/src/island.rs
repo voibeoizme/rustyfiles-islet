@@ -192,6 +192,10 @@ pub(super) const WHEEL_ALARM: [usize; 2] = [3, 4];
 /// What the other threads tell the island.
 pub(super) enum Event {
     Media(MediaSnapshot),
+    /// A volume key the island took (the hook's own thread told it).
+    VolumeKey(rf_win::volkeys::Key),
+    /// The sound after the island changed it.
+    Volume(rf_win::shellhost::appcmd::Level),
     Audio(AudioSnapshot),
     Power(BatterySnapshot),
     Bluetooth(BluetoothSnapshot),
@@ -363,6 +367,12 @@ pub struct Island {
     /// "Copied" shows on the pill since then.
     pub(super) copied_at: u64,
     quick: Option<rf_win::quickpaste::Hook>,
+    /// The volume keys, taken by the island while its switch is on: the hook, what the hook reads, and what a press does to the sound.
+    vol_keys: Option<rf_win::volkeys::Hook>,
+    vol_shared: Arc<rf_win::volkeys::Shared>,
+    vol_ctl: Arc<std::sync::Mutex<rf_win::volkeys::VolumeControl>>,
+    /// The quick alert on show (volume, brightness, battery).
+    flash: super::flash::Slot,
     /// Where quick paste was asked for (device px) and whether a text could be typed there.
     paste_at: Option<(i32, i32, bool)>,
     pub(super) notebook: Notebook,
@@ -424,6 +434,7 @@ impl Island {
     /// The shape a view has with this tab open (the clock card's and the big island's size follows the tab).
     pub(super) fn size_with(&self, view: View, tab: Tab) -> Size {
         match view {
+            View::Rest if self.flash_now(backdrop::now_ms()).is_some() => shape::FLASH_PILL,
             View::Rest if self.main_act() == Some(Act::Music) => shape::MUSIC_PILL,
             View::Rest if self.main_act() == Some(Act::Download) => shape::DOWNLOAD_PILL,
             View::Rest if self.main_act() == Some(Act::Record) => shape::REC_PILL,
@@ -1204,6 +1215,16 @@ impl Island {
         }
         let last = wifi.into_iter().map(|(n, up)| (true, n, up)).chain(bt.into_iter().map(|(n, up)| (false, n, up))).last();
         if let Some((wifi, name, up)) = last {
+            // (a headset that reports its battery comes up as a quick alert, not as the plain notice: one of the two per connection)
+            if !wifi
+                && up
+                && self.s.flash_battery
+                && let Some((_, p)) = self.bt_batteries.iter().find(|(n, _)| *n == name)
+            {
+                self.flash.push(super::flash::Flash::Headset { name: name.clone(), battery: Some(*p) }, now);
+                self.retarget(cx);
+                return;
+            }
             self.show_notice(Notice::Link { wifi, name, up }, cx);
         }
     }
@@ -2630,15 +2651,60 @@ impl Island {
         self.media = Some(media::subscribe(move |snap| {
             let _ = tx.unbounded_send(Event::Media(snap.clone()));
         }));
-        let tx = self.events.clone();
-        self.audio_sub = Some(audio::subscribe(move |a| {
-            let _ = tx.unbounded_send(Event::Audio(a.clone()));
-        }));
+        self.sync_audio();
+    }
+
+    /// The sound is followed while the music, the volume alerts or the wheel need it.
+    fn sync_audio(&mut self) {
+        let want = self.s.music || self.s.flash_volume || self.s.scroll_adjust;
+        if want && self.audio_sub.is_none() {
+            let tx = self.events.clone();
+            self.audio_sub = Some(audio::subscribe(move |a| {
+                let _ = tx.unbounded_send(Event::Audio(a.clone()));
+            }));
+        } else if !want {
+            self.audio_sub = None;
+        }
+    }
+
+    /// The volume keys follow the switch (the hook is up only while it is on) and whether the island is on the screen.
+    fn sync_volume_keys(&mut self) {
+        self.vol_shared.enabled.store(self.s.flash_volume, Ordering::Relaxed);
+        self.vol_shared.shown.store(!self.hidden && !self.tucked, Ordering::Relaxed);
+        if self.s.flash_volume && self.vol_keys.is_none() {
+            let tx = self.events.clone();
+            self.vol_keys = rf_win::volkeys::start(self.vol_shared.clone(), move |k| {
+                let _ = tx.unbounded_send(Event::VolumeKey(k));
+            });
+            if self.vol_keys.is_none() {
+                log::warn!("islet: the volume keys could not be taken");
+            }
+        } else if !self.s.flash_volume {
+            self.vol_keys = None;
+        }
+    }
+
+    /// A volume key or a turn of the wheel: the sound is changed off the interface thread, then the result comes back as `Event::Volume`.
+    pub(super) fn adjust_volume(&mut self, key: rf_win::volkeys::Key, cx: &mut Context<Self>) {
+        let (ctl, tx) = (self.vol_ctl.clone(), self.events.clone());
+        cx.background_executor()
+            .spawn(async move {
+                let level = ctl.lock().unwrap_or_else(|p| p.into_inner()).apply(key, Instant::now(), &mut rf_win::shellhost::appcmd::SystemOutputs);
+                if let Some(l) = level {
+                    let _ = tx.unbounded_send(Event::Volume(l));
+                }
+            })
+            .detach();
+    }
+
+    /// The quick alert to draw now, if any.
+    pub(super) fn flash_now(&self, now: u64) -> Option<&super::flash::Flash> {
+        super::flash::shown(self.flash.active(now), self.view == View::Rest, self.hidden || self.tucked, self.notice.is_some())
     }
 
     fn stop_music(&mut self) {
         self.media = None;
-        self.audio_sub = None;
+        self.sync_audio();
         self.snap = MediaSnapshot::default();
         self.art = None;
         self.lyrics_key = None;
@@ -2681,8 +2747,24 @@ impl Island {
                     o.ended_at = backdrop::now_ms();
                 }
             }
-            Event::Audio(a) => self.audio = a,
+            Event::Audio(a) => {
+                self.vol_shared.has_device.store(a.available, Ordering::Relaxed);
+                self.audio = a;
+            }
+            Event::VolumeKey(k) => self.adjust_volume(k, cx),
+            Event::Volume(level) => {
+                self.flash.push(super::flash::Flash::Volume { percent: audio::percent(level.volume), muted: level.muted }, backdrop::now_ms());
+                self.retarget(cx);
+                cx.notify();
+            }
             Event::Power(b) => {
+                if self.s.flash_battery
+                    && let Some(f) = super::flash::charger_edge(Some(&self.battery), &b)
+                {
+                    self.flash.push(f, backdrop::now_ms());
+                    self.retarget(cx);
+                    cx.notify();
+                }
                 self.battery = b;
                 if b.present {
                     self.check_battery("", None, b.percent, b.charging || b.on_ac, cx);
@@ -2758,6 +2840,10 @@ impl Island {
     /// Every quarter second: the clock's text, a full-screen program in front, and an open card closing when the pointer has left it.
     fn housekeeping(&mut self, cx: &mut Context<Self>) {
         let now = backdrop::now_ms();
+        // (a quick alert that ran out gives the pill its size back)
+        if self.view == View::Rest {
+            self.retarget(cx);
+        }
         for b in &self.bubbles {
             if b.placed.is_some_and(|(_, shown)| shown) {
                 b.view.update(cx, |_, cx| cx.notify());
@@ -2831,6 +2917,7 @@ impl Island {
             let was_out = !self.hidden && !self.tucked;
             self.hidden = full;
             self.tucked = tucked;
+            self.sync_volume_keys();
             let out = !full && !tucked;
             if out != was_out {
                 island::set_visible(self.hwnd, out);
@@ -3005,6 +3092,8 @@ impl Island {
         let capture_was = self.s.in_capture;
         self.dl_on.store(s.downloads, Ordering::Relaxed);
         self.s = s;
+        self.sync_audio();
+        self.sync_volume_keys();
         if capture_was != self.s.in_capture {
             self.apply_capture(cx);
         }
@@ -3474,6 +3563,10 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
         own_seq: 0,
         copied_at: 0,
         quick: None,
+        vol_keys: None,
+        vol_shared: Default::default(),
+        vol_ctl: Default::default(),
+        flash: Default::default(),
         paste_at: None,
         notebook: notes::file().and_then(|f| std::fs::read_to_string(f).ok()).map(|j| Notebook::from_json(&j)).unwrap_or_default(),
         folders: super::folders::file().and_then(|f| std::fs::read_to_string(f).ok()).map(|j| super::folders::Folders::from_json(&j)).unwrap_or_default(),
@@ -3508,6 +3601,8 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
     me.restore_clips();
     me.restore_place();
     me.sync_quick_paste();
+    me.sync_audio();
+    me.sync_volume_keys();
     if s.music {
         me.start_music();
     }

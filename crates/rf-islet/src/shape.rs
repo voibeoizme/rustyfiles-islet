@@ -30,6 +30,8 @@ impl Size {
 pub const PILL: Size = Size::new(200.0, 36.0, 18.0);
 /// The resting pill with more than the time: the weather, a running timer or stopwatch.
 pub const WIDE_PILL: Size = Size::new(260.0, 36.0, 18.0);
+/// The resting pill while a quick alert (volume, brightness, battery) shows.
+pub const FLASH_PILL: Size = Size::new(260.0, 36.0, 18.0);
 /// A notice: the timer ran out, a battery is low.
 pub const NOTICE: Size = Size::new(360.0, 64.0, 32.0);
 /// The resting pill while music plays: cover, title, bars.
@@ -342,7 +344,7 @@ mod tests {
 
     #[test]
     fn a_move_ends_where_it_was_going() {
-        for (a, b) in [(PILL, CLOCK_CARD), (CLOCK_CARD, PILL), (MUSIC_PILL, PLAYER), (PLAYER, BIG), (BIG, MUSIC_PILL), (PILL, MUSIC_PILL)] {
+        for (a, b) in [(PILL, FLASH_PILL), (FLASH_PILL, PILL), (MUSIC_PILL, FLASH_PILL), (FLASH_PILL, MUSIC_PILL), (PILL, CLOCK_CARD), (CLOCK_CARD, PILL), (MUSIC_PILL, PLAYER), (PLAYER, BIG), (BIG, MUSIC_PILL), (PILL, MUSIC_PILL)] {
             assert_eq!(between(a, b, eased(a, b, 0.0)), a);
             let end = between(a, b, eased(a, b, 1.0));
             assert!((end.w - b.w).abs() < 1e-3 && (end.h - b.h).abs() < 1e-3 && (end.r - b.r).abs() < 1e-3, "{a:?} -> {b:?}");

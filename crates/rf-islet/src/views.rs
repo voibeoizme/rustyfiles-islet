@@ -129,6 +129,7 @@ fn content(me: &mut Island, view: View, tab: Tab, f: Size, g: [f32; 4], a: f32, 
     let k = me.k;
     let inner = match view {
         View::Rest if me.copied_at != 0 && now.saturating_sub(me.copied_at) < 1500 => copied_pill(me, look),
+        View::Rest if me.flash_now(now).is_some() => flash_pill(me, size, look, now),
         View::Rest if me.main_act() == Some(Act::Music) => music_pill(me, size, look, now, window),
         View::Rest if me.main_act() == Some(Act::Download) => download_pill(me, size, look, now, window),
         View::Rest if me.main_act() == Some(Act::Record) => rec_pill(me, look, now),
@@ -707,6 +708,36 @@ fn notice(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island
 }
 
 /// "Copied" on the pill for a moment after a copy (never what was copied).
+/// The pill for a quick alert: a symbol, a bar when it has one, and the words or the percent.
+fn flash_pill(me: &Island, size: Size, look: Look, now: u64) -> Div {
+    use crate::flash::{Flash, bar_fraction};
+    let Some(f) = me.flash_now(now) else { return div() };
+    let k = me.k;
+    let fs = size.h * 0.36;
+    let (icon, text) = match f {
+        Flash::Volume { muted: true, .. } => (L::VolumeX, t!("Muted").to_string()),
+        Flash::Volume { percent, .. } => (if *percent == 0 { L::VolumeX } else if *percent < 34 { L::Volume1 } else { L::Volume2 }, format!("{percent}%")),
+        Flash::Brightness { percent } => (L::Sun, format!("{percent}%")),
+        Flash::BrightnessUnsupported => (L::Sun, t!("This display cannot change its brightness").to_string()),
+        Flash::Headset { name, battery } => (L::Headphones, battery.map_or_else(|| name.clone(), |b| format!("{name}  {b}%"))),
+        Flash::Charger { plugged, percent } => (
+            if *plugged { L::BatteryCharging } else { L::Battery },
+            format!("{}{}", if *plugged { t!("Charging") } else { t!("Unplugged") }, percent.map_or(String::new(), |p| format!("  {p}%"))),
+        ),
+    };
+    h_flex()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .gap(px(8. * k))
+        .text_size(px(fs))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(look.text)
+        .child(Icon::new(icon).size(px(fs * 1.25)).text_color(look.effect))
+        .when_some(bar_fraction(f), |d, x| d.child(thin_bar(70. * k, x, k, look)))
+        .child(text)
+}
+
 fn copied_pill(me: &Island, look: Look) -> Div {
     let k = me.k;
     h_flex()
