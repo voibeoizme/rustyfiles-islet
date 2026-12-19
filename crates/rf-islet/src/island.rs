@@ -2671,6 +2671,7 @@ impl Island {
     fn sync_volume_keys(&mut self) {
         self.vol_shared.enabled.store(self.s.flash_volume, Ordering::Relaxed);
         self.vol_shared.shown.store(!self.hidden && !self.tucked, Ordering::Relaxed);
+        log::info!("islet: volume keys: switch {}, island shown {}, sound device {}", self.s.flash_volume, !self.hidden && !self.tucked, self.audio.available);
         if self.s.flash_volume && self.vol_keys.is_none() {
             let tx = self.events.clone();
             self.vol_keys = rf_win::volkeys::start(self.vol_shared.clone(), move |k| {
@@ -2751,8 +2752,12 @@ impl Island {
                 self.vol_shared.has_device.store(a.available, Ordering::Relaxed);
                 self.audio = a;
             }
-            Event::VolumeKey(k) => self.adjust_volume(k, cx),
+            Event::VolumeKey(k) => {
+                log::info!("islet: volume key {k:?}");
+                self.adjust_volume(k, cx)
+            }
             Event::Volume(level) => {
+                log::info!("islet: volume {}%{}", audio::percent(level.volume), if level.muted { " (muted)" } else { "" });
                 self.flash.push(super::flash::Flash::Volume { percent: audio::percent(level.volume), muted: level.muted }, backdrop::now_ms());
                 self.retarget(cx);
                 cx.notify();
