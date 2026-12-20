@@ -3,6 +3,8 @@
 Tài liệu này để bất kỳ ai (người hay công cụ AI khác như Cursor, Codex, Copilot...) mở repo là nắm được kiến trúc, quy trình build/phát hành và các cạm bẫy kỹ thuật để làm tiếp ngay.
 Cập nhật ngày **20/12/2026**. Mã nguồn đang ở **Islet 0.13.10 trên Rustyfiles 1.3.0, Windows x64**, đã đóng gói trên máy chủ dự án (`dist/islet-0.13.10-local`, 19/12/2026), chưa phát hành. Bản phát hành gần nhất là [0.13.9 trên Rustyfiles 1.2.0](https://github.com/voibeoizme/rustyfiles-islet/releases/tag/islet-v0.13.9). **Chỉ build khi chủ dự án yêu cầu rõ.**
 
+> **Đang làm dở Islet 0.14.0** (nhánh `islet-0.14.0`): đọc [docs/superpowers/BAN-GIAO-PHIEN-0.14.0.md](../docs/superpowers/BAN-GIAO-PHIEN-0.14.0.md) trước.
+
 ## Bắt đầu phiên mới trên máy Windows
 
 1. Mở thư mục repo trên PC (`C:\Users\phamk\Downloads\rustyfiles-islet`) rồi chạy `git pull --ff-only`. `main` phải ở commit của mục "Trạng thái" bên dưới hoặc mới hơn.
