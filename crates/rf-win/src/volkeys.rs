@@ -1,7 +1,7 @@
 //! The volume keys, taken by the island (Islet) before Windows sees them. See docs/superpowers/specs/2026-12-20-islet-bao-nhanh-va-dao-nghi-design.md.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -66,6 +66,10 @@ pub struct Gate {
 }
 
 impl Gate {
+    fn at_start(held: [bool; 3]) -> Gate {
+        Gate { taken: held.map(|down| down.then_some(false)) }
+    }
+
     pub fn new() -> Gate {
         Gate::default()
     }
@@ -177,19 +181,20 @@ unsafe extern "system" fn keyboard_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LR
 
 /// The running hook; dropping it removes the hook and ends its thread (the keys go back to Windows).
 pub struct Hook {
-    thread: u32,
+    thread: Arc<AtomicU32>,
 }
 
 impl Drop for Hook {
     fn drop(&mut self) {
-        unsafe {
-            let _ = PostThreadMessageW(self.thread, WM_QUIT, WPARAM(0), LPARAM(0));
+        let id = self.thread.swap(u32::MAX, Ordering::AcqRel);
+        if id != 0 {
+            unsafe { let _ = PostThreadMessageW(id, WM_QUIT, WPARAM(0), LPARAM(0)); }
         }
     }
 }
 
 /// Starts the hook. `on_key` is called on a thread of its own, never inside the hook (a slow hook would hold up every key of the PC).
-/// While it is up `hyperwatch` keeps off raw keyboard input (see its docs). `None` when the hook cannot be installed.
+/// While it is up `hyperwatch` keeps off raw keyboard input (see its docs). `None` when the worker cannot start.
 pub fn start(shared: Arc<Shared>, on_key: impl Fn(Key) + Send + 'static) -> Option<Hook> {
     let (tx, rx) = channel::<Key>();
     std::thread::Builder::new()
@@ -200,7 +205,8 @@ pub fn start(shared: Arc<Shared>, on_key: impl Fn(Key) + Send + 'static) -> Opti
             }
         })
         .ok()?;
-    let (ready_tx, ready_rx) = channel::<Option<u32>>();
+    let thread_id = Arc::new(AtomicU32::new(0));
+    let ready = thread_id.clone();
     std::thread::Builder::new()
         .name("volkeys-hook".into())
         .spawn(move || {
@@ -209,11 +215,17 @@ pub fn start(shared: Arc<Shared>, on_key: impl Fn(Key) + Send + 'static) -> Opti
             unsafe {
                 let _ = PeekMessageW(&mut probe, None, 0, 0, PM_NOREMOVE);
             }
-            STATE.with(|s| *s.borrow_mut() = Some(HookState { gate: Gate::new(), shared, tx }));
+            // Publish only once the message queue exists. A drop during startup cancels installation.
+            if ready.compare_exchange(0, thread, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                return;
+            }
+            let held = [0xAF, 0xAE, 0xAD].map(|vk| unsafe { GetAsyncKeyState(vk) } < 0);
+            STATE.with(|s| *s.borrow_mut() = Some(HookState { gate: Gate::at_start(held), shared, tx }));
             let _up = crate::sysstatus::hyperwatch::HookUp::new();
             let hook: Option<HHOOK> = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), None, 0) }.ok();
-            let _ = ready_tx.send(hook.map(|_| thread));
             if hook.is_none() {
+                ready.store(0, Ordering::Release);
+                log::warn!("islet: could not install the volume key hook");
                 return;
             }
             let mut msg = MSG::default();
@@ -231,8 +243,7 @@ pub fn start(shared: Arc<Shared>, on_key: impl Fn(Key) + Send + 'static) -> Opti
             STATE.with(|s| *s.borrow_mut() = None);
         })
         .ok()?;
-    let thread = ready_rx.recv_timeout(Duration::from_secs(3)).ok().flatten()?;
-    Some(Hook { thread })
+    Some(Hook { thread: thread_id })
 }
 
 #[cfg(test)]
@@ -262,6 +273,14 @@ mod tests {
         for _ in 0..3 {
             assert_eq!(g.on_key(DOWN, true, ok()), Verdict::Take(Some(Key::Down)));
         }
+    }
+
+    #[test]
+    fn a_key_already_down_when_the_hook_starts_is_windows() {
+        let mut g = Gate::at_start([true, false, false]);
+        assert_eq!(g.on_key(0xAF, true, ok()), Verdict::Pass);
+        assert_eq!(g.on_key(0xAF, false, ok()), Verdict::Pass);
+        assert_eq!(g.on_key(0xAF, true, ok()), Verdict::Take(Some(Key::Up)));
     }
 
     #[test]

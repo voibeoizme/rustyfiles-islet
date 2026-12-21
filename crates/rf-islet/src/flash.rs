@@ -17,6 +17,10 @@ pub enum Flash {
     Charger { plugged: bool, percent: Option<u8> },
 }
 
+pub fn wheel_alert(enabled: bool, flash: &Flash) -> bool {
+    enabled || matches!(flash, Flash::BrightnessUnsupported)
+}
+
 /// The alert on show: a new one replaces it and starts the time again.
 #[derive(Default)]
 pub struct Slot {
@@ -84,6 +88,13 @@ mod tests {
         s.push(vol(50), 1000);
         assert!(s.active(2499).is_some());
         assert!(s.active(2500).is_none());
+    }
+
+    #[test]
+    fn disabled_alerts_still_explain_an_unsupported_display() {
+        assert!(!wheel_alert(false, &Flash::Volume { percent: 20, muted: false }));
+        assert!(!wheel_alert(false, &Flash::Brightness { percent: 50 }));
+        assert!(wheel_alert(false, &Flash::BrightnessUnsupported));
     }
 
     #[test]

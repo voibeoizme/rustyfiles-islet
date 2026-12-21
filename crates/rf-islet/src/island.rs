@@ -2796,6 +2796,9 @@ impl Island {
             }
             _ => super::flash::Flash::BrightnessUnsupported,
         };
+        if !super::flash::wheel_alert(self.s.flash_brightness, &flash) {
+            return;
+        }
         self.flash.push(flash, backdrop::now_ms());
         self.retarget(cx);
         cx.notify();
@@ -2877,7 +2880,11 @@ impl Island {
             }
             Event::Volume(level) => {
                 log::info!("islet: volume {}%{}", audio::percent(level.volume), if level.muted { " (muted)" } else { "" });
-                self.flash.push(super::flash::Flash::Volume { percent: audio::percent(level.volume), muted: level.muted }, backdrop::now_ms());
+                let flash = super::flash::Flash::Volume { percent: audio::percent(level.volume), muted: level.muted };
+                if !super::flash::wheel_alert(self.s.flash_volume, &flash) {
+                    return;
+                }
+                self.flash.push(flash, backdrop::now_ms());
                 self.retarget(cx);
                 cx.notify();
             }
