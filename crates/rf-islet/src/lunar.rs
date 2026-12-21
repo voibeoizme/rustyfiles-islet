@@ -96,6 +96,10 @@ pub fn from_solar(year: i32, month: u32, day: u32) -> Lunar {
     let mut month_start = new_moon_day(k + 1);
     if month_start > day_number {
         month_start = new_moon_day(k);
+        // The mean month can run ahead of the true new moon by a day.
+        if month_start > day_number {
+            month_start = new_moon_day(k - 1);
+        }
     }
     let mut a11 = month11(year);
     let mut b11 = a11;
@@ -132,6 +136,13 @@ mod tests {
     fn l(y: i32, m: u32, d: u32) -> (u32, u32, bool) {
         let x = from_solar(y, m, d);
         (x.day, x.month, x.leap)
+    }
+
+    #[test]
+    fn the_last_day_before_a_late_new_moon_is_not_zero() {
+        for (y, m, d) in [(2054, 5, 7), (2062, 4, 9)] {
+            assert!((29..=30).contains(&l(y, m, d).0));
+        }
     }
 
     #[test]
