@@ -163,10 +163,16 @@ pub struct Screens {
     /// The newest value asked for each display (by its place in the list the callback was given).
     queue: Arc<std::sync::Mutex<Vec<Option<u32>>>>,
     wake: std::sync::mpsc::Sender<Msg>,
+    rows: Arc<std::sync::OnceLock<Vec<(isize, usize)>>>,
     _end: Subscription,
 }
 
 impl Screens {
+    /// Keep the order from the worker that opened the displays, even if Windows reorders them.
+    pub fn index_of(&self, monitor: isize) -> Option<usize> {
+        self.rows.get()?.iter().find(|(m, _)| *m == monitor).map(|(_, row)| *row)
+    }
+
     /// The user moved the slider of display `index` to this raw value. Returns at once; the newest value of a drag is the one written.
     pub fn set(&self, index: usize, value: u32) {
         if let Ok(mut q) = self.queue.lock() {
@@ -202,6 +208,48 @@ unsafe extern "system" fn collect_display(monitor: HMONITOR, _: HDC, _: *mut REC
     // SAFETY: `list` is the vector `displays` passes for the time of the call
     unsafe { (*(list.0 as *mut Vec<isize>)).push(monitor.0 as isize) };
     BOOL(1)
+}
+
+#[test]
+fn secondary_panel_uses_lcd_and_keeps_external_rows() {
+    assert_eq!(display_rows(&[10, 20, 30], Some(20)), [(10, 1), (20, 0), (30, 3)]);
+    assert_eq!(display_rows(&[10, 20], None), [(10, 0), (20, 1)]);
+}
+
+fn display_rows(all: &[isize], internal: Option<isize>) -> Vec<(isize, usize)> {
+    all.iter().enumerate().map(|(i, &m)| (m, if Some(m) == internal { 0 } else { i + usize::from(internal.is_some()) })).collect()
+}
+
+fn internal_monitor(all: &[isize]) -> Option<isize> {
+    use windows::Win32::Devices::Display::*;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFOEXW};
+    let (mut np, mut nm) = (0, 0);
+    unsafe {
+        GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm).ok().ok()?;
+        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize];
+        let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize];
+        QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), None).ok().ok()?;
+        let path = paths[..np as usize].iter().find(|p| matches!(p.targetInfo.outputTechnology,
+            DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL | DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS |
+            DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED | DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED))?;
+        let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+        name.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        name.header.size = std::mem::size_of_val(&name) as u32;
+        name.header.adapterId = path.sourceInfo.adapterId;
+        name.header.id = path.sourceInfo.id;
+        if DisplayConfigGetDeviceInfo(&mut name.header) != 0 {
+            return None;
+        }
+        all.iter().copied().find(|&m| {
+            let mut info = MONITORINFOEXW::default();
+            info.monitorInfo.cbSize = std::mem::size_of_val(&info) as u32;
+            GetMonitorInfoW(HMONITOR(m as *mut _), &mut info.monitorInfo).as_bool() && info.szDevice == name.viewGdiDeviceName
+        })
+    }
+}
+
+pub fn has_panel() -> bool {
+    internal_monitor(&displays()).is_some() || Lcd::open().is_some()
 }
 
 fn displays() -> Vec<isize> {
@@ -259,12 +307,17 @@ pub fn open_all(callback: impl Fn(&[BrightnessSnapshot]) + Send + 'static) -> Sc
     let queue = Arc::new(std::sync::Mutex::new(Vec::new()));
     let (tx, rx) = channel::<Msg>();
     let q = queue.clone();
+    let rows = Arc::new(std::sync::OnceLock::new());
+    let worker_rows = rows.clone();
     let spawned = std::thread::Builder::new().name("rf-brightness".into()).spawn(move || {
         init_mta();
         // (each display gets the tries of the first reading: `TRIES`)
         // (a laptop's own panel first, when it answers; then the displays that are asked over DDC/CI)
         let lcd = Lcd::open().and_then(|l| l.read().map(|s| (l, s)));
-        let opened: Vec<(Option<Monitors>, BrightnessSnapshot)> = displays().into_iter().map(|d| reading_of(|| Monitors::of(HMONITOR(d as *mut _)))).collect();
+        let all = displays();
+        let internal = lcd.as_ref().and_then(|_| internal_monitor(&all).or_else(|| all.first().copied()));
+        let _ = worker_rows.set(display_rows(&all, internal));
+        let opened: Vec<(Option<Monitors>, BrightnessSnapshot)> = all.into_iter().map(|d| reading_of(|| Monitors::of(HMONITOR(d as *mut _)))).collect();
         let mut snaps: Vec<BrightnessSnapshot> = lcd.iter().map(|(_, s)| *s).chain(opened.iter().map(|(_, s)| *s)).collect();
         // (the levels of the first reading: what a reset goes back to when a monitor has no factory reset)
         let first = snaps.clone();
@@ -320,7 +373,7 @@ pub fn open_all(callback: impl Fn(&[BrightnessSnapshot]) + Send + 'static) -> Sc
         log::warn!("brightness: the thread did not start: {e}");
     }
     let quit = tx.clone();
-    Screens { queue, wake: tx, _end: Subscription::new(move || { let _ = quit.send(Msg::Quit); }) }
+    Screens { queue, wake: tx, rows, _end: Subscription::new(move || { let _ = quit.send(Msg::Quit); }) }
 }
 
 /// A display and its brightness, with the tries of a first reading.

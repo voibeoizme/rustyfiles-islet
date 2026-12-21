@@ -36,6 +36,7 @@ use rf_win::dock::{MonitorInfo, hit, island};
 use rf_win::sysstatus::Subscription;
 use rf_win::sysstatus::audio::{self, AudioSnapshot};
 use rf_win::sysstatus::bluetooth::{self, BluetoothSnapshot};
+use rf_win::sysstatus::brightness::{self, BrightnessSnapshot};
 use rf_win::sysstatus::power::{self, BatterySnapshot};
 use rf_win::weather::{Observation, Outcome};
 use rf_win::sysstatus::media::{self, Artwork, Media, MediaSnapshot, Transport};
@@ -196,6 +197,8 @@ pub(super) enum Event {
     VolumeKey(rf_win::volkeys::Key),
     /// The sound after the island changed it.
     Volume(rf_win::shellhost::appcmd::Level),
+    PanelAvailable,
+    Panel(u32),
     Audio(AudioSnapshot),
     Power(BatterySnapshot),
     Bluetooth(BluetoothSnapshot),
@@ -373,6 +376,14 @@ pub struct Island {
     vol_ctl: Arc<std::sync::Mutex<rf_win::volkeys::VolumeControl>>,
     /// The quick alert on show (volume, brightness, battery).
     flash: super::flash::Slot,
+    /// The displays' brightness (for the wheel with Ctrl), and what they last said.
+    screens: Option<brightness::Screens>,
+    screen_snaps: Arc<std::sync::Mutex<Vec<BrightnessSnapshot>>>,
+    /// The wheel's turns not yet a whole notch.
+    wheel_rest: f32,
+    has_panel: bool,
+    panel_watch: Option<Subscription>,
+    panel_level: Option<u32>,
     /// Where quick paste was asked for (device px) and whether a text could be typed there.
     paste_at: Option<(i32, i32, bool)>,
     pub(super) notebook: Notebook,
@@ -2698,6 +2709,77 @@ impl Island {
             .detach();
     }
 
+    /// The displays' brightness is followed while the wheel can change it.
+    fn sync_screens(&mut self) {
+        use rf_win::sysstatus::hyperwatch;
+        if self.has_panel && self.s.flash_brightness && self.panel_watch.is_none() {
+            let tx = self.events.clone();
+            self.panel_watch = Some(hyperwatch::start(move |signal| {
+                if let hyperwatch::Signal::PanelBrightness(v) = signal {
+                    let _ = tx.unbounded_send(Event::Panel(v));
+                }
+            }));
+        } else if !self.s.flash_brightness {
+            self.panel_watch = None;
+            self.panel_level = None;
+        }
+        if self.s.scroll_adjust && self.screens.is_none() {
+            self.screen_snaps = Default::default();
+            let snaps = self.screen_snaps.clone();
+            self.screens = Some(brightness::open_all(move |all| {
+                *snaps.lock().unwrap_or_else(|p| p.into_inner()) = all.to_vec();
+            }));
+        } else if !self.s.scroll_adjust {
+            self.screens = None;
+        }
+    }
+
+    /// A turn of the wheel over the resting island: the volume, or with Ctrl the brightness of the display the island is on.
+    pub(super) fn wheel_island(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
+        if self.view != View::Rest || !self.s.scroll_adjust || self.hidden || self.tucked {
+            return;
+        }
+        let lines = match e.delta {
+            ScrollDelta::Lines(p) => p.y,
+            ScrollDelta::Pixels(p) => f32::from(p.y) / 16.0,
+        };
+        let notches = rf_win::appvolume::take_notches(&mut self.wheel_rest, rf_win::appvolume::notches_of_lines(lines, rf_win::appvolume::wheel_lines()));
+        if notches == 0 {
+            return;
+        }
+        if e.modifiers.control {
+            self.adjust_brightness(notches, cx);
+        } else {
+            let key = if notches > 0 { rf_win::volkeys::Key::Up } else { rf_win::volkeys::Key::Down };
+            for _ in 0..notches.abs() {
+                self.adjust_volume(key, cx);
+            }
+        }
+        cx.stop_propagation();
+    }
+
+    fn adjust_brightness(&mut self, notches: i32, cx: &mut Context<Self>) {
+        let index = self.screens.as_ref().and_then(|s| s.index_of(self.mon.handle));
+        let snap = index.and_then(|i| self.screen_snaps.lock().unwrap_or_else(|p| p.into_inner()).get(i).copied()).filter(|s| s.available);
+        let flash = match (index, snap) {
+            (Some(i), Some(s)) => {
+                let value = brightness::brightness_step(s.value, s.min, s.max, notches);
+                if let Some(screens) = &self.screens {
+                    screens.set(i, value);
+                }
+                // (the next notch steps from the level just asked for, not from the old reading)
+                if let Some(slot) = self.screen_snaps.lock().unwrap_or_else(|p| p.into_inner()).get_mut(i) {
+                    slot.value = value;
+                }
+                super::flash::Flash::Brightness { percent: (BrightnessSnapshot { value, ..s }.fraction() * 100.0).round() as u8 }
+            }
+            _ => super::flash::Flash::BrightnessUnsupported,
+        };
+        self.flash.push(flash, backdrop::now_ms());
+        self.retarget(cx);
+        cx.notify();
+    }
+
     /// The quick alert to draw now, if any.
     pub(super) fn flash_now(&self, now: u64) -> Option<&super::flash::Flash> {
         super::flash::shown(self.flash.active(now), self.view == View::Rest, self.hidden || self.tucked, self.notice.is_some())
@@ -2755,6 +2837,17 @@ impl Island {
             Event::VolumeKey(k) => {
                 log::info!("islet: volume key {k:?}");
                 self.adjust_volume(k, cx)
+            }
+            Event::PanelAvailable => {
+                self.has_panel = true;
+                self.sync_screens();
+            }
+            Event::Panel(v) => {
+                if self.s.flash_brightness && panel_changed(&mut self.panel_level, v) {
+                    self.flash.push(super::flash::Flash::Brightness { percent: v.min(100) as u8 }, backdrop::now_ms());
+                    self.retarget(cx);
+                    cx.notify();
+                }
             }
             Event::Volume(level) => {
                 log::info!("islet: volume {}%{}", audio::percent(level.volume), if level.muted { " (muted)" } else { "" });
@@ -3099,6 +3192,7 @@ impl Island {
         self.s = s;
         self.sync_audio();
         self.sync_volume_keys();
+        self.sync_screens();
         if capture_was != self.s.in_capture {
             self.apply_capture(cx);
         }
@@ -3572,6 +3666,12 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
         vol_shared: Default::default(),
         vol_ctl: Default::default(),
         flash: Default::default(),
+        screens: None,
+        screen_snaps: Default::default(),
+        wheel_rest: 0.,
+        has_panel: false,
+        panel_watch: None,
+        panel_level: None,
         paste_at: None,
         notebook: notes::file().and_then(|f| std::fs::read_to_string(f).ok()).map(|j| Notebook::from_json(&j)).unwrap_or_default(),
         folders: super::folders::file().and_then(|f| std::fs::read_to_string(f).ok()).map(|j| super::folders::Folders::from_json(&j)).unwrap_or_default(),
@@ -3608,6 +3708,13 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
     me.sync_quick_paste();
     me.sync_audio();
     me.sync_volume_keys();
+    me.sync_screens();
+    let tx = me.events.clone();
+    cx.background_executor().spawn(async move {
+        if brightness::has_panel() {
+            let _ = tx.unbounded_send(Event::PanelAvailable);
+        }
+    }).detach();
     if s.music {
         me.start_music();
     }
@@ -3874,5 +3981,22 @@ mod tests {
         for v in [View::Rest, View::Share, View::Offer, View::Player, View::Notice] {
             assert_eq!(phone_back(v, Tab::Batteries), (View::Clock, Tab::Home), "{v:?}");
         }
+    }
+}
+
+fn panel_changed(last: &mut Option<u32>, v: u32) -> bool {
+    last.replace(v).is_some_and(|old| old != v)
+}
+
+#[cfg(test)]
+mod panel_tests {
+    use super::panel_changed;
+
+    #[test]
+    fn panel_skips_initial_and_duplicate_levels() {
+        let mut last = None;
+        assert!(!panel_changed(&mut last, 50));
+        assert!(!panel_changed(&mut last, 50));
+        assert!(panel_changed(&mut last, 55));
     }
 }

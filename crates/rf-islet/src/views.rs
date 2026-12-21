@@ -67,6 +67,8 @@ pub(super) fn island(me: &mut Island, pal: Palette, fallback: bool, f: Size, g: 
         .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| me.on_press(cx)))
         // a right click opens the clock card whatever plays (the timer, the stopwatch, the batteries)
         .on_mouse_down(MouseButton::Right, cx.listener(|me, _, _, cx| me.open_clock(cx)))
+        // the wheel over the resting island: the volume, with Ctrl the brightness
+        .on_scroll(cx.listener(|me, e: &ScrollEvent, _, cx| me.wheel_island(e, cx)))
         // dragging the progress bar: followed while the button is held, the track goes there when it is let go
         .on_mouse_move(cx.listener(|me, ev: &MouseMoveEvent, _, cx| {
             // (the pointer came onto the resting pill: a frame, where it starts to swell)
