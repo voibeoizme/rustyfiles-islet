@@ -62,7 +62,7 @@ pub enum Verdict {
 /// Which presses were taken, so that a release follows its press whatever the conditions are by then (Windows must not see half a key).
 #[derive(Default)]
 pub struct Gate {
-    taken: [bool; 3],
+    taken: [Option<bool>; 3],
 }
 
 impl Gate {
@@ -74,9 +74,12 @@ impl Gate {
         let Some(key) = Key::from_vk(vk) else { return Verdict::Pass };
         let i = key as usize;
         if down {
-            self.taken[i] = c.all();
-            if self.taken[i] { Verdict::Take(Some(key)) } else { Verdict::Pass }
-        } else if std::mem::take(&mut self.taken[i]) {
+            // A repeat is still part of the original press, even after a settings change.
+            if !*self.taken[i].get_or_insert(c.all()) {
+                return Verdict::Pass;
+            }
+            Verdict::Take(c.all().then_some(key))
+        } else if self.taken[i].take() == Some(true) {
             Verdict::Take(None)
         } else {
             Verdict::Pass
@@ -88,6 +91,7 @@ impl Gate {
 #[derive(Default)]
 pub struct Shared {
     pub enabled: AtomicBool,
+    pub held: AtomicBool,
     pub shown: AtomicBool,
     pub has_device: AtomicBool,
 }
@@ -151,7 +155,9 @@ unsafe extern "system" fn keyboard_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LR
                     has_device: st.shared.has_device.load(Ordering::Relaxed),
                     other_modifiers: modifiers_down(),
                 };
-                match st.gate.on_key(kb.vkCode, down, c) {
+                let verdict = st.gate.on_key(kb.vkCode, down, c);
+                st.shared.held.store(st.gate.taken.contains(&Some(true)), Ordering::Release);
+                match verdict {
                     Verdict::Pass => None,
                     Verdict::Take(key) => {
                         if let Some(k) = key {
@@ -256,6 +262,18 @@ mod tests {
         for _ in 0..3 {
             assert_eq!(g.on_key(DOWN, true, ok()), Verdict::Take(Some(Key::Down)));
         }
+    }
+
+    #[test]
+    fn repeats_keep_the_first_press_until_release() {
+        let mut g = Gate::new();
+        let off = Conditions { enabled: false, ..ok() };
+        g.on_key(UP, true, ok());
+        assert_eq!(g.on_key(UP, true, off), Verdict::Take(None));
+        assert_eq!(g.on_key(UP, false, off), Verdict::Take(None));
+        g.on_key(UP, true, off);
+        assert_eq!(g.on_key(UP, true, ok()), Verdict::Pass);
+        assert_eq!(g.on_key(UP, false, ok()), Verdict::Pass);
     }
 
     #[test]

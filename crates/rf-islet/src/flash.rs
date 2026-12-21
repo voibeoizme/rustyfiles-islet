@@ -32,6 +32,15 @@ impl Slot {
         self.current.as_ref().filter(|(_, at)| now.saturating_sub(*at) < SHOW_MS).map(|(f, _)| f)
     }
 
+    /// Invalidate once even when the content underneath has exactly the same size.
+    pub fn expire(&mut self, now: u64) -> bool {
+        if self.current.is_some() && self.active(now).is_none() {
+            self.clear();
+            return true;
+        }
+        false
+    }
+
     pub fn clear(&mut self) {
         self.current = None;
     }
@@ -75,6 +84,15 @@ mod tests {
         s.push(vol(50), 1000);
         assert!(s.active(2499).is_some());
         assert!(s.active(2500).is_none());
+    }
+
+    #[test]
+    fn expiry_requests_exactly_one_redraw() {
+        let mut slot = Slot::default();
+        slot.push(vol(50), 10);
+        assert!(!slot.expire(10 + SHOW_MS - 1));
+        assert!(slot.expire(10 + SHOW_MS));
+        assert!(!slot.expire(11 + SHOW_MS));
     }
 
     #[test]
