@@ -289,6 +289,30 @@ pub mod prompt {
         show_builtin(title, detail, initial, placeholder, ok_label, on_ok, window, cx);
     }
 
+    pub fn edit_idle_text(current: String, window: &mut Window, cx: &mut App, save: fn(String, &mut App)) {
+        ask_text(crate::t!("Custom text"), Some(crate::t!("One line, up to 40 characters.").into()), current, String::new(),
+            crate::t!("Save"), Box::new(move |value, _, cx| save(crate::rest::clip_text(&value), cx)), window, cx);
+    }
+
+    pub fn edit_countdown(name: String, date: String, window: &mut Window, cx: &mut App, save: fn(String, String, &mut App)) {
+        ask_text(crate::t!("Event name"), None, name, String::new(), crate::t!("Next"),
+            Box::new(move |name, window, cx| {
+                ask_date(crate::rest::clip_text(&name), date, false, window, cx, save);
+            }), window, cx);
+    }
+
+    fn ask_date(name: String, date: String, invalid: bool, window: &mut Window, cx: &mut App, save: fn(String, String, &mut App)) {
+        let error = invalid.then(|| crate::t!("Invalid date. Use YYYY-MM-DD.").to_string());
+        ask_text(crate::t!("Event date"), error, date, "YYYY-MM-DD".into(), crate::t!("Save"),
+            Box::new(move |date, window, cx| {
+                if crate::rest::parse_date(&date).is_some() {
+                    save(name, date.trim().into(), cx);
+                } else {
+                    ask_date(name, date, true, window, cx, save);
+                }
+            }), window, cx);
+    }
+
     type ShortcutSave = Box<dyn FnOnce(String, &mut App)>;
 
     /// The shortcut a key press stands for, as settings.toml stores it ("ctrl-alt-s").

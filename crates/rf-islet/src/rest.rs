@@ -30,6 +30,18 @@ impl RestItem {
         REST_IDS[Self::ALL.iter().position(|i| *i == self).unwrap_or(0)]
     }
 
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Weather => t!("Weather"),
+            Self::Time => t!("Time"),
+            Self::Date => t!("Date"),
+            Self::Lunar => t!("Lunar date"),
+            Self::Battery => t!("Battery"),
+            Self::Countdown => t!("Day countdown"),
+            Self::Text => t!("Custom text"),
+        }
+    }
+
     pub fn from_id(id: &str) -> Option<RestItem> {
         REST_IDS.iter().position(|i| *i == id).map(|p| Self::ALL[p])
     }

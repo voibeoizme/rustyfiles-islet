@@ -196,6 +196,14 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("The one switch: while it is off nothing of Islet runs."),
             Switch(|s| s.islet.enabled, |s, v| s.islet.enabled = v),
         ),
+        e("islet-flash_volume", Island, L::Volume2, t!("Quick alerts"), t!("Islet takes the volume keys; an app that handles them itself stops receiving them. When the island is hidden, the keys go back to Windows."),
+            Switch(|s| s.islet.flash_volume, |s, v| s.islet.flash_volume = v)),
+        e("islet-flash_brightness", Island, L::Sun, t!("Brightness"), t!("Show changes to the laptop display brightness."),
+            Switch(|s| s.islet.flash_brightness, |s, v| s.islet.flash_brightness = v)),
+        e("islet-flash_battery", Island, L::Bluetooth, t!("Battery alerts"), t!("Show charger changes and the battery of newly connected devices."),
+            Switch(|s| s.islet.flash_battery, |s, v| s.islet.flash_battery = v)),
+        e("islet-scroll_adjust", Island, L::Maximize2, t!("Scroll on the island"), t!("Scroll to change volume. Hold Ctrl and scroll to change brightness."),
+            Switch(|s| s.islet.scroll_adjust, |s, v| s.islet.scroll_adjust = v)),
         e("islet-scale", Island, L::Maximize2, t!("Island size"), t!("How big the island is drawn."), Choice(scale_choice)),
         e("islet-screen", Island, L::Monitor, t!("Screen"), t!("Which monitor the island stands on."), Choice(screen_choice)),
         e("islet-speed", Island, L::Zap, t!("Animation speed"), t!("How fast the island grows and shrinks."), Choice(speed_choice)),
@@ -257,22 +265,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("The bars, the progress bar and the bubble's ring bounce to the music's beat in these colours."),
             Choice(colors_choice),
         ),
-        e(
-            "islet-rest-weather",
-            Clock,
-            L::CloudSun,
-            t!("Weather on the idle island"),
-            t!("With nothing playing, the island shows the weather of the city set on the Dock page, or of where you are when no city is set."),
-            Switch(|s| s.islet.rest_weather, |s, v| s.islet.rest_weather = v),
-        ),
-        e(
-            "islet-rest-date",
-            Clock,
-            L::Calendar,
-            t!("Date on the idle island"),
-            t!("The date beside the time, as Islet shows it."),
-            Switch(|s| s.islet.rest_date, |s, v| s.islet.rest_date = v),
-        ),
+        e("islet-idle", Clock, L::Clock, t!("Idle island"), t!("Choose what to show and use the arrows to change the order."), Choice(idle_controls)),
         e(
             "islet-clock-24h",
             Clock,
@@ -442,4 +435,42 @@ mod tests {
         assert!(!Settings::default().islet.enabled);
         assert_eq!(entries()[0].id, "islet-enabled");
     }
+}
+
+fn idle_controls(_id: &'static str, p: &Palette, s: &Settings) -> AnyElement {
+    use rf_islet::{rest, ui::prompt};
+    use crate::settings_view::button;
+    let mut rows = div().flex().flex_col().gap_2();
+    for (index, entry) in s.islet.rest_list().iter().enumerate() {
+        let Some(item) = rest::RestItem::from_id(&entry.id) else { continue };
+        let change = move |s: &mut Settings, delta| {
+            let list = s.islet.rest_list();
+            s.islet.rest_items = Some(if delta == 0 { rest::toggled(&list, item.id()) } else { rest::moved(&list, item.id(), delta) });
+        };
+        rows = rows.child(div().flex().gap_2().items_center()
+            .child(div().flex_1().text_sm().child(item.title()))
+            .child(crate::settings_view::switch(("idle-on", index), p, entry.on, move |_, cx| crate::settings::update(cx, |s| change(s, 0))))
+            .child(button(("idle-up", index), p, "↑", move |_, cx| crate::settings::update(cx, |s| change(s, -1))))
+            .child(button(("idle-down", index), p, "↓", move |_, cx| crate::settings::update(cx, |s| change(s, 1)))));
+    }
+    let text = s.islet.rest_text.clone();
+    let name = s.islet.countdown_name.clone();
+    let date = s.islet.countdown_date.clone();
+    rows.child(div().flex().gap_2()
+        .child(button("edit-idle", p, t!("Edit custom text"), move |window, cx| {
+            prompt::edit_idle_text(text.clone(), window, cx, |value, cx| crate::settings::update(cx, |s| s.islet.rest_text = value));
+        }))
+        .child(button("clear-idle", p, t!("Clear"), |_, cx| crate::settings::update(cx, |s| s.islet.rest_text.clear()))))
+        .child(div().flex().gap_2()
+            .child(button("edit-count", p, t!("Set countdown"), move |window, cx| {
+                prompt::edit_countdown(name.clone(), date.clone(), window, cx, |name, date, cx| crate::settings::update(cx, |s| {
+                    s.islet.countdown_name = name;
+                    s.islet.countdown_date = date;
+                }));
+            }))
+            .child(button("clear-count", p, t!("Clear"), |_, cx| crate::settings::update(cx, |s| {
+                s.islet.countdown_name.clear();
+                s.islet.countdown_date.clear();
+            }))))
+        .into_any_element()
 }

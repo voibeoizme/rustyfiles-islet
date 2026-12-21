@@ -172,7 +172,7 @@ fn tray_fill(p: &WindowPalette) -> Hsla {
     if p.dark { hsla(0., 0., 0., 0.25) } else { hsla(0., 0., 0., 0.05) }
 }
 
-fn switch_control(id: &'static str, p: &WindowPalette, on: bool, set: fn(&mut StandaloneSettings, bool)) -> AnyElement {
+fn switch_control(id: impl Into<ElementId>, p: &WindowPalette, on: bool, set: impl Fn(&mut StandaloneSettings, bool) + 'static) -> AnyElement {
     let knob = if on { p.accent_text } else { p.text_secondary };
     let track = h_flex()
         .id(id)
@@ -555,6 +555,14 @@ impl SettingsWin {
                 ]
             }
             Section::Island => vec![
+                card(p, L::Volume2, t!("Quick alerts"), Some(t!("Islet takes the volume keys; an app that handles them itself stops receiving them. When the island is hidden, the keys go back to Windows.").into()),
+                    switch_control("flash_volume", p, s.islet.flash_volume, |s, v| s.islet.flash_volume = v)),
+                card(p, L::Sun, t!("Brightness"), Some(t!("Show changes to the laptop display brightness.").into()),
+                    switch_control("flash_brightness", p, s.islet.flash_brightness, |s, v| s.islet.flash_brightness = v)),
+                card(p, L::Bluetooth, t!("Battery alerts"), Some(t!("Show charger changes and the battery of newly connected devices.").into()),
+                    switch_control("flash_battery", p, s.islet.flash_battery, |s, v| s.islet.flash_battery = v)),
+                card(p, L::Maximize2, t!("Scroll on the island"), Some(t!("Scroll to change volume. Hold Ctrl and scroll to change brightness.").into()),
+                    switch_control("scroll_adjust", p, s.islet.scroll_adjust, |s, v| s.islet.scroll_adjust = v)),
                 card(
                     p,
                     L::Maximize2,
@@ -689,20 +697,7 @@ impl SettingsWin {
                 ),
             ],
             Section::Clock => vec![
-                card(
-                    p,
-                    L::CloudSun,
-                    t!("Weather on the idle island"),
-                    Some(t!("Show weather beside the clock when nothing is playing.").into()),
-                    switch_control("rest-weather", p, s.islet.rest_weather, |s, v| s.islet.rest_weather = v),
-                ),
-                card(
-                    p,
-                    L::Calendar,
-                    t!("Date on the idle island"),
-                    Some(t!("The date beside the time, as Islet shows it.").into()),
-                    switch_control("rest-date", p, s.islet.rest_date, |s, v| s.islet.rest_date = v),
-                ),
+                card(p, L::Clock, t!("Idle island"), Some(t!("Choose what to show and use the arrows to change the order.").into()), idle_controls("idle", p, s)),
                 card(
                     p,
                     L::Clock,
@@ -935,4 +930,42 @@ impl Render for SettingsWin {
                     ),
             )
     }
+}
+
+fn idle_controls(_id: &'static str, p: &WindowPalette, s: &StandaloneSettings) -> AnyElement {
+    use rf_islet::{rest, ui::prompt};
+    use self::action_button as button;
+    let mut rows = div().flex().flex_col().gap_2();
+    for (index, entry) in s.islet.rest_list().iter().enumerate() {
+        let Some(item) = rest::RestItem::from_id(&entry.id) else { continue };
+        let change = move |s: &mut StandaloneSettings, delta| {
+            let list = s.islet.rest_list();
+            s.islet.rest_items = Some(if delta == 0 { rest::toggled(&list, item.id()) } else { rest::moved(&list, item.id(), delta) });
+        };
+        rows = rows.child(div().flex().gap_2().items_center()
+            .child(div().flex_1().text_sm().child(item.title()))
+            .child(switch_control(("idle-on", index), p, entry.on, move |s, _| change(s, 0)))
+            .child(button(("idle-up", index), p, "↑", move |_, cx| mutate_settings(cx, |s| change(s, -1))))
+            .child(button(("idle-down", index), p, "↓", move |_, cx| mutate_settings(cx, |s| change(s, 1)))));
+    }
+    let text = s.islet.rest_text.clone();
+    let name = s.islet.countdown_name.clone();
+    let date = s.islet.countdown_date.clone();
+    rows.child(div().flex().gap_2()
+        .child(button("edit-idle", p, t!("Edit custom text"), move |window, cx| {
+            prompt::edit_idle_text(text.clone(), window, cx, |value, cx| mutate_settings(cx, |s| s.islet.rest_text = value));
+        }))
+        .child(button("clear-idle", p, t!("Clear"), |_, cx| mutate_settings(cx, |s| s.islet.rest_text.clear()))))
+        .child(div().flex().gap_2()
+            .child(button("edit-count", p, t!("Set countdown"), move |window, cx| {
+                prompt::edit_countdown(name.clone(), date.clone(), window, cx, |name, date, cx| mutate_settings(cx, |s| {
+                    s.islet.countdown_name = name;
+                    s.islet.countdown_date = date;
+                }));
+            }))
+            .child(button("clear-count", p, t!("Clear"), |_, cx| mutate_settings(cx, |s| {
+                s.islet.countdown_name.clear();
+                s.islet.countdown_date.clear();
+            }))))
+        .into_any_element()
 }
