@@ -163,6 +163,7 @@ pub struct Screens {
     /// The newest value asked for each display (by its place in the list the callback was given).
     queue: Arc<std::sync::Mutex<Vec<Option<u32>>>>,
     wake: std::sync::mpsc::Sender<Msg>,
+    lcd: Arc<std::sync::atomic::AtomicBool>,
     rows: Arc<std::sync::OnceLock<Vec<(isize, usize)>>>,
     _end: Subscription,
 }
@@ -171,6 +172,11 @@ impl Screens {
     /// Keep the order from the worker that opened the displays, even if Windows reorders them.
     pub fn index_of(&self, monitor: isize) -> Option<usize> {
         self.rows.get()?.iter().find(|(m, _)| *m == monitor).map(|(_, row)| *row)
+    }
+
+    /// A panel notification must never overwrite a desktop monitor's first DDC row.
+    pub fn has_lcd(&self) -> bool {
+        self.lcd.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// The user moved the slider of display `index` to this raw value. Returns at once; the newest value of a drag is the one written.
@@ -309,6 +315,8 @@ pub fn open_all(callback: impl Fn(&[BrightnessSnapshot]) + Send + 'static) -> Sc
     let q = queue.clone();
     let rows = Arc::new(std::sync::OnceLock::new());
     let worker_rows = rows.clone();
+    let panel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_panel = panel.clone();
     let spawned = std::thread::Builder::new().name("rf-brightness".into()).spawn(move || {
         init_mta();
         // (each display gets the tries of the first reading: `TRIES`)
@@ -316,6 +324,7 @@ pub fn open_all(callback: impl Fn(&[BrightnessSnapshot]) + Send + 'static) -> Sc
         let lcd = Lcd::open().and_then(|l| l.read().map(|s| (l, s)));
         let all = displays();
         let internal = lcd.as_ref().and_then(|_| internal_monitor(&all).or_else(|| all.first().copied()));
+        worker_panel.store(lcd.is_some(), std::sync::atomic::Ordering::Release);
         let _ = worker_rows.set(display_rows(&all, internal));
         let opened: Vec<(Option<Monitors>, BrightnessSnapshot)> = all.into_iter().map(|d| reading_of(|| Monitors::of(HMONITOR(d as *mut _)))).collect();
         let mut snaps: Vec<BrightnessSnapshot> = lcd.iter().map(|(_, s)| *s).chain(opened.iter().map(|(_, s)| *s)).collect();
@@ -373,7 +382,7 @@ pub fn open_all(callback: impl Fn(&[BrightnessSnapshot]) + Send + 'static) -> Sc
         log::warn!("brightness: the thread did not start: {e}");
     }
     let quit = tx.clone();
-    Screens { queue, wake: tx, rows, _end: Subscription::new(move || { let _ = quit.send(Msg::Quit); }) }
+    Screens { queue, wake: tx, lcd: panel, rows, _end: Subscription::new(move || { let _ = quit.send(Msg::Quit); }) }
 }
 
 /// A display and its brightness, with the tries of a first reading.

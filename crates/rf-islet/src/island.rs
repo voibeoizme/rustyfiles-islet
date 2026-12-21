@@ -475,9 +475,26 @@ impl Island {
         .at(self.k)
     }
 
-    /// The pill shows more than the time: a running timer or stopwatch, or the weather.
+    /// Filter unavailable items before both measuring and drawing the pill.
+    pub(super) fn idle_items(&self) -> Vec<crate::rest::RestItem> {
+        use crate::rest::{self, RestItem::*};
+        rest::visible(&self.s.rest_list(), |item| match item {
+            Weather => self.weather.is_some(),
+            Battery => rest::battery_part(&self.battery, &self.bt_batteries).is_some(),
+            Countdown => self.idle_count().is_some(),
+            Text => !rest::clip_text(&self.s.rest_text).is_empty(),
+            Time | Date | Lunar => true,
+        })
+    }
+
+    pub(super) fn idle_count(&self) -> Option<crate::rest::Count> {
+        use chrono::Datelike;
+        let today = chrono::Local::now();
+        crate::rest::countdown(&self.s.countdown_date, (today.year(), today.month(), today.day()))
+    }
+
     pub(super) fn rest_extras(&self) -> bool {
-        matches!(self.main_act(), Some(Act::Timer | Act::Stopwatch)) || (self.s.rest_weather && self.weather.is_some()) || self.s.rest_date
+        matches!(self.main_act(), Some(Act::Timer | Act::Stopwatch)) || self.idle_items().iter().any(|item| *item != crate::rest::RestItem::Time)
     }
 
     /// What runs now, in Islet's order: a timer, a stopwatch, the music.
@@ -1221,7 +1238,7 @@ impl Island {
     fn check_links(&mut self, now: u64, cx: &mut Context<Self>) {
         let wifi = self.wifi_edges.settled(now, super::links::WIFI_SETTLE);
         let bt = self.bt_edges.settled(now, super::links::BLUETOOTH_SETTLE);
-        if !self.s.notifications || self.hidden || self.view != View::Rest || self.press.is_some() {
+        if self.hidden || self.view != View::Rest || self.press.is_some() {
             return;
         }
         let last = wifi.into_iter().map(|(n, up)| (true, n, up)).chain(bt.into_iter().map(|(n, up)| (false, n, up))).last();
@@ -1232,11 +1249,14 @@ impl Island {
                 && self.s.flash_battery
                 && let Some((_, p)) = self.bt_batteries.iter().find(|(n, _)| *n == name)
             {
+                cx.notify();
                 self.flash.push(super::flash::Flash::Headset { name: name.clone(), battery: Some(*p) }, now);
                 self.retarget(cx);
                 return;
             }
-            self.show_notice(Notice::Link { wifi, name, up }, cx);
+            if self.s.notifications {
+                self.show_notice(Notice::Link { wifi, name, up }, cx);
+            }
         }
     }
 
@@ -2470,7 +2490,8 @@ impl Island {
             let _ = tx.unbounded_send(Event::Power(b));
         }));
         // (Bluetooth is followed for the devices' batteries, and for the notices of devices coming and going)
-        let want_bt = self.s.device_batteries || self.s.notifications;
+        let want_bt = self.s.device_batteries || self.s.notifications || self.s.flash_battery
+            || self.s.rest_list().iter().any(|e| e.on && e.id == "battery");
         if want_bt && self.bt_sub.is_none() {
             let tx = self.events.clone();
             self.bt_sub = Some(bluetooth::subscribe(move |b| {
@@ -2480,7 +2501,7 @@ impl Island {
             self.bt_sub = None;
             self.bt_edges = Default::default();
         }
-        if !self.s.device_batteries {
+        if !want_bt {
             self.bt_batteries.clear();
         }
         if self.s.notifications && self.net_sub.is_none() {
@@ -2595,7 +2616,7 @@ impl Island {
         // no city set on the Dock page: where the computer is
         self.weather_args = (city.clone(), location);
         let location = location || city.trim().is_empty();
-        let shown = self.s.rest_weather || self.s.home_weather;
+        let shown = self.s.home_weather || self.s.rest_list().iter().any(|e| e.on && e.id == "weather");
         let want = shown && (!city.trim().is_empty() || location);
         let src = (city.trim().to_string(), location && shown);
         if want && src == self.weather_src && self.weather_gen != 0 {
@@ -2691,7 +2712,7 @@ impl Island {
             if self.vol_keys.is_none() {
                 log::warn!("islet: the volume keys could not be taken");
             }
-        } else if !self.s.flash_volume {
+        } else if !self.s.flash_volume && !self.vol_shared.held.load(Ordering::Acquire) {
             self.vol_keys = None;
         }
     }
@@ -2843,6 +2864,11 @@ impl Island {
                 self.sync_screens();
             }
             Event::Panel(v) => {
+                if self.screens.as_ref().is_some_and(brightness::Screens::has_lcd)
+                    && let Some(panel) = self.screen_snaps.lock().unwrap_or_else(|p| p.into_inner()).first_mut()
+                {
+                    panel.value = v.min(100);
+                }
                 if self.s.flash_brightness && panel_changed(&mut self.panel_level, v) {
                     self.flash.push(super::flash::Flash::Brightness { percent: v.min(100) as u8 }, backdrop::now_ms());
                     self.retarget(cx);
@@ -2871,8 +2897,8 @@ impl Island {
             Event::Network(name) => self.wifi_edges.observe(name, backdrop::now_ms()),
             Event::Bluetooth(b) => {
                 self.bt_edges.observe(b.connected.iter().cloned(), backdrop::now_ms());
+                self.bt_batteries = b.devices.iter().filter(|d| d.connected).filter_map(|d| d.battery.map(|p| (d.name.clone(), p))).collect();
                 if self.s.device_batteries {
-                    self.bt_batteries = b.devices.iter().filter(|d| d.connected).filter_map(|d| d.battery.map(|p| (d.name.clone(), p))).collect();
                     for (name, p) in self.bt_batteries.clone() {
                         self.check_battery(&format!("bt:{name}"), Some(name.clone()), Some(p), false, cx);
                     }
@@ -2938,6 +2964,9 @@ impl Island {
     /// Every quarter second: the clock's text, a full-screen program in front, and an open card closing when the pointer has left it.
     fn housekeeping(&mut self, cx: &mut Context<Self>) {
         let now = backdrop::now_ms();
+        if self.flash.expire(now) {
+            cx.notify();
+        }
         // (a quick alert that ran out gives the pill its size back)
         if self.view == View::Rest {
             self.retarget(cx);
@@ -3010,6 +3039,10 @@ impl Island {
             cx.notify();
         }
         let full = rf_win::dock::fullscreen::on_monitor(self.mon.rect);
+        // Keep the hook until it has swallowed the release of a key it took before the switch went off.
+        if !self.s.flash_volume && self.vol_keys.is_some() && !self.vol_shared.held.load(Ordering::Acquire) {
+            self.vol_keys = None;
+        }
         let tucked = !full && self.tucks(now);
         if full != self.hidden || tucked != self.tucked {
             let was_out = !self.hidden && !self.tucked;
@@ -3198,6 +3231,7 @@ impl Island {
         }
         if !self.s.yield_to_windows && self.tucked {
             self.tucked = false;
+            self.sync_volume_keys();
             if !self.hidden {
                 island::set_visible(self.hwnd, true);
             }

@@ -131,18 +131,18 @@ fn content(me: &mut Island, view: View, tab: Tab, f: Size, g: [f32; 4], a: f32, 
     let k = me.k;
     let inner = match view {
         View::Rest if me.copied_at != 0 && now.saturating_sub(me.copied_at) < 1500 => copied_pill(me, look),
-        View::Rest if me.flash_now(now).is_some() => flash_pill(me, size, look, now),
+        View::Rest if me.flash_now(now).is_some() => flash_pill(me, size, look, now, window),
         View::Rest if me.main_act() == Some(Act::Music) => music_pill(me, size, look, now, window),
         View::Rest if me.main_act() == Some(Act::Download) => download_pill(me, size, look, now, window),
         View::Rest if me.main_act() == Some(Act::Record) => rec_pill(me, look, now),
         View::Rest => {
-            if me.rest_extras() {
-                let need = time_pill_width(me, window, now) / k;
-                if (need - me.rest_w).abs() > 0.5 {
-                    me.rest_w = need;
-                }
+            let parts = idle_parts(me);
+            let (width, scale, text_w) = time_pill_width(me, &parts, window, now);
+            if (width / k - me.rest_w).abs() > 0.5 {
+                me.rest_w = width / k;
+                window.request_animation_frame();
             }
-            time_pill(me, size, look, now)
+            time_pill(me, size, look, now, window, parts, scale, text_w)
         }
         View::Clock | View::Big => {
             if current && tab == Tab::Home {
@@ -171,19 +171,52 @@ fn content(me: &mut Island, view: View, tab: Tab, f: Size, g: [f32; 4], a: f32, 
     div().absolute().left(px(left)).top(px(0.)).w(px(size.w)).h(px(size.h)).opacity(a).child(inner)
 }
 
-/// The pill with nothing playing: the time; the weather (Settings › Islet › Clock and weather); a running timer or stopwatch.
-fn time_pill(me: &Island, size: Size, look: Look, now: u64) -> Div {
-    let k = me.k;
-    let fs = size.h * 0.39;
+use crate::rest::{self, RestItem};
+
+fn idle_parts(me: &Island) -> Vec<(RestItem, String)> {
+    use chrono::Datelike;
+    use RestItem::*;
+    me.idle_items().into_iter().filter_map(|item| {
+        let text = match item {
+            Weather => me.weather?.text(),
+            Time => me.time.clone(),
+            Date => me.date.clone(),
+            Lunar => {
+                let day = chrono::Utc::now() + chrono::Duration::hours(7);
+                rest::lunar_label(day.year(), day.month(), day.day())
+            }
+            Battery => {
+                let b = rest::battery_part(&me.battery, &me.bt_batteries)?;
+                format!("{}{}%", b.label.map(|n| format!("{n} ")).unwrap_or_default(), b.percent)
+            }
+            Countdown => {
+                let name = me.s.countdown_name.trim();
+                let name = if name.is_empty() { item.title() } else { name };
+                match me.idle_count()? {
+                    rest::Count::Today => t!("{name} is today").replace("{name}", name),
+                    rest::Count::Left(days) => t!("{name}: {days} days left").replace("{days}", &days.to_string()).replace("{name}", name),
+                }
+            }
+            Text => rest::clip_text(&me.s.rest_text),
+        };
+        Some((item, text))
+    }).collect()
+}
+
+fn time_pill(me: &Island, size: Size, look: Look, now: u64, window: &Window, parts: Vec<(RestItem, String)>, scale: f32, text_w: f32) -> Div {
+    let k = me.k * scale;
+    let fs = size.h * 0.39 * scale;
     let mut row = h_flex().size_full().items_center().justify_center().gap(px(12. * k)).text_size(px(fs)).whitespace_nowrap();
-    if me.s.rest_weather {
-        if let Some(w) = me.weather {
-            row = row.child(h_flex().gap(px(4. * k)).items_center().text_color(look.dim).child(Icon::new(weather_icon(w.code, w.is_day)).size(px(fs * 1.1))).child(w.text()));
-        }
-    }
-    row = row.child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(me.time.clone()));
-    if me.s.rest_date {
-        row = row.child(div().text_color(look.dim).child(me.date.clone()));
+    for (item, text) in parts {
+        row = match item {
+            RestItem::Weather => {
+                let Some(w) = me.weather else { continue };
+                row.child(h_flex().gap(px(4. * k)).items_center().text_color(look.dim).child(Icon::new(weather_icon(w.code, w.is_day)).size(px(fs * 1.1))).child(text))
+            }
+            RestItem::Time => row.child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(text)),
+            RestItem::Text => row.child(marquee(window, &text, text_w, fs, false, look.dim, now)),
+            _ => row.child(div().text_color(look.dim).child(text)),
+        };
     }
     // (what else runs is in the bubbles beside the pill)
     let main = me.main_act();
@@ -197,26 +230,29 @@ fn time_pill(me: &Island, size: Size, look: Look, now: u64) -> Div {
 
 /// How wide the pill must be for what [`time_pill`] shows (logical px, with `k`): the time, the weather, the timer or stopwatch, and a
 /// margin each side. A count is measured with all its digits as 0, so the pill does not move every second.
-fn time_pill_width(me: &Island, window: &Window, now: u64) -> f32 {
+fn time_pill_width(me: &Island, parts: &[(RestItem, String)], window: &Window, now: u64) -> (f32, f32, f32) {
     let k = me.k;
     let fs = shape::PILL.h * k * 0.39;
     let zeros = |s: String| s.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect::<String>();
     let part = |text: &str| 12. * k + fs * 1.1 + 4. * k + text_width(window, text, fs, false);
-    let mut w = 2. * 16. * k + text_width(window, &me.time, fs, true);
-    if me.s.rest_weather
-        && let Some(wx) = me.weather
-    {
-        w += part(&wx.text());
-    }
-    if me.s.rest_date {
-        w += 12. * k + text_width(window, &me.date, fs, false);
+    let mut w = (32. + 12. * parts.len().saturating_sub(1) as f32) * k;
+    let mut own = 0.;
+    for (item, text) in parts {
+        match item {
+            RestItem::Weather => w += part(text) - 12. * k,
+            RestItem::Text => own = text_width(window, text, fs, false),
+            _ => w += text_width(window, text, fs, *item == RestItem::Time),
+        }
     }
     match me.main_act() {
         Some(Act::Timer) => w += part(&zeros(clock::countdown_text(me.timer.left(now)))),
         Some(Act::Stopwatch) => w += part(&zeros(clock::stopwatch_text(me.stopwatch.shown(now)))),
         _ => {}
     }
-    w.max(120. * k)
+    // Reserve a readable strip for the marquee. Only shrink the fixed items if they alone would overflow.
+    let limit = rest::MAX_W * k;
+    let scale = (limit / (w + own.min(64. * k))).min(1.);
+    ((w + own).clamp(120. * k, limit), scale, (limit - w * scale).min(own))
 }
 
 fn weather_icon(code: u8, day: bool) -> L {
@@ -711,7 +747,7 @@ fn notice(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island
 
 /// "Copied" on the pill for a moment after a copy (never what was copied).
 /// The pill for a quick alert: a symbol, a bar when it has one, and the words or the percent.
-fn flash_pill(me: &Island, size: Size, look: Look, now: u64) -> Div {
+fn flash_pill(me: &Island, size: Size, look: Look, now: u64, window: &Window) -> Div {
     use crate::flash::{Flash, bar_fraction};
     let Some(f) = me.flash_now(now) else { return div() };
     let k = me.k;
@@ -727,6 +763,8 @@ fn flash_pill(me: &Island, size: Size, look: Look, now: u64) -> Div {
             format!("{}{}", if *plugged { t!("Charging") } else { t!("Unplugged") }, percent.map_or(String::new(), |p| format!("  {p}%"))),
         ),
     };
+    let available = size.w - 40. * k - fs * 1.25 - if bar_fraction(f).is_some() { 78. * k } else { 0. };
+    let width = text_width(window, &text, fs, true).min(available);
     h_flex()
         .size_full()
         .items_center()
@@ -737,7 +775,7 @@ fn flash_pill(me: &Island, size: Size, look: Look, now: u64) -> Div {
         .text_color(look.text)
         .child(Icon::new(icon).size(px(fs * 1.25)).text_color(look.effect))
         .when_some(bar_fraction(f), |d, x| d.child(thin_bar(70. * k, x, k, look)))
-        .child(text)
+        .child(marquee(window, &text, width, fs, true, look.text, now))
 }
 
 fn copied_pill(me: &Island, look: Look) -> Div {
