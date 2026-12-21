@@ -77,6 +77,9 @@ pub fn clip_text(s: &str) -> String {
         let cut_in_a_mark = ('\u{300}'..='\u{36F}').contains(&chars[TEXT_MAX]);
         chars.truncate(TEXT_MAX);
         if cut_in_a_mark {
+            while chars.last().is_some_and(|c| ('\u{300}'..='\u{36F}').contains(c)) {
+                chars.pop();
+            }
             chars.pop();
         }
     }
@@ -189,6 +192,8 @@ mod tests {
         // a mark that would be cut from its letter takes the letter with it
         let edge = format!("{}e\u{0301}x", "a".repeat(39));
         assert_eq!(clip_text(&edge), "a".repeat(39));
+        let double = format!("{}e\u{0323}\u{0302}", "a".repeat(38));
+        assert_eq!(clip_text(&double), "a".repeat(38));
     }
 
     #[test]
