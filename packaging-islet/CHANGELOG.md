@@ -2,6 +2,13 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.14.0 (20/12/2026), trên rustyfiles 1.3.0
+
+- **Báo nhanh** trên đảo thu gọn trong 1,5 giây khi chỉnh âm lượng, độ sáng, cắm hoặc rút sạc và kết nối thiết bị Bluetooth có báo pin. Thẻ đang mở và thông báo cần xử lý vẫn giữ nguyên.
+- **Phím âm lượng** tăng, giảm mỗi lần 2% hoặc tắt tiếng. Khi Islet nhận phím, ứng dụng khác không nhận được và bảng âm lượng Windows thường không hiện. Tắt Báo nhanh để trả phím. Khi đảo ẩn, không có thiết bị phát hoặc giữ Ctrl, Alt, Shift hay Win, Islet cũng nhường phím.
+- **Lăn chuột** trên đảo thu gọn để chỉnh âm lượng. Giữ Ctrl và lăn để chỉnh độ sáng màn hình có đảo, mỗi nấc 5% nếu màn hình hỗ trợ.
+- **Đảo lúc rảnh** cho bật, tắt và sắp xếp thời tiết, giờ, ngày, âm lịch Việt Nam, pin, đếm ngược và dòng chữ riêng tối đa 40 ký tự. Cài đặt cũ giữ nguyên cách hiển thị.
+
 ## Islet 0.13.10 (18/12/2026), trên rustyfiles 1.3.0
 
 - Nâng nền lên [rustyfiles 1.3.0](https://github.com/gelenmedya/rustyfiles/releases/tag/v1.3.0), gồm cả [1.2.1](https://github.com/gelenmedya/rustyfiles/releases/tag/v1.2.1) và [1.2.2](https://github.com/gelenmedya/rustyfiles/releases/tag/v1.2.2):

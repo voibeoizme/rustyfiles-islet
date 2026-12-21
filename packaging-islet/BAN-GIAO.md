@@ -1,11 +1,11 @@
 # Bàn giao: Rustyfiles + Islet & Islet Next
 
 Tài liệu này để bất kỳ ai (người hay công cụ AI khác như Cursor, Codex, Copilot...) mở repo là nắm được kiến trúc, quy trình build/phát hành và các cạm bẫy kỹ thuật để làm tiếp ngay.
-Cập nhật ngày **20/12/2026**. Mã nguồn đang ở **Islet 0.13.10 trên Rustyfiles 1.3.0, Windows x64**, đã đóng gói trên máy chủ dự án (`dist/islet-0.13.10-local`, 19/12/2026), chưa phát hành. Bản phát hành gần nhất là [0.13.9 trên Rustyfiles 1.2.0](https://github.com/voibeoizme/rustyfiles-islet/releases/tag/islet-v0.13.9). **Chỉ build khi chủ dự án yêu cầu rõ.**
+**Islet 0.14.0 trên Rustyfiles 1.3.0, Windows x64** đang ở nhánh `islet-0.14.0`, chưa phát hành. Bản phát hành gần nhất là [0.13.10](https://github.com/voibeoizme/rustyfiles-islet/releases/tag/islet-v0.13.10). Chỉ build khi chủ dự án yêu cầu rõ.
 
-> **Đang làm dở Islet 0.14.0** (nhánh `islet-0.14.0`): đọc [docs/superpowers/BAN-GIAO-PHIEN-0.14.0.md](../docs/superpowers/BAN-GIAO-PHIEN-0.14.0.md) trước.
+Đọc [bàn giao đầu phiên](../docs/superpowers/BAN-GIAO-PHIEN-0.14.0.md) để xem bối cảnh trước Task 5. Khi tiếp tục 0.14.0, giữ nhánh hiện tại và kiểm tra `git status` trước khi đồng bộ.
 
-## Bắt đầu phiên mới trên máy Windows
+## Bắt đầu phiên mới trên máy Windows khi làm trên main
 
 1. Mở thư mục repo trên PC (`C:\Users\phamk\Downloads\rustyfiles-islet`) rồi chạy `git pull --ff-only`. `main` phải ở commit của mục "Trạng thái" bên dưới hoặc mới hơn.
 2. Mở Claude Code trong thư mục đó. `CLAUDE.md` tự nạp `AGENTS.md` và file này; trả lời bằng tiếng Việt.
@@ -77,7 +77,9 @@ Repo `voibeoizme/rustyfiles-islet` (công khai trên GitHub, nhánh `main`) là 
 | Đường dẫn | Vai trò |
 | --- | --- |
 | `crates/rf-islet/` | **Lõi Islet dùng chung** cho cả Rustyfiles + Islet và Islet Next |
-| `rf-islet/src/lib.rs` | Hằng số `VERSION` (`"0.13.10"`), khai báo toàn bộ module chia sẻ |
+| `rf-islet/src/lib.rs` | Hằng số `VERSION` (`"0.14.0"`), khai báo toàn bộ module chia sẻ |
+| `rf-islet/src/flash.rs`, `rest.rs`, `lunar.rs` | Báo nhanh 1,5 giây, danh sách đảo lúc rảnh, đếm ngược và âm lịch UTC+7 |
+| `rf-win/src/volkeys.rs`, `sysstatus/brightness.rs` | Nhận phím âm lượng, xác định màn hình trong bằng QueryDisplayConfig và chỉnh sáng ở luồng riêng |
 | `rf-islet/src/host.rs` | Trait `Host` trừu tượng hoá host (`HostSettings`, `TraySpec`, `NearbyNews`, `DownloadsBridge`, mở Công cụ/Cài đặt, `--snip`, mở thư mục...) |
 | `rf-islet/src/glass.rs` | `IslandGlass`, `Tone`, `Machine` tự chủ gọi thẳng `rf_win::glass` & `rf_win::dock::layout` (không phụ thuộc `crates/rf-app/src/dock/`) |
 | `rf-islet/src/ui.rs` | `hwnd_of`, `raise`, `set_reveal_file`, `weather_code_label`, `theme::WindowPalette`, `prompt::ask_text` (kèm hộp thoại GPUI dựng sẵn) |
@@ -180,6 +182,8 @@ Script thực hiện tự động:
 ---
 
 ## 7. Các lưu ý kỹ thuật & cạm bẫy khi sửa tiếp
+
+**Từ 0.14.0** giữ quyết định nhận hoặc nhường phím đến hết lần nhả, kể cả khi có lặp phím hoặc đổi công tắc. Không tìm và giấu bảng Windows. Hook chỉ chuyển ba phím âm lượng sang luồng xử lý, phối hợp với `hyperwatch::HookUp`. Ứng dụng chạy quyền quản trị có thể vẫn làm bảng Windows hiện. Dùng `rest_list()` để đọc cả tệp cũ và mới. Hai khoá cũ `rest_weather` và `rest_date` chỉ dùng khi chưa có `rest_items`.
 
 1. **Mọi cửa sổ GPUI dùng `MicaBackdrop` trên Islet Next (`Tools`, `Settings`, `PairView`):**
    - `gpui_kit::open_window` bọc cửa sổ bằng `gpui_component::Root`, mà `Theme` mặc định vẽ nền **trắng đục `#FFFFFF`**. Phải gọi `config::apply_component_theme(cx)` đặt `Theme::background = transparent_black()` và đồng bộ Light/Dark/System; nếu không, cửa sổ sẽ bị trắng toát hoặc xám bệt.

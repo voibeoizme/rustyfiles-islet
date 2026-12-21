@@ -126,7 +126,7 @@ Theo dõi âm lượng hiện chỉ chạy khi bật nhạc; phải tách ra đ�
 ## Kiểm thử
 
 - Test tự động: giữ/nhả phím và các điều kiện trả phím; thời hạn và ưu tiên báo nhanh; chuyển cài đặt cũ; danh sách hỏng; đếm ngược quanh nửa đêm; âm lịch với các mốc đã biết, gồm Tết 06/02/2027, ngày 20/12/2026 = 12/11, và một năm nhuận.
-- Mốc đối chiếu âm lịch: Tết 29/01/2025, 17/02/2026, 26/01/2028 và 20/12/2026 = ngày 12 tháng 11 (các nguồn đều khớp). **Tết 2027 chưa chắc:** lịch có sẵn trong Node cho là 07/02, còn nhiều nguồn ghi 06/02. Người làm phải đối chiếu bảng công bố của Đài thiên văn Hồng Kông, ghi nguồn vào chú thích; thuật toán và bảng khác nhau thì theo bảng. Ngoài ra thử thêm một ngày thuộc tháng nhuận (tháng 6 nhuận năm 2025).
+- Mốc đối chiếu âm lịch: Tết 29/01/2025, 17/02/2026, 26/01/2028 và 20/12/2026 = ngày 12 tháng 11 (các nguồn đều khớp). **Tết 2027 là 06/02/2027** theo [bảng năm 2027 của Đài thiên văn Hồng Kông](https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/2027e.pdf). Ngoài ra thử thêm một ngày thuộc tháng nhuận (tháng 6 nhuận năm 2025).
 - Trên cửa sổ thật: hai màn hình của chủ dự án, đang phát nhạc, đảo thu gọn và đang mở, ứng dụng toàn màn hình, ứng dụng quyền quản trị, Sticky Notes vẫn bấm được khi báo nhanh đang hiện.
 - Máy chủ dự án không có pin nên cắm/rút sạc chỉ kiểm bằng test; ghi rõ là chưa thử thật.
 
