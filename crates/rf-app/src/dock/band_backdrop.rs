@@ -155,6 +155,14 @@ fn blur_island_tone_lock(use_glass: bool, weight: f32, dark: bool) -> Option<boo
     (use_glass && weight > 0.15).then_some(dark)
 }
 
+/// Panels inherit their island's tone. Follow the bar as it reaches each side, but
+/// never lock the middle glass when it is the bar's own brightness source.
+fn bar_tone_locks(inp: &MonInput, bar: [f32; 4], alpha: f32) -> [Option<bool>; 3] {
+    let (left, middle, right) = blur_under_weights(bar, alpha, inp.left_glass, inp.right_glass, inp.edge);
+    let adaptive_middle = inp.style == Style::MergeBar && inp.use_glass && inp.solid_theme.is_none();
+    [left, if adaptive_middle { 0. } else { middle }, right].map(|coverage| (coverage > 0.15).then_some(inp.dark))
+}
+
 /// When switching backdrop styles while the current backdrop is visible, queue the incoming style and retract the current one first
 /// so the outgoing backdrop plays its normal retract animation before the incoming one expands (issue 1065).
 fn resolve_style_change(current: Style, incoming: Style, active: bool, animations_on: bool) -> (Style, Option<Style>) {
@@ -508,6 +516,9 @@ pub(super) fn refresh(cx: &mut App) {
                     let shape = to_local_shape(bar_ltrb, win_rect);
                     let active_wipe = m.arming_since.is_none() && m.disarming.is_none() && m.progress > 0.001;
 
+                    if active_wipe {
+                        tone_locks = bar_tone_locks(&inp, bar_ltrb, 1.);
+                    }
                     let (pl, pm, pr) = pill_wipe_effects(
                         active_wipe,
                         bar_ltrb,
@@ -590,6 +601,7 @@ pub(super) fn refresh(cx: &mut App) {
                     let (bar_ltrb, radius_px) = morph_rect(start_rect, win_rect, inp.radius_px, 0.0, m.progress);
                     let shape = to_local_shape(bar_ltrb, win_rect);
                     let alpha = smooth_alpha(m.progress, 0.35);
+                    tone_locks = bar_tone_locks(&inp, bar_ltrb, alpha);
                     specs.push(Spec {
                         mon: m.mon.0,
                         rect: win_rect,
@@ -869,6 +881,37 @@ mod tests {
         assert_eq!(smooth_alpha(1.0, 0.35), 1.0);
         let mid = smooth_alpha(0.175, 0.35);
         assert!((mid - 0.5).abs() < 0.01, "smoothstep midpoint: {mid}");
+    }
+
+    #[test]
+    fn start_and_tray_follow_the_merged_bar_without_freezing_its_source() {
+        let mut inp = sample_input(Style::MergeBar, true, false);
+        inp.left_glass = Some(Rect::new(10, 1388, 210, 1436));
+        inp.right_glass = Some(Rect::new(2200, 1388, 2550, 1436));
+        let whole = [0., 1380., 2560., 1440.];
+        let separate = [900., 1388., 1660., 1436.];
+        assert_eq!(super::bar_tone_locks(&inp, separate, 1.), [None; 3]);
+        assert_eq!(super::bar_tone_locks(&inp, [0., 1380., 2000., 1440.], 1.), [Some(true), None, None]);
+        assert_eq!(super::bar_tone_locks(&inp, whole, 1.), [Some(true), None, Some(true)]);
+        inp.dark = false;
+        assert_eq!(super::bar_tone_locks(&inp, whole, 1.), [Some(false), None, Some(false)]);
+        assert_eq!(super::bar_tone_locks(&inp, separate, 1.), [None; 3]);
+        inp.solid_theme = Some((0, 0));
+        assert_eq!(super::bar_tone_locks(&inp, whole, 1.), [Some(false); 3]);
+    }
+
+    #[test]
+    fn solid_and_vertical_bars_release_both_ends_when_they_retract() {
+        let mut inp = sample_input(Style::Solid, true, false);
+        inp.use_glass = false;
+        inp.left_glass = Some(Rect::new(0, 10, 60, 210));
+        inp.right_glass = Some(Rect::new(0, 900, 60, 1070));
+        for edge in [DockEdge::Left, DockEdge::Right] {
+            inp.edge = edge;
+            let whole = [0., 0., 60., 1080.];
+            assert_eq!(super::bar_tone_locks(&inp, whole, 1.), [Some(true); 3]);
+            assert_eq!(super::bar_tone_locks(&inp, whole, 0.), [None; 3]);
+        }
     }
 
     #[test]

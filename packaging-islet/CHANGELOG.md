@@ -4,6 +4,7 @@ Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfil
 
 ## Chưa đóng gói
 
+- Khi Dock gộp thành một thanh, Start, lịch, âm lượng, Wi-Fi và khay hệ thống dùng cùng tông sáng hoặc tối với thanh trên từng màn hình. Khi tách ra, mỗi cụm lại tự chọn tông theo nền nếu đã bật tự động điều chỉnh.
 - Trên đảo nhạc, tên nghệ sĩ dùng hết khoảng trống sau tên bài hát. Chỉ rút gọn khi không đủ chỗ trước cột sóng nhạc.
 
 ## Islet 0.14.2 (22/12/2026), trên rustyfiles 1.3.2

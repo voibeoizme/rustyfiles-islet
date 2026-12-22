@@ -71,7 +71,7 @@ pub struct IslandGlass {
     merged: bool,
     /// Active per-corner radii, per-edge rim fade, and progressive wipe clip rectangle (`band_backdrop.rs`).
     effects: GlassEffects,
-    /// Tone override while a capture-excluded frosted backdrop (`Style::Blur`) covers this island (`Some(dark)` locks to the
+    /// Tone override while the backdrop bar covers this island (`Some(dark)` locks to the
     /// bar's theme; `None` restores adaptive `backdrop_luma` polling, issue 1065).
     backdrop_dark: Option<bool>,
 }
@@ -169,7 +169,7 @@ impl IslandGlass {
         }
     }
 
-    /// Locks the island's tone and glass tint to `Some(dark)` while `Style::Blur` covers it, or clears (`None`) and
+    /// Locks the island's tone and glass tint to `Some(dark)` while the bar covers it, or clears (`None`) and
     /// immediately re-evaluates adaptive tone smoothly. Returns `true` when the target tone changed.
     pub fn set_backdrop_dark(&mut self, dark: Option<bool>, now_ms: u64) -> bool {
         if dark == self.backdrop_dark {

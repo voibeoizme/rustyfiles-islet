@@ -3,7 +3,9 @@
 Tài liệu này để bất kỳ ai (người hay công cụ AI khác như Cursor, Codex, Copilot...) mở repo là nắm được kiến trúc, quy trình build/phát hành và các cạm bẫy kỹ thuật để làm tiếp ngay.
 **Islet 0.14.2 trên Rustyfiles 1.3.2, Windows x64** đang ở nhánh `main`, chưa phát hành. Bản phát hành gần nhất là [0.14.1](https://github.com/voibeoizme/rustyfiles-islet/releases/tag/islet-v0.14.1). Chỉ build khi chủ dự án yêu cầu rõ.
 
-Bốn gói cục bộ 0.14.2 trong `dist/islet-0.14.2-local` được build từ `bac04842`. Bản sửa chiều rộng tên nghệ sĩ sau commit đó chỉ có trong mã nguồn, chưa có trong bốn gói.
+Bốn gói cục bộ 0.14.2 trong `dist/islet-0.14.2-local` được build từ `bac04842`. Các bản sửa chiều rộng tên nghệ sĩ và đồng bộ tông Dock sau commit đó chỉ có trong mã nguồn, chưa có trong bốn gói.
+
+Ở `dock/band_backdrop.rs`, `bar_tone_locks` dùng tông thanh của từng màn hình cho các cụm khi thanh phủ lên chúng. Với MergeBar tự thích ứng, giữ cụm giữa tự đo nền vì đó là nguồn màu của thanh. Khi tông cụm giữa đổi, `dock/host.rs` cập nhật thanh ngay trong lần kiểm tra đó. Khi thử giao diện, dùng hình nền có hai góc sáng và giữa tối, mở Start và lịch, rồi chuyển qua lại giữa một thanh và các cụm tách.
 
 Ở 0.14.2, giữ logic thu nhỏ trong `dock/thin.rs` riêng cho cạnh dưới. Khi bật thu nhỏ, cụm giữa co bằng hai bên lúc phóng to cửa sổ. Chế độ một thanh luôn giữ chiều cao nhỏ kể cả khi rê chuột hoặc mở menu. Dock dọc giữ nguyên chiều rộng của 0.14.1.
 

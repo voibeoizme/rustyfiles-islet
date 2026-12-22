@@ -3175,8 +3175,16 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                 let Some(host) = cx.try_global::<Host>() else { return false };
                 let now = backdrop::now_ms();
                 let mut changed = false;
+                let mut middle_changed = false;
                 for p in host.docks.iter().flat_map(|d| &d.placed) {
-                    changed |= p.glass.borrow_mut().poll_tone(now);
+                    if p.glass.borrow_mut().poll_tone(now) {
+                        changed = true;
+                        middle_changed |= p.kind == Kind::Middle;
+                    }
+                }
+                // A panel opened before the next backdrop watchdog tick must see the new tone too.
+                if middle_changed && host.prefs.maximized_backdrop == crate::settings::DockMaximizedBackdrop::MergeBar {
+                    super::band_backdrop::refresh(cx);
                 }
                 if changed {
                     crate::shell::cover::refresh_dock_windows(cx);
