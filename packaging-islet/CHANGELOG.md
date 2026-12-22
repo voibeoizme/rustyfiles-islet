@@ -2,6 +2,10 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Chưa đóng gói
+
+- Trên đảo nhạc, tên nghệ sĩ dùng hết khoảng trống sau tên bài hát. Chỉ rút gọn khi không đủ chỗ trước cột sóng nhạc.
+
 ## Islet 0.14.2 (22/12/2026), trên rustyfiles 1.3.2
 
 - Sửa lỗi Dock dưới luôn to từ 0.14.1. Khi bật thu nhỏ, cụm giữa co bằng hai bên khi phóng to ứng dụng và trở lại cỡ lớn khi khôi phục cửa sổ. Với “Luôn luôn một thanh”, Dock giữ cỡ nhỏ cả khi rê chuột hoặc mở menu. Dock trái và phải giữ nguyên.

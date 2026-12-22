@@ -2041,6 +2041,39 @@ fn chip(id: (&'static str, usize), text: String, look: Look, k: f32, cx: &mut Co
         .child(text)
 }
 
+// Reserve some room for the artist when a long title scrolls. A short title leaves
+// the entire remaining row to the artist, including the space before the equalizer.
+fn music_text_rooms(row: f32, title: f32, artist: f32, gap: f32) -> (f32, f32) {
+    if artist <= 0. {
+        return (row, 0.);
+    }
+    let available = (row - gap).max(0.);
+    let reserve = (artist + 1.).min(row * 0.25).min(available);
+    let title_room = (title + 1.).min(available - reserve);
+    (title_room, available - title_room)
+}
+
+#[cfg(test)]
+mod music_layout_tests {
+    use super::music_text_rooms;
+
+    #[test]
+    fn short_titles_leave_the_remaining_row_to_the_artist() {
+        for k in [0.8, 1., 1.15] {
+            let (title, artist) = music_text_rooms(214. * k, 52. * k, 110. * k, 6. * k);
+            assert!(title >= 52. * k && artist >= 110. * k);
+            assert!((title + artist + 6. * k - 214. * k).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn a_long_title_scrolls_without_crowding_out_the_artist() {
+        assert_eq!(music_text_rooms(200., 300., 90., 6.), (144., 50.));
+        assert_eq!(music_text_rooms(200., 300., 20., 6.), (173., 21.));
+        assert_eq!(music_text_rooms(200., 300., 0., 6.), (200., 0.));
+    }
+}
+
 fn music_pill(me: &Island, size: Size, look: Look, now: u64, window: &mut Window) -> Div {
     let k = me.k;
     let (title, artist, playing) = me.snap.session.as_ref().map_or((String::new(), String::new(), false), |m| (m.title.clone(), m.artist.trim().to_string(), m.playing));
@@ -2051,20 +2084,17 @@ fn music_pill(me: &Island, size: Size, look: Look, now: u64, window: &mut Window
     let fs = 12. * k;
     let bars_w = 4. * 3. * k + 3. * 2. * k;
     let text_w = (size.w - 2. * pad - art - bars_w - 2. * gap - 4. * k).max(10.);
-    // the title, then the artist in the dim colour: the artist gets what the title leaves (at most two fifths), the title scrolls if it
-    // still doesn't fit
     let since = now.saturating_sub(me.track_since);
     let title_w = text_width(window, &title, fs, true);
     let artist_w = if artist.is_empty() { 0. } else { text_width(window, &artist, fs, false) };
     let between = 6. * k;
-    let room_artist = if artist.is_empty() { 0. } else { artist_w.min(text_w * 0.4).min((text_w - title_w - between).max(text_w * 0.25)) };
-    let room_title = (text_w - if room_artist > 0. { room_artist + between } else { 0. }).max(10.);
+    let (room_title, room_artist) = music_text_rooms(text_w, title_w, artist_w, between);
     let text = h_flex()
         .w(px(text_w))
         .gap(px(between))
         .items_center()
         .overflow_hidden()
-        .child(marquee(window, &title, if room_artist > 0. { room_title.min(title_w + 1.) } else { room_title }, fs, true, look.text, since))
+        .child(marquee(window, &title, room_title, fs, true, look.text, since))
         .when(room_artist > 0., |d| {
             d.child(div().w(px(room_artist)).flex_shrink_0().text_size(px(fs)).line_height(px(fs * MARQUEE_LINE)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(artist.clone()))
         });

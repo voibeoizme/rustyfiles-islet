@@ -3,6 +3,8 @@
 Tài liệu này để bất kỳ ai (người hay công cụ AI khác như Cursor, Codex, Copilot...) mở repo là nắm được kiến trúc, quy trình build/phát hành và các cạm bẫy kỹ thuật để làm tiếp ngay.
 **Islet 0.14.2 trên Rustyfiles 1.3.2, Windows x64** đang ở nhánh `main`, chưa phát hành. Bản phát hành gần nhất là [0.14.1](https://github.com/voibeoizme/rustyfiles-islet/releases/tag/islet-v0.14.1). Chỉ build khi chủ dự án yêu cầu rõ.
 
+Bốn gói cục bộ 0.14.2 trong `dist/islet-0.14.2-local` được build từ `bac04842`. Bản sửa chiều rộng tên nghệ sĩ sau commit đó chỉ có trong mã nguồn, chưa có trong bốn gói.
+
 Ở 0.14.2, giữ logic thu nhỏ trong `dock/thin.rs` riêng cho cạnh dưới. Khi bật thu nhỏ, cụm giữa co bằng hai bên lúc phóng to cửa sổ. Chế độ một thanh luôn giữ chiều cao nhỏ kể cả khi rê chuột hoặc mở menu. Dock dọc giữ nguyên chiều rộng của 0.14.1.
 
 Khi hợp nhất `v1.3.2` (`2916fe12`), giữ `thin_wanted` trong Dock, `Slot::ShellSnip` cho phím dự phòng Win+Shift+S và xử lý riêng `--snip-out` cho Islet. Phần đăng ký PDF ở `default_fm.rs` dùng các hằng và hàm của `default_fm_undo.rs`. Rustyfiles đọc thêm phông chữ và tỉ lệ chữ, Islet Next vẫn dùng bảng màu chung. Giữ `rf-startup` cùng các crate của fork trong workspace.
