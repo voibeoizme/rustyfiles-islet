@@ -5,6 +5,13 @@ Tài liệu này để bất kỳ ai (người hay công cụ AI khác như Curs
 
 **Cập nhật bàn giao sau mỗi thay đổi.** Trước khi kết thúc công việc, cập nhật chính file này bằng tiếng Việt. Ghi phần đã sửa, đường dẫn hoặc lệnh liên quan, kiểm tra đã chạy và phần còn chờ. Sau khi build hoặc phát hành, ghi commit nguồn, nơi lưu gói và trạng thái phát hành. Sửa thông tin cũ nếu đã thay đổi. Giữ phần hiện trạng ở đầu file, chi tiết lịch sử ở `CHANGELOG.md`.
 
+**Thay đổi sau bản Fast (23/12/2026), chưa đóng gói hay phát hành.** RustyFiles giữ bộ chọn giao diện chính. Dock và Islet có bộ chọn riêng, mỗi nơi có thể chọn Theo RustyFiles. Islet Next độc lập dùng Theo ứng dụng để theo cửa sổ Islet Next. Đồng bộ trên đảo áp dụng tông sáng, tối hoặc đen OLED, không nhập toàn bộ màu và phông chữ của theme ngoài.
+
+- `rf-islet/src/settings.rs` định nghĩa `SurfaceTheme`. `dock_theme` và `islet.theme` vắng mặt thì đọc các cờ cũ `dock_adaptive_tone`, `dock_bar_app_theme` và `islet.light`. Cấu hình đã chọn rõ có ưu tiên cao hơn. Chỉ phân giải giá trị đồng bộ trong bản chạy, giữ lựa chọn gốc khi ghi file.
+- Xem `rf-app/src/dock_page.rs`, `dock/{control,host,look}.rs`, `islet/{page,control,host}.rs`, `rf-islet/src/{glass,island}.rs` và `islet-next/src/{config,settings_win}.rs`. Tự động dùng độ sáng sau kính khi có dữ liệu. Hệ thống dùng tông Windows của thanh hệ thống cho Dock và của ứng dụng cho đảo. Đen OLED dùng nền đặc.
+- Đã chạy `cargo test --locked -j 1 -p rf-app -p rf-win -p rf-islet -p islet-next --lib --bins --tests --no-fail-fast` trên mã cuối. Bốn bộ chính có 5.061 kiểm thử qua, 76 bỏ qua, không lỗi. Nhật ký `target/themes-final.log`. `git diff --check` sạch.
+- Chưa thử cửa sổ thật. Khi thử, đổi màu RustyFiles trong lúc chỉ Dock hoặc chỉ đảo đồng bộ, kiểm tra Start, lịch, bong bóng, chế độ tách, rồi khởi động lại. Gói Fast phía dưới chưa có bộ chọn mới.
+
 **Build Fast gần nhất (22/12/2026).** Commit `20012886`, phiên bản 0.14.2, có cả sửa chiều rộng tên nghệ sĩ và đồng bộ tông sáng/tối giữa Dock với các bảng mở ra. Bốn gói thử trong `dist/fast` gồm ZIP và Setup.exe của Rustyfiles + Islet và Islet Next. Chưa phát hành. Bốn gói Release cũ ở `dist/islet-0.14.2-local` từ `bac04842` cùng số phiên bản nhưng thiếu hai thay đổi này.
 
 - Chạy `packaging-islet/build.ps1 -NoPull -SkipTests` với 3 tác vụ Cargo, bật incremental, dùng MSVC x64 và Velopack. Đã có 1.421 kiểm thử Dock và 2 kiểm thử chia chỗ tên nghệ sĩ qua riêng trước đó. Lần đầu tạo `target/fast` (6,21 GiB) mất 28 phút 28 giây biên dịch, tổng 29 phút 04 giây cả đóng gói. Lặp lại riêng lệnh Cargo khi mã không đổi mất 20,87 giây. Chưa đo khi sửa mã.

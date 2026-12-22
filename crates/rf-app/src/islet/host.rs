@@ -25,7 +25,7 @@ pub(crate) struct RustyfilesHost {
 
 fn snapshot(s: &Settings) -> HostSettings {
     HostSettings {
-        islet: s.islet.clone(),
+        islet: s.islet.for_host(s.theme.surface()),
         weather_city: s.dock_weather_city.clone(),
         weather_location: s.dock_weather_location,
         plain_glass: s.dock_opaque || s.dock_performance,

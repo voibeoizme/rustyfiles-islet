@@ -76,7 +76,7 @@ pub struct IslandGlass {
     backdrop_dark: Option<bool>,
 }
 
-/// Settings › Dock: the glass's tone follows what is behind it (`Settings::dock_adaptive_tone`, on by default). Set by the host when
+/// Settings › Dock: the glass's tone follows what is behind it (`SurfaceTheme::Auto`, on by default). Set by the host when
 /// the dock starts and whenever its settings change.
 static ADAPTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 

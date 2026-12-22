@@ -3335,6 +3335,18 @@ mod split_tests {
 
 impl Render for Island {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.s.surface_theme() == crate::settings::SurfaceTheme::System {
+            let dark = matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
+            if self.s.light == dark {
+                self.s.light = !dark;
+                let now = backdrop::now_ms();
+                self.glass.borrow_mut().sync(dark, self.dev, now);
+                for bubble in &self.bubbles {
+                    bubble.glass.borrow_mut().sync(dark, self.dev, now);
+                    bubble.view.update(cx, |_, cx| cx.notify());
+                }
+            }
+        }
         let now = backdrop::now_ms();
         // the clock card's wheels turn onto their values, frame by frame at the screen's rate
         if self.ease_wheels(now) {
@@ -3379,7 +3391,7 @@ impl Render for Island {
         let f = shape::swollen(f, amount, self.k);
         let neutral = self.black_desktop.is_some() && self.black_desktop == self.desktop_probe_area(now);
         let (pal, fallback, tone_moving) = if neutral {
-            (backdrop::Palette::of(true), true, false)
+            (backdrop::Palette::of(!self.s.light), true, false)
         } else {
             let g = self.glass.borrow();
             (g.palette(now), g.fallback() || g.plain(), !g.tone_settled(now))
@@ -3652,7 +3664,10 @@ fn monitor_for(screen: IsletScreen, kept: Option<&str>) -> Option<MonitorInfo> {
 /// up to date until it is told to stop or its switch goes off.
 pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     let initial = host.initial_settings(cx);
-    let s = initial.islet.clone();
+    let mut s = initial.islet.clone();
+    if s.surface_theme() == crate::settings::SurfaceTheme::System {
+        s.light = !matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
+    }
     if !s.enabled {
         // started by hand with the switch off: nothing to show
         log::info!("islet: the switch is off; ending");
@@ -3665,10 +3680,8 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
     {
         Box::leak(Box::new(here));
     }
-    // the island's tone is its own setting (Islet: dark unless "light" is on), not the brightness behind it
-    backdrop::set_adaptive(false);
-    // the Dock's "Solid background" (Settings › Dock) is the island's too: no glass, an opaque fill (before the glass is made)
-    backdrop::set_plain(initial.plain_glass);
+    // Choose the material before constructing the island and its bubbles.
+    backdrop::set_theme(s.surface_theme(), initial.plain_glass);
     let Some(mon) = monitor_for(s.screen, None) else {
         log::error!("islet: no monitor to stand on");
         cx.quit();
@@ -4034,8 +4047,11 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
                         }
                         let off = cx.update(|cx| {
                             host.after_reload(&fresh, cx);
-                            backdrop::set_plain(fresh.plain_glass);
-                            let islet = fresh.islet;
+                            backdrop::set_theme(fresh.islet.surface_theme(), fresh.plain_glass);
+                            let mut islet = fresh.islet;
+                            if islet.surface_theme() == crate::settings::SurfaceTheme::System {
+                                islet.light = !matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
+                            }
                             let (city, location) = (fresh.weather_city, fresh.weather_location);
                             if !islet.enabled {
                                 return true;

@@ -161,7 +161,12 @@ impl StandaloneSettings {
 
     pub fn to_host_settings(&self) -> HostSettings {
         HostSettings {
-            islet: self.islet.clone(),
+            islet: self.islet.for_host(match self.theme {
+                ThemeMode::System => rf_islet::settings::SurfaceTheme::System,
+                ThemeMode::Light => rf_islet::settings::SurfaceTheme::Light,
+                ThemeMode::Dark => rf_islet::settings::SurfaceTheme::Dark,
+                ThemeMode::Black => rf_islet::settings::SurfaceTheme::Black,
+            }),
             weather_city: self.weather_city.clone(),
             weather_location: self.weather_location,
             plain_glass: self.plain_glass,
@@ -177,7 +182,7 @@ impl StandaloneSettings {
         let colors = rf_islet::theme_file::parse_colors(&self.theme_file).unwrap_or_default();
         *COLORS.write().unwrap_or_else(|e| e.into_inner()) = colors;
         *MATERIAL.write().unwrap_or_else(|e| e.into_inner()) = self.window_material();
-        rf_islet::glass::set_plain(self.plain_glass);
+        rf_islet::glass::set_theme(self.to_host_settings().islet.surface_theme(), self.plain_glass);
         rf_islet::i18n::set_lang(self.lang.to_islet());
     }
 }

@@ -196,6 +196,7 @@ pub struct Keys {
     pub backdrop_always: bool,
     /// The app's theme, theme folder, accent and material, only while the One bar follows the app's theme: the bar and the dock's
     /// panels take their colours from them, and a dock that does not follow it need not read the file again for a theme change.
+    pub dock_theme: crate::settings::SurfaceTheme,
     pub app_theme: Option<(crate::settings::ThemePref, String, String, crate::settings::BackdropPref)>,
     /// The Start panel's "Önerilenler" section: read from the settings when the panel opens.
     pub start_recommended: bool,
@@ -281,6 +282,7 @@ impl Keys {
             window_titles: s.dock_window_titles,
             maximized_backdrop: s.dock_maximized_backdrop,
             backdrop_always: s.dock_backdrop_always,
+            dock_theme: s.dock_surface(),
             app_theme: crate::dock::host::follows_app_theme(s).then(|| (s.theme, s.theme_folder.clone(), s.accent_color.clone(), s.backdrop)),
             start_recommended: s.dock_start_recommended,
             power_skip_confirmation: s.dock_power_skip_confirmation,
@@ -612,6 +614,24 @@ mod tests {
         assert!(!shell_session(false, true, false), "another shell and no guard of ours: the Dock switch works as before");
     }
 
+    #[test]
+    fn dock_theme_changes_reload_only_the_dock_that_follows_the_app() {
+        use crate::settings::{SurfaceTheme, ThemePref};
+        let mut s = Settings::default();
+        assert_eq!(s.dock_surface(), SurfaceTheme::Auto);
+        s.dock_adaptive_tone = false;
+        assert_eq!(s.dock_surface(), SurfaceTheme::System);
+        s.dock_theme = Some(SurfaceTheme::Light);
+        let light = Keys::of(&s);
+        s.theme = ThemePref::Black;
+        assert!(light == Keys::of(&s));
+        s.dock_theme = Some(SurfaceTheme::App);
+        let synced = Keys::of(&s);
+        assert!(light != synced);
+        s.theme = ThemePref::Light;
+        assert!(synced != Keys::of(&s));
+    }
+
     /// Issue 2717: what the dock's menu set reaches the main app's settings whole, and nothing else of them changes.
     #[test]
     fn the_menus_settings_travel_to_the_main_app() {
@@ -669,7 +689,7 @@ mod tests {
     }
 
     fn keys(reserve: bool, city: &str) -> Keys {
-        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, volume_mixer: false, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, tray_all_icons: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, left_centre: None, seasonal: false, hover_previews: true, hyperisland: false, clip_panel: false, quick_alerts: true, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, window_titles: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, app_theme: None, start_recommended: true, power_skip_confirmation: false, start_app_overview: false, start_grow: true, start_size: 100, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new(), false, false), shell: [false; 6], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, cursor_blur: (false, rf_win::cursor_blur::Params::default().opacity, rf_win::cursor_blur::Params::default().length, rf_win::cursor_blur::Params::default().min_speed, rf_win::cursor_blur::Params::default().hide, false), icon_shadow: false, keep_thin_on_hover: false, window_title_size: crate::settings::DOCK_WINDOW_TITLE_SIZE, clock_hide_date: false, text_color: String::new(), pins_main_only: false }
+        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, volume_mixer: false, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, tray_all_icons: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, left_centre: None, seasonal: false, hover_previews: true, hyperisland: false, clip_panel: false, quick_alerts: true, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, window_titles: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, dock_theme: crate::settings::SurfaceTheme::Auto, app_theme: None, start_recommended: true, power_skip_confirmation: false, start_app_overview: false, start_grow: true, start_size: 100, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new(), false, false), shell: [false; 6], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, cursor_blur: (false, rf_win::cursor_blur::Params::default().opacity, rf_win::cursor_blur::Params::default().length, rf_win::cursor_blur::Params::default().min_speed, rf_win::cursor_blur::Params::default().hide, false), icon_shadow: false, keep_thin_on_hover: false, window_title_size: crate::settings::DOCK_WINDOW_TITLE_SIZE, clock_hide_date: false, text_color: String::new(), pins_main_only: false }
     }
 
     #[test]

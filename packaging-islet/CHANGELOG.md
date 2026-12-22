@@ -2,6 +2,10 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Sau bản thử Fast 0.14.2, chưa đóng gói
+
+- Chọn giao diện riêng cho Dock và Islet hoặc đặt từng phần theo RustyFiles. Có thể chọn tự động theo nền, theo Windows, sáng, tối hoặc đen OLED. Islet Next có thể theo giao diện riêng của ứng dụng. Giữ lựa chọn sáng tối cũ khi nâng cấp.
+
 ## Bản thử Fast 0.14.2 (22/12/2026), chưa phát hành
 
 - Khi Dock gộp thành một thanh, Start, lịch, âm lượng, Wi-Fi và khay hệ thống dùng cùng tông sáng hoặc tối với thanh trên từng màn hình. Khi tách ra, mỗi cụm lại tự chọn tông theo nền nếu đã bật tự động điều chỉnh.

@@ -205,10 +205,11 @@ pub fn sync_process(s: &Settings) {
 }
 
 /// The glass's look sliders, last told.
-static LOOK: Mutex<[u8; 4]> = Mutex::new([0; 4]);
+static LOOK: Mutex<[u8; 6]> = Mutex::new([0; 6]);
 
-fn look_of(s: &Settings) -> [u8; 4] {
-    [s.hg_frost, s.hg_tint, s.hg_refraction, s.hg_saturation]
+fn look_of(s: &Settings) -> [u8; 6] {
+    let theme = s.islet.surface_theme().resolve(s.theme.surface());
+    [s.hg_frost, s.hg_tint, s.hg_refraction, s.hg_saturation, theme as u8, (s.dock_opaque || s.dock_performance) as u8]
 }
 
 fn tell_to_stop() -> bool {

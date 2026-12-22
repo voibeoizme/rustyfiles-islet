@@ -23,7 +23,18 @@ pub enum ThemePref {
     Black,
 }
 
+pub(crate) use rf_islet::settings::SurfaceTheme;
+
 impl ThemePref {
+    pub fn surface(self) -> SurfaceTheme {
+        match self {
+            Self::System => SurfaceTheme::System,
+            Self::Light => SurfaceTheme::Light,
+            Self::Dark => SurfaceTheme::Dark,
+            Self::Black => SurfaceTheme::Black,
+        }
+    }
+
     /// The value as settings.toml stores it, which is also what an add-on is given in `--theme`.
     pub fn code(self) -> &'static str {
         match self {
@@ -1976,6 +1987,7 @@ pub struct Settings {
     /// The glass's tone follows what is behind it (on): light glass with dark text over a bright page. Off: the theme alone decides,
     /// glass or not (issue 388: "the dark theme randomly resets to light" over a bright window).
     pub dock_adaptive_tone: bool,
+    pub dock_theme: Option<SurfaceTheme>,
     /// A soft shadow under the dock's and the tray's icons while the glass is light, so a white or light grey icon still shows (off;
     /// `rf_win::dock::icon_shadow`).
     pub dock_icon_shadow: bool,
@@ -2644,6 +2656,7 @@ impl Default for Settings {
             dock_opaque: false,
             dock_opacity: None,
             dock_adaptive_tone: true,
+            dock_theme: None,
             dock_icon_shadow: false,
             dock_performance: false,
             dock_show_desktop: false,
@@ -2879,6 +2892,18 @@ pub fn text_rem() -> f32 {
 }
 
 impl Settings {
+    pub fn dock_surface(&self) -> SurfaceTheme {
+        self.dock_theme.unwrap_or_else(|| {
+            if self.dock_bar_app_theme && self.dock_backdrop_always && self.dock_maximized_backdrop.is_on() {
+                SurfaceTheme::App
+            } else if self.dock_adaptive_tone {
+                SurfaceTheme::Auto
+            } else {
+                SurfaceTheme::System
+            }
+        })
+    }
+
     /// Turning off the island hands alerts back to the Dock. A user can
     /// still turn off the Dock's alerts separately after that.
     pub(crate) fn set_islet_enabled(&mut self, on: bool) {

@@ -75,7 +75,7 @@ pub fn lang() -> Lang {
     }
 }
 
-fn use_vi() -> bool {
+pub fn use_vi() -> bool {
     match lang() {
         Lang::Vi => true,
         Lang::En => false,

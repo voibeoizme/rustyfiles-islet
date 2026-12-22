@@ -30,6 +30,15 @@ pub fn set_plain(on: bool) {
     PLAIN.store(on, Ordering::Relaxed);
 }
 
+static OLED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_theme(theme: crate::settings::SurfaceTheme, plain: bool) {
+    use crate::settings::SurfaceTheme;
+    OLED.store(theme == SurfaceTheme::Black, Ordering::Relaxed);
+    set_adaptive(theme == SurfaceTheme::Auto);
+    set_plain(plain || theme == SurfaceTheme::Black);
+}
+
 static ADAPTIVE: AtomicBool = AtomicBool::new(true);
 
 pub fn set_adaptive(on: bool) {
@@ -119,6 +128,9 @@ impl Palette {
 }
 
 pub fn fallback_fill(dark: bool) -> Tint {
+    if OLED.load(Ordering::Relaxed) {
+        return Tint::new(0, 1.0);
+    }
     let solid = !glass_available() || plain();
     if dark { Tint::new(0x1C1C1E, if solid { 1.0 } else { 0.72 }) } else { Tint::new(0xF5F5F7, if solid { 1.0 } else { 0.78 }) }
 }

@@ -103,6 +103,11 @@ fn capture_key(id: &'static str, p: &Palette, s: &Settings, recording: bool) -> 
     })
 }
 
+fn theme_choice(id: &'static str, p: &Palette, s: &Settings) -> AnyElement {
+    let choices = crate::settings::SurfaceTheme::choices(crate::i18n::active().code() == "vi", false);
+    dropdown(id, p, s.islet.surface_theme(), choices, |s, v| s.islet.theme = Some(v))
+}
+
 fn idle_layout_choice(id: &'static str, p: &Palette, s: &Settings) -> AnyElement {
     dropdown(id, p, s.islet.idle_layout, IdleLayout::choices(), |s, v| s.islet.idle_layout = v)
 }
@@ -214,7 +219,10 @@ pub(crate) fn entries() -> Vec<Entry> {
         e("islet-scale", Island, L::Maximize2, t!("Island size"), t!("80-115% in 5% steps. Double-click the slider to reset to 85%."), Choice(scale_choice)),
         e("islet-screen", Island, L::Monitor, t!("Screen"), t!("Which monitor the island stands on."), Choice(screen_choice)),
         e("islet-speed", Island, L::Zap, t!("Animation speed"), t!("How fast the island grows and shrinks."), Choice(speed_choice)),
-        e("islet-light", Island, L::Sun, t!("Light island"), t!("A light island instead of the dark one."), Switch(|s| s.islet.light, |s, v| s.islet.light = v)),
+        e("islet-theme", Island, L::Palette,
+            if crate::i18n::active().code() == "vi" { "Giao diện đảo" } else { t!("Ada teması") },
+            if crate::i18n::active().code() == "vi" { "Chế độ tự động đổi sáng tối theo nền." } else { t!("Otomatik mod arka plana uyum sağlar.") },
+            Choice(theme_choice)),
         e(
             "islet-yield",
             Island,

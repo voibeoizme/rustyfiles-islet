@@ -606,9 +606,11 @@ impl SettingsWin {
                 card(
                     p,
                     L::Sun,
-                    t!("Light island"),
-                    Some(t!("A light island instead of the dark one.").into()),
-                    switch_control("islet-light", p, s.islet.light, |s, v| s.islet.light = v),
+                    if rf_islet::i18n::use_vi() { "Giao diện đảo" } else { "Island theme" },
+                    None,
+                    segmented_control("islet-theme", p, s.islet.surface_theme(),
+                        rf_islet::settings::SurfaceTheme::choices(rf_islet::i18n::use_vi(), true),
+                        |s, v| s.islet.theme = Some(v)),
                 ),
                 card(
                     p,

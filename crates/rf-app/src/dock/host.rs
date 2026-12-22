@@ -128,7 +128,7 @@ pub struct Prefs {
     pub window_titles: bool,
     /// Optional island opacity override (`0..=100`, `None` = shipped defaults).
     pub opacity: Option<u8>,
-    /// The One bar follows the app's theme ([`follows_app_theme`]): the bar, its islands and the dock's panels take its palette.
+    /// Use the app palette renderer for synced colours and the independent OLED palette.
     pub app_theme: bool,
     /// ... and that theme has no glass (OLED black, the Solid material, or the Solid backdrop): the islands are a solid fill too.
     pub theme_solid: bool,
@@ -142,15 +142,34 @@ pub struct Prefs {
     pub text_color: Option<u32>,
 }
 
-/// Settings > Dock > "One bar follows the app's theme", which only counts in the One bar style (`dock_backdrop_always` with a
-/// backdrop chosen, as `thin.rs` reads it).
+/// Explicit sync works in both layouts. Only legacy settings depend on One bar.
 pub fn follows_app_theme(s: &Settings) -> bool {
-    s.dock_bar_app_theme && s.dock_backdrop_always && s.dock_maximized_backdrop.is_on()
+    s.dock_surface() == crate::settings::SurfaceTheme::App
+}
+
+fn configure_theme(s: &Settings) {
+    use crate::settings::SurfaceTheme;
+    super::look::set_oled(s.dock_surface() == SurfaceTheme::Black);
+    super::backdrop::set_adaptive(s.dock_surface() == SurfaceTheme::Auto);
+}
+
+fn dock_env(scale: f32, size: f32, cx: &App) -> Env {
+    let s = cx.global::<Settings>();
+    use crate::settings::SurfaceTheme;
+    let mut env = Env::read_sized(scale, size);
+    let theme = s.dock_surface().resolve(s.theme.surface());
+    env.dark = if follows_app_theme(s) && theme == SurfaceTheme::System {
+        matches!(cx.window_appearance(), gpui_kit::WindowAppearance::Dark | gpui_kit::WindowAppearance::VibrantDark)
+    } else {
+        theme.dark(env.dark)
+    };
+    env
 }
 
 impl Prefs {
     pub fn of(s: &Settings) -> Prefs {
         let app_theme = follows_app_theme(s);
+        let black = s.dock_surface().resolve(s.theme.surface()) == crate::settings::SurfaceTheme::Black;
         Prefs {
             reserve: s.dock_reserve,
             maximized_backdrop: s.dock_maximized_backdrop,
@@ -175,13 +194,12 @@ impl Prefs {
             autohide: s.dock_autohide,
             opaque: s.dock_opaque || s.dock_performance,
             window_titles: super::thin::titles_wanted(s),
-            opacity: s.dock_opacity.map(|v| v.min(100)),
-            app_theme,
-            theme_solid: app_theme
-                && (s.theme == crate::settings::ThemePref::Black
-                    || s.backdrop == crate::settings::BackdropPref::Solid
+            opacity: if black { None } else { s.dock_opacity.map(|v| v.min(100)) },
+            app_theme: app_theme || black,
+            theme_solid: black || app_theme
+                && (s.backdrop == crate::settings::BackdropPref::Solid
                     || s.dock_maximized_backdrop == crate::settings::DockMaximizedBackdrop::Solid),
-            popup_no_glass: app_theme && s.backdrop != crate::settings::BackdropPref::Glass,
+            popup_no_glass: black || app_theme && s.backdrop != crate::settings::BackdropPref::Glass,
             radius: s.dock_corner_radius,
             magnify: s.dock_magnify,
             // (what is not a colour, as a hand-edited "white", is the look's own colour)
@@ -1468,7 +1486,7 @@ pub(super) fn bring_up(mon: MonId, cx: &mut App) {
 /// Puts the (re)read system facts where the views and the glass can see them. `scale` is the home monitor's.
 fn publish_env(scale: f32, cx: &mut App) {
     let size = cx.try_global::<Host>().map_or(1.0, |h| h.area().map_or_else(|| h.prefs.size.factor(), |(m, _)| fitted_factor(h.prefs.size, &m, h.prefs.position)));
-    let env = Env::read_sized(scale, size);
+    let env = dock_env(scale, size, cx);
     let changed = cx.try_global::<Env>().is_none_or(|old| *old != env);
     cx.set_global(env);
     if let Some(host) = cx.try_global::<Host>() {
@@ -2566,20 +2584,14 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
             .detach();
         }
     }
+    let old = cx.global::<Settings>();
+    let theme_changed = old.dock_surface() != fresh.dock_surface() || (follows_app_theme(&fresh) && old.theme != fresh.theme);
     fresh.apply_side_effects();
+    configure_theme(&fresh);
     let new = Prefs::of(&fresh);
     cx.set_global(fresh);
-    // the accent the user chose for rustyfiles is the dock's too: its colours are read again when it changed
-    if let Some(env) = cx.try_global::<Env>()
-        && env.accent != rf_win::accent::color()
-    {
-        let scale = env.scale;
-        publish_env(scale, cx);
-    }
     // the bell's badge follows its setting
     super::notif_state::sync(cx);
-    // (read by every island's next look at its backdrop)
-    super::backdrop::set_adaptive(cx.global::<Settings>().dock_adaptive_tone);
     // the published calendar's events follow its address (fetched again only when it changed)
     super::cal_feed::sync(&cx.global::<Settings>().dock_calendar_url);
     // (the previews' size is read when one opens)
@@ -2587,9 +2599,9 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     let Some(host) = host_mut(cx) else { return };
     host.settings_stamp = stamp;
     let ch = changes(&host.prefs, &new);
-    let popup_changed = host.prefs.popup_no_glass != new.popup_no_glass;
+    let popup_changed = theme_changed || host.prefs.popup_no_glass != new.popup_no_glass;
     // (no island watches the app's theme: the dock is drawn again when it follows the theme or just stopped)
-    let repaint = host.prefs.app_theme || new.app_theme || host.prefs.text_color != new.text_color;
+    let repaint = theme_changed || host.prefs.app_theme || new.app_theme || host.prefs.text_color != new.text_color;
     rf_win::dock::layout::set_radius(new.radius as f32);
     // (before the middle islands give their widths again: `ch.apps`)
     super::thin::set_window_titles(new.window_titles);
@@ -2598,6 +2610,11 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     super::look::set_text_color(new.text_color);
     host.prefs = new.clone();
     let left = host.home().left.clone();
+    if let Some(env) = cx.try_global::<Env>()
+        && (theme_changed || env.accent != rf_win::accent::color())
+    {
+        publish_env(env.scale, cx);
+    }
     if popup_changed {
         // (an open panel keeps the surface it opened with: it opens again with the new one)
         let cause = rf_win::dock::panel::CloseCause::LayoutChanged;
@@ -2902,7 +2919,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     super::thin::set_window_titles(prefs.window_titles);
     super::look::set_opacity(prefs.opacity);
     rf_win::glass::set_tint_opacity_override(prefs.opacity.map(|v| f32::from(v) / 100.0));
-    super::backdrop::set_adaptive(cx.global::<Settings>().dock_adaptive_tone);
+    configure_theme(cx.global::<Settings>());
     // the published calendar's events (`cal_feed.rs`): the cached copy at once, the network in the background
     super::cal_feed::sync(&cx.global::<Settings>().dock_calendar_url);
     // (before the islands are made: their widths depend on it)
@@ -2929,7 +2946,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     let scale = monitor.scale();
     let size = fitted_factor(prefs.size, &monitor, prefs.position);
     let side_size = fitted_side_factor(&prefs, &monitor);
-    let env = Env::read_sized(scale, size);
+    let env = dock_env(scale, size, cx);
     cx.set_global(env);
 
     let lines = super::right::clock_lines(super::right::clock_seconds_on(cx), cx);

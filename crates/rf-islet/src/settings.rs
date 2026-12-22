@@ -96,6 +96,7 @@ pub struct IsletSettings {
     pub speed: u8,
     /// A light island instead of the dark one.
     pub light: bool,
+    pub theme: Option<SurfaceTheme>,
     /// Step aside for other windows (Islet's "Nhường chỗ cho cửa sổ khác"): the island hides under a full-screen app.
     pub yield_to_windows: bool,
     /// Show the island in screenshots and recordings, screen sharing included.
@@ -193,6 +194,7 @@ impl Default for IsletSettings {
             screen: IsletScreen::Primary,
             speed: 14,
             light: false,
+            theme: None,
             yield_to_windows: false,
             in_capture: false,
             notifications: true,
@@ -235,7 +237,46 @@ impl Default for IsletSettings {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SurfaceTheme { Auto, System, Light, Dark, Black, App }
+
+impl SurfaceTheme {
+    pub const ALL: [Self; 6] = [Self::Auto, Self::System, Self::Light, Self::Dark, Self::Black, Self::App];
+
+    pub fn resolve(self, app: Self) -> Self {
+        if self == Self::App { app } else { self }
+    }
+
+    pub fn dark(self, system_dark: bool) -> bool {
+        match self {
+            Self::Dark | Self::Black => true,
+            Self::Light => false,
+            _ => system_dark,
+        }
+    }
+
+    pub fn choices(vi: bool, standalone: bool) -> Vec<(Self, String)> {
+        let labels = if vi {
+            ["Tự động", "Hệ thống", "Sáng", "Tối", "Đen OLED", if standalone { "Theo ứng dụng" } else { "Theo RustyFiles" }]
+        } else {
+            ["Auto", "System", "Light", "Dark", "OLED black", if standalone { "Follow app" } else { "Follow RustyFiles" }]
+        };
+        Self::ALL.into_iter().zip(labels.map(String::from)).collect()
+    }
+}
+
 impl IsletSettings {
+    pub fn surface_theme(&self) -> SurfaceTheme {
+        self.theme.unwrap_or(if self.light { SurfaceTheme::Light } else { SurfaceTheme::Dark })
+    }
+
+    // Resolve only the runtime copy. Keep the user's choice in the saved settings.
+    pub fn for_host(&self, app: SurfaceTheme) -> Self {
+        let theme = self.surface_theme().resolve(app);
+        Self { theme: Some(theme), light: !theme.dark(true), ..self.clone() }
+    }
+
     /// The idle island's items, in order, always all of [`REST_IDS`]: what the user set (unknown ids and repeats dropped, missing ones
     /// added at the end, off), or with nothing set the weather, the time and the date as the old switches say.
     pub fn rest_list(&self) -> Vec<RestEntry> {
@@ -300,6 +341,35 @@ mod tests {
 
     fn pairs(v: &[(&str, bool)]) -> Vec<(String, bool)> {
         v.iter().map(|(i, o)| (i.to_string(), *o)).collect()
+    }
+
+    #[test]
+    fn fixed_modes_ignore_the_system_and_sync_tracks_the_host() {
+        for dark in [false, true] {
+            assert_eq!(SurfaceTheme::System.dark(dark), dark);
+            assert!(!SurfaceTheme::Light.dark(dark));
+            assert!(SurfaceTheme::Dark.dark(dark));
+            assert!(SurfaceTheme::Black.dark(dark));
+        }
+        let s = IsletSettings { theme: Some(SurfaceTheme::App), ..Default::default() };
+        assert!(s.for_host(SurfaceTheme::Light).light);
+        assert!(!s.for_host(SurfaceTheme::Dark).light);
+        assert_eq!(s.surface_theme(), SurfaceTheme::App);
+    }
+
+    #[test]
+    fn surface_theme_preserves_legacy_and_resolves_only_the_runtime_copy() {
+        let mut s: IsletSettings = toml::from_str("light = true").unwrap();
+        assert_eq!(s.surface_theme(), SurfaceTheme::Light);
+        assert_eq!(IsletSettings::default().surface_theme(), SurfaceTheme::Dark);
+        for mode in SurfaceTheme::ALL {
+            s.theme = Some(mode);
+            let saved = toml::to_string(&s).unwrap();
+            let loaded: IsletSettings = toml::from_str(&saved).unwrap();
+            let runtime = loaded.for_host(SurfaceTheme::Black);
+            assert_eq!(runtime.surface_theme(), if mode == SurfaceTheme::App { SurfaceTheme::Black } else { mode });
+            assert_eq!(loaded.theme, Some(mode));
+        }
     }
 
     #[test]

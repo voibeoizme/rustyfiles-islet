@@ -315,9 +315,18 @@ pub fn placeholder_fill(dark: bool) -> Tint {
     if dark { Tint::new(0xFFFFFF, 0.14) } else { Tint::new(0x000000, 0.10) }
 }
 
+static OLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_oled(on: bool) {
+    OLED.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Resolves RustyFiles' active theme palette (Light / Dark / OLED Black / custom `theme.toml` + custom accent)
 /// for the dock while it follows the app's theme, without needing a GPUI `Window`.
 pub fn app_theme(system_dark: bool) -> crate::theme::Palette {
+    if OLED.load(std::sync::atomic::Ordering::Relaxed) {
+        return crate::theme::Palette::black();
+    }
     let mut p = match crate::settings::theme_override() {
         crate::settings::ThemePref::Light => crate::theme::Palette::light(),
         crate::settings::ThemePref::Dark => crate::theme::Palette::dark(),
@@ -344,7 +353,7 @@ pub fn hsla_to_rgb_over(c: Hsla, base_rgb: u32) -> u32 {
 /// Packed `(fill_rgb, border_rgb)` for the One bar's solid backdrop from RustyFiles' active theme palette.
 pub fn solid_bar_rgb(p: &crate::theme::Palette) -> (u32, u32) {
     let base = if p.dark { 0x1C1C1E } else { 0xF3F3F3 };
-    let fill = if crate::settings::theme_override() == crate::settings::ThemePref::Black {
+    let fill = if OLED.load(std::sync::atomic::Ordering::Relaxed) || crate::settings::theme_override() == crate::settings::ThemePref::Black {
         0x000000
     } else {
         hsla_to_rgb_over(p.card_bg, base)
