@@ -253,15 +253,38 @@ fn packaged_aumid(pid: u32) -> Option<String> {
 
 /// Gives every task window that sets no AppUserModelID the one its process has (the explicit id it set, else its package's), asked
 /// with `lookup` once per process.
-pub fn with_process_ids(tasks: Vec<Task>, mut lookup: impl FnMut(u32) -> Option<String>) -> Vec<Task> {
+pub fn with_process_ids(tasks: Vec<Task>, lookup: impl FnMut(u32) -> Option<String>) -> Vec<Task> {
+    with_sources(tasks, lookup, packaged_aumid, store_id)
+}
+
+fn with_sources(
+    tasks: Vec<Task>,
+    mut lookup: impl FnMut(u32) -> Option<String>,
+    mut package: impl FnMut(u32) -> Option<String>,
+    manifest: impl Fn(&std::path::Path) -> Option<String>,
+) -> Vec<Task> {
     let mut seen: HashMap<u32, Option<String>> = HashMap::new();
+    let mut packages = HashMap::new();
     tasks
         .into_iter()
         .map(|mut t| {
-            if t.app_id.is_none() {
-                t.app_id = seen.entry(t.pid).or_insert_with(|| lookup(t.pid)).clone();
+            let from_process = t.app_id.is_none();
+            let pid = t.pid;
+            if from_process {
+                t.app_id = seen.entry(pid).or_insert_with(|| lookup(pid)).clone();
             }
-            use_store_id(&mut t, store_id);
+            use_store_id(&mut t, |exe| {
+                manifest(exe).or_else(|| {
+                    // ChatGPT and Skydive launch the same executable. A runtime ID such as
+                    // com.openai.codex hides the package entry that Windows can still report.
+                    // Never guess an entry from the filename, or cache this choice by path.
+                    if !from_process { return None; }
+                    let family = crate::apps::package_family(store_root(exe)?.file_name()?.to_str()?)?;
+                    let id = packages.entry(pid).or_insert_with(|| package(pid)).as_ref()?;
+                    let (owner, app) = id.split_once('!')?;
+                    (owner.eq_ignore_ascii_case(&family) && !app.is_empty()).then(|| id.clone())
+                })
+            });
             t
         })
         .collect()
@@ -280,7 +303,7 @@ pub fn running_groups() -> Vec<(String, Vec<Task>)> {
 /// Check the installed package and the exact executable, never just a publisher or a file name. Cache by versioned
 /// path so window events do not keep reading the manifest. Called only on the task and pin workers.
 pub(super) fn store_id(exe: &std::path::Path) -> Option<String> {
-    let root = exe.ancestors().find(|p| p.parent().and_then(|d| d.file_name()).is_some_and(|s| s.eq_ignore_ascii_case("WindowsApps")))?;
+    let root = store_root(exe)?;
     let full = root.file_name()?.to_str()?;
     if !full.contains('_') { return None; }
     static CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<std::path::PathBuf, Option<String>>>> = std::sync::LazyLock::new(Default::default);
@@ -297,6 +320,10 @@ pub(super) fn store_id(exe: &std::path::Path) -> Option<String> {
     let id = resolve();
     CACHE.lock().ok()?.insert(exe.to_owned(), id.clone());
     id
+}
+
+fn store_root(exe: &std::path::Path) -> Option<&std::path::Path> {
+    exe.ancestors().find(|p| p.parent().and_then(|d| d.file_name()).is_some_and(|s| s.eq_ignore_ascii_case("WindowsApps")))
 }
 
 /// Keep explicit package entries, browser sites and commands with their own relaunch target separate.
@@ -350,6 +377,49 @@ mod tests {
         let DockItem::App(a) = &closed[0] else { panic!() };
         assert!(!a.running());
         assert_eq!(a.icon, logo);
+    }
+
+    #[test]
+    fn store_runtime_id_uses_the_actual_entry_when_two_apps_share_the_executable() {
+        use super::super::model::{self, DockItem, IconSource, Launch, PinnedApp};
+        let full = "OpenAI.Codex_26.1215.8310.0_x64__2p2nqsd0c76g0";
+        let exe = format!(r"C:\Program Files\WindowsApps\{full}\app\ChatGPT.exe");
+        let xml = r#"<Package><Applications><Application Id="App" Executable="app/ChatGPT.exe"/><Application Id="Skydive" Executable="app/ChatGPT.exe"/></Applications></Package>"#;
+        let id = "OpenAI.Codex_2p2nqsd0c76g0!App";
+        let pin = PinnedApp { name: "ChatGPT".into(), aumid: Some(id.to_lowercase()), exe: None,
+            launch: Launch::Packaged(id.into()), icon: IconSource::Packaged(id.into()) };
+        let mut calls = 0;
+        let tasks = with_sources(
+            vec![task(1, 10, &exe, None), task(2, 10, &exe, None), task(3, 11, &exe, None)],
+            |_| Some("com.openai.codex".into()),
+            |pid| {
+                calls += 1;
+                Some(if pid == 10 { id } else { "OpenAI.Codex_2p2nqsd0c76g0!Skydive" }.into())
+            },
+            |_| crate::apps::manifest_app_id(full, r"app\ChatGPT.exe", xml, true),
+        );
+        assert_eq!(calls, 2);
+        let items = model::merge(&[pin], tasklist::grouped(tasks), 1);
+        let DockItem::App(chat) = &items[0] else { panic!() };
+        assert!(chat.pinned && chat.active);
+        assert_eq!(chat.windows, [1, 2]);
+        let DockItem::App(other) = &items[1] else { panic!() };
+        assert_eq!(other.windows, [3]);
+        assert!(!other.pinned);
+    }
+
+    #[test]
+    fn store_runtime_fallback_rejects_unrelated_packages_and_preserves_window_ids() {
+        let exe = r"C:\Program Files\WindowsApps\Sample.App_1.2.3.4_x64__publisherid\app.exe";
+        let tasks = with_sources(
+            vec![task(1, 1, exe, None), task(2, 2, exe, Some("profile")), task(3, 3, exe, Some("Edge._crx_test"))],
+            |_| Some("runtime".into()),
+            |pid| { assert_eq!(pid, 1); Some("Other.App_publisherid!App".into()) },
+            |_| None,
+        );
+        assert_eq!(tasks[0].group(), "runtime");
+        assert_eq!(tasks[1].group(), "profile");
+        assert_eq!(tasks[2].group(), "edge._crx_test");
     }
 
     #[test]
