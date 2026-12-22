@@ -805,6 +805,10 @@ impl Island {
 
     fn pointer_on_island(&self, now: u64) -> bool {
         rf_win::dock::zoomwatch::pointer().is_some_and(|(x, y, _)| {
+            if let Some(region) = self.region.as_ref().filter(|parts| parts.len() > 1) {
+                let w = self.window_rect();
+                return hit::takes_pointer(region, x - w.left, y - w.top);
+            }
             let r = self.island_on_screen(now);
             x >= r.left && x < r.right && y >= r.top && y < r.bottom
         })
@@ -3281,6 +3285,29 @@ impl Island {
     }
 }
 
+// SetWindowRgn clips both the glass and input, so the desktop stays usable between pills.
+fn split_region(frames: &[[f32; 4]], d: f32, ww: f32, wh: f32) -> Vec<hit::Part> {
+    frames.iter().flat_map(|frame| {
+        hit::parts(frame.map(|v| v * d), frame[3] * d / 2., &[], (ww * d).round() as i32, (wh * d).round() as i32)
+    }).collect()
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::{hit, split_region};
+
+    #[test]
+    fn desktop_receives_clicks_in_both_gaps_at_different_dpi() {
+        let frames = crate::rest::pill_frames([10., 5., 290., 36.], &[80., 120., 72.], 9.);
+        for d in [1., 1.25, 1.5, 2.] {
+            let region = split_region(&frames, d, 320., 60.);
+            for (x, expected) in [(50., true), (94., false), (150., true), (223., false), (260., true)] {
+                assert_eq!(hit::takes_pointer(&region, (x * d) as i32, (23. * d) as i32), expected);
+            }
+        }
+    }
+}
+
 impl Render for Island {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = backdrop::now_ms();
@@ -3345,17 +3372,6 @@ impl Render for Island {
         };
         let hg = shape::in_window(held, k);
         let (ww, wh) = shape::window_size(k);
-        let parts = hit::parts([hg[0] * d, hg[1] * d, hg[2] * d, hg[3] * d], held.r * d, &[], (ww * d).round() as i32, (wh * d).round() as i32);
-        if self.region.as_ref() != Some(&parts) {
-            self.region = Some(parts.clone());
-            let hwnd = self.hwnd;
-            // (from the message loop, outside this draw: setting a region sends the window messages)
-            cx.foreground_executor()
-                .spawn(async move {
-                    hit::set_region(hwnd, &parts);
-                })
-                .detach();
-        }
         // music on the screen moves by itself (bars, running title, progress): drawn at the screen's rate, frame after frame (a running
         // title asks for its frames itself, `views::marquee`), and none while hidden
         if !self.hidden && !self.tucked && self.has_music() && (self.playing() || self.view != View::Rest) {
@@ -3372,7 +3388,23 @@ impl Render for Island {
         } else {
             0.
         };
-        let out = super::views::island(self, pal, fallback, f, g, t, now, window, cx).on_key_down(cx.listener(|me, e: &KeyDownEvent, _, cx| {
+        let (out, frames) = super::views::island(self, pal, fallback, f, g, t, now, window, cx);
+        let parts = if frames.is_empty() {
+            hit::parts([hg[0] * d, hg[1] * d, hg[2] * d, hg[3] * d], held.r * d, &[], (ww * d).round() as i32, (wh * d).round() as i32)
+        } else {
+            split_region(&frames, d, ww, wh)
+        };
+        if self.region.as_ref() != Some(&parts) {
+            self.region = Some(parts.clone());
+            let hwnd = self.hwnd;
+            // (from the message loop, outside this draw: setting a region sends the window messages)
+            cx.foreground_executor()
+                .spawn(async move {
+                    hit::set_region(hwnd, &parts);
+                })
+                .detach();
+        }
+        let out = out.on_key_down(cx.listener(|me, e: &KeyDownEvent, _, cx| {
             if e.keystroke.key == "escape" {
                 me.escape(cx);
                 cx.stop_propagation();

@@ -4,7 +4,7 @@ use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_islet::settings::{FPS, HOME_APPS, IsletScreen, MusicColors, RecordArea, SPEEDS};
+use rf_islet::settings::{FPS, HOME_APPS, IdleLayout, IsletScreen, MusicColors, RecordArea, SPEEDS};
 use rf_islet::t;
 use rf_islet::ui::theme::{self, RADIUS, RADIUS_SM, WindowPalette};
 
@@ -695,6 +695,8 @@ impl SettingsWin {
                 ),
             ],
             Section::Clock => vec![
+                card(p, L::Clock, t!("Idle layout"), Some(t!("Separate the battery or both weather and battery when available. Enable them below.").into()),
+                    segmented_control("islet-idle-layout", p, s.islet.idle_layout, IdleLayout::choices(), |s, v| s.islet.idle_layout = v)),
                 card(p, L::Clock, t!("Idle island"), Some(t!("Choose what to show and use the arrows to change the order.").into()), idle_controls("idle", p, s)),
                 card(
                     p,

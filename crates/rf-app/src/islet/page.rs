@@ -7,7 +7,7 @@
 use gpui_kit::assets::IconName as L;
 use gpui_kit::*;
 
-use super::settings::{FPS, HOME_APPS, IsletScreen, MusicColors, RecordArea, SPEEDS};
+use super::settings::{FPS, HOME_APPS, IdleLayout, IsletScreen, MusicColors, RecordArea, SPEEDS};
 use crate::settings::Settings;
 use crate::settings_view::{card_body, dropdown, section, shell, sw};
 use crate::t;
@@ -101,6 +101,10 @@ fn capture_key(id: &'static str, p: &Palette, s: &Settings, recording: bool) -> 
             });
         }), window, cx);
     })
+}
+
+fn idle_layout_choice(id: &'static str, p: &Palette, s: &Settings) -> AnyElement {
+    dropdown(id, p, s.islet.idle_layout, IdleLayout::choices(), |s, v| s.islet.idle_layout = v)
 }
 
 fn scale_choice(id: &'static str, p: &Palette, s: &Settings) -> AnyElement {
@@ -268,6 +272,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("The bars, the progress bar and the bubble's ring bounce to the music's beat in these colours."),
             Choice(colors_choice),
         ),
+        e("islet-idle-layout", Clock, L::Clock, t!("Idle layout"), t!("Separate the battery or both weather and battery when available. Enable them below."), Choice(idle_layout_choice)),
         e("islet-idle", Clock, L::Clock, t!("Idle island"), t!("Choose what to show and use the arrows to change the order."), Choice(idle_controls)),
         e(
             "islet-clock-24h",

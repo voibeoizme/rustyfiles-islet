@@ -3,7 +3,7 @@
 use chrono::NaiveDate;
 use rf_win::sysstatus::power::BatterySnapshot;
 
-use crate::settings::{REST_IDS, RestEntry};
+use crate::settings::{IdleLayout, REST_IDS, RestEntry};
 use crate::t;
 
 /// The longest own line, in characters.
@@ -51,6 +51,38 @@ impl RestItem {
 pub fn visible(list: &[RestEntry], has: impl Fn(RestItem) -> bool) -> Vec<RestItem> {
     let v: Vec<RestItem> = list.iter().filter(|e| e.on).filter_map(|e| RestItem::from_id(&e.id)).filter(|i| has(*i)).collect();
     if v.is_empty() { vec![RestItem::Time] } else { v }
+}
+
+/// Keep related items together, ordering the groups by their first visible item.
+pub(crate) fn groups(layout: IdleLayout, items: &[(RestItem, String)]) -> Vec<Vec<usize>> {
+    let battery = items.iter().any(|(item, _)| *item == RestItem::Battery);
+    let mut slots = [None; 3];
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (i, (item, _)) in items.iter().enumerate() {
+        let slot = match item {
+            RestItem::Battery if layout != IdleLayout::Single => 2,
+            RestItem::Weather if layout == IdleLayout::Three || (layout == IdleLayout::Two && !battery) => 1,
+            _ => 0,
+        };
+        let index = *slots[slot].get_or_insert_with(|| {
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        groups[index].push(i);
+    }
+    groups
+}
+
+/// Keep the gaps constant as the whole island grows on hover or changes width.
+pub(crate) fn pill_frames([left, top, width, height]: [f32; 4], natural: &[f32], gap: f32) -> Vec<[f32; 4]> {
+    let available = width - gap * natural.len().saturating_sub(1) as f32;
+    let ratio = available / natural.iter().sum::<f32>().max(1.);
+    let mut x = left;
+    natural.iter().map(|w| {
+        let frame = [x, top, w * ratio, height];
+        x += frame[2] + gap;
+        frame
+    }).collect()
 }
 
 /// The list with item `id` switched (an id that is not in the list changes nothing).
@@ -168,6 +200,33 @@ mod tests {
         let list = [e("date", true), e("weather", true), e("time", true), e("lunar", false)];
         assert_eq!(visible(&list, |_| true), [RestItem::Date, RestItem::Weather, RestItem::Time]);
         assert_eq!(visible(&list, |i| i != RestItem::Weather), [RestItem::Date, RestItem::Time]);
+    }
+
+    #[test]
+    fn split_only_populated_groups_and_keep_the_clock_together() {
+        use RestItem::*;
+        let items = [Weather, Time, Date, Battery].map(|item| (item, String::new()));
+        assert_eq!(groups(IdleLayout::Single, &items), [vec![0, 1, 2, 3]]);
+        assert_eq!(groups(IdleLayout::Two, &items), [vec![0, 1, 2], vec![3]]);
+        assert_eq!(groups(IdleLayout::Three, &items), [vec![0], vec![1, 2], vec![3]]);
+        assert_eq!(groups(IdleLayout::Two, &items[..3]), [vec![0], vec![1, 2]]);
+        assert_eq!(groups(IdleLayout::Three, &items[1..3]), [vec![0, 1]]);
+        let reordered = [Battery, Text, Weather, Lunar, Countdown].map(|item| (item, String::new()));
+        assert_eq!(groups(IdleLayout::Three, &reordered), [vec![0], vec![1, 3, 4], vec![2]]);
+    }
+
+    #[test]
+    fn pill_frames_follow_the_width_without_stretching_the_gaps() {
+        for k in [0.8, 0.85, 1., 1.15] {
+            for width in [190., 300., MAX_W] {
+                let frames = pill_frames([15., 7., width * k, 36. * k], &[80., 120., 64.], 9. * k);
+                assert_eq!(frames[0][0], 15.);
+                for pair in frames.windows(2) {
+                    assert!((pair[1][0] - pair[0][0] - pair[0][2] - 9. * k).abs() < 0.001);
+                }
+                assert!((frames[2][0] + frames[2][2] - 15. - width * k).abs() < 0.001);
+            }
+        }
     }
 
     #[test]

@@ -4,6 +4,21 @@
 
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum IdleLayout {
+    #[default]
+    Single,
+    Two,
+    Three,
+}
+
+impl IdleLayout {
+    pub fn choices() -> Vec<(Self, String)> {
+        vec![(Self::Single, crate::t!("1 island").into()), (Self::Two, crate::t!("2 islands").into()), (Self::Three, crate::t!("3 islands").into())]
+    }
+}
+
 /// Which monitor the island stands on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -139,6 +154,7 @@ pub struct IsletSettings {
     /// The idle island's items in order, `None` until the user changes them: then they follow `rest_weather` and `rest_date`.
     /// Read it through [`IsletSettings::rest_list`].
     pub rest_items: Option<Vec<RestEntry>>,
+    pub idle_layout: IdleLayout,
     /// The idle island's own line (a signature), as typed.
     pub rest_text: String,
     /// The one countdown: its name and its day (`YYYY-MM-DD`).
@@ -211,6 +227,7 @@ impl Default for IsletSettings {
             flash_battery: true,
             scroll_adjust: true,
             rest_items: None,
+            idle_layout: IdleLayout::Single,
             rest_text: String::new(),
             countdown_name: String::new(),
             countdown_date: String::new(),
@@ -283,6 +300,17 @@ mod tests {
 
     fn pairs(v: &[(&str, bool)]) -> Vec<(String, bool)> {
         v.iter().map(|(i, o)| (i.to_string(), *o)).collect()
+    }
+
+    #[test]
+    fn split_layout_is_optional_and_persistent() {
+        let mut s: IsletSettings = toml::from_str("").unwrap();
+        assert_eq!(s.idle_layout, IdleLayout::Single);
+        for layout in [IdleLayout::Two, IdleLayout::Three] {
+            s.idle_layout = layout;
+            let saved = toml::to_string(&s).unwrap();
+            assert_eq!(toml::from_str::<IsletSettings>(&saved).unwrap().idle_layout, layout);
+        }
     }
 
     #[test]

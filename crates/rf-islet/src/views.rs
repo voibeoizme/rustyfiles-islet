@@ -13,7 +13,7 @@ use super::clock::{self, ClockMode};
 use super::clips::{self, Content};
 use super::island::{Island, Notice, Side, Tab, View, WHEEL_ALARM, WHEEL_TIMER};
 use super::lyrics;
-use super::settings::MusicColors;
+use super::settings::{IdleLayout, MusicColors};
 use super::shape::{self, Size};
 use super::share::{self, InState};
 use crate::glass::Palette;
@@ -53,7 +53,7 @@ fn look_of(me: &Island, pal: Palette) -> Look {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn island(me: &mut Island, pal: Palette, fallback: bool, f: Size, g: [f32; 4], t: f32, now: u64, window: &mut Window, cx: &mut Context<Island>) -> Div {
+pub(super) fn island(me: &mut Island, pal: Palette, fallback: bool, f: Size, g: [f32; 4], t: f32, now: u64, window: &mut Window, cx: &mut Context<Island>) -> (Div, Vec<[f32; 4]>) {
     let look = look_of(me, pal);
     let mut body = div()
         .absolute()
@@ -89,6 +89,14 @@ pub(super) fn island(me: &mut Island, pal: Palette, fallback: bool, f: Size, g: 
         // files dragged onto the island: sent to a device on the network
         .on_drag_move::<ExternalPaths>(cx.listener(|me, _: &DragMoveEvent<ExternalPaths>, _, cx| me.drag_over(cx)))
         .on_drop(cx.listener(|me, paths: &ExternalPaths, _, cx| me.dropped(paths.paths().to_vec(), cx)));
+    // Keep the gaps open while an idle update (e.g. a new temperature) changes the width.
+    if (t >= 1. || me.prev_view == View::Rest) && me.view == View::Rest && me.s.idle_layout != IdleLayout::Single
+        && me.main_act().is_none() && me.flash_now(now).is_none()
+        && (me.copied_at == 0 || now.saturating_sub(me.copied_at) >= 1500)
+        && let Some((row, frames)) = split_idle(me, f, g, look, fallback, now, window)
+    {
+        return (div().size_full().relative().child(body.child(row)), frames);
+    }
     if fallback {
         body = body.bg(look.panel);
     }
@@ -120,7 +128,7 @@ pub(super) fn island(me: &mut Island, pal: Palette, fallback: bool, f: Size, g: 
     if let Some(a) = head_a.filter(|a| *a > 0.0) {
         body = body.child(div().absolute().left(px(0.)).top(px(0.)).w(px(f.w)).h(px(shape::HEAD_H * me.k)).opacity(a).child(header(me, f.w, look, cx)));
     }
-    div().size_full().relative().child(body)
+    (div().size_full().relative().child(body), Vec::new())
 }
 
 /// One view's content, at its own size, centred in the island as it is now.
@@ -138,7 +146,8 @@ fn content(me: &mut Island, view: View, tab: Tab, f: Size, g: [f32; 4], a: f32, 
         View::Rest => {
             let parts = idle_parts(me);
             let (width, scale, text_w) = time_pill_width(me, &parts, window, now);
-            if (width / k - me.rest_w).abs() > 0.5 {
+            // During a transition the single pill is only a temporary surface.
+            if (me.s.idle_layout == IdleLayout::Single || !me.current(now).2) && (width / k - me.rest_w).abs() > 0.5 {
                 me.rest_w = width / k;
                 window.request_animation_frame();
             }
@@ -201,6 +210,80 @@ fn idle_parts(me: &Island) -> Vec<(RestItem, String)> {
         };
         Some((item, text))
     }).collect()
+}
+
+/// The same frames clip the native glass and define the gaps that pass clicks through.
+fn split_idle(me: &mut Island, f: Size, g: [f32; 4], look: Look, fallback: bool, now: u64, window: &Window) -> Option<(Div, Vec<[f32; 4]>)> {
+    use RestItem::*;
+    let parts = idle_parts(me);
+    let groups = rest::groups(me.s.idle_layout, &parts);
+    if groups.len() < 2 {
+        return None;
+    }
+    let k = me.k;
+    let fs = shape::PILL.h * k * 0.39;
+    let gap = 9. * k;
+    let widths: Vec<f32> = parts.iter().map(|(item, text)| match item {
+        Weather => fs * 1.1 + 4. * k + text_width(window, text, fs, false),
+        Battery => text_width(window, text, fs * 0.86, true).min(106. * k) + 16. * k,
+        Countdown | Text => text_width(window, text, fs, false).min(132. * k),
+        _ => text_width(window, text, fs, *item == Time),
+    }).collect();
+    let natural: Vec<f32> = groups.iter().map(|group| {
+        28. * k + 18. * k * (group.len() - 1) as f32 + group.iter().map(|&i| widths[i]).sum::<f32>()
+    }).collect();
+    let total = natural.iter().sum::<f32>();
+    let gaps = gap * (groups.len() - 1) as f32;
+    let target = (total + gaps).min(rest::MAX_W * k);
+    if (target / k - me.rest_w).abs() > 0.5 {
+        me.rest_w = target / k;
+        window.request_animation_frame();
+    }
+    let scale = ((f.w - gaps) / total).clamp(0.1, 1.);
+    let unit = k * scale;
+    let fs = fs * scale;
+    let mut row = div().relative().size_full();
+    let frames = rest::pill_frames(g, &natural, gap);
+    for (group, &[left, _, w, _]) in groups.iter().zip(&frames) {
+        let x = left - g[0];
+        let mut pill = h_flex().absolute().left(px(x)).top_0().w(px(w)).h(px(f.h))
+            .rounded(px(f.h / 2.)).border_1().border_color(alpha(look.text, 0.32))
+            .when(fallback, |d| d.bg(look.panel)).overflow_hidden()
+            .items_center().justify_center().text_size(px(fs)).whitespace_nowrap();
+        for (pos, &i) in group.iter().enumerate() {
+            let (item, text) = &parts[i];
+            if pos > 0 {
+                let prev = parts[group[pos - 1]].0;
+                let mut separator = h_flex().w(px(18. * unit)).justify_center().items_center();
+                if prev == Weather || *item == Weather {
+                    separator = separator.child(div().w(px(1.)).h(px(fs)).bg(alpha(look.text, 0.22)));
+                } else if matches!((prev, *item), (Time, Date) | (Date, Time)) {
+                    separator = separator.child(div().size(px(3. * unit)).rounded_full().bg(look.dim));
+                }
+                pill = pill.child(separator);
+            }
+            pill = match item {
+                Weather => {
+                    let weather = me.weather?;
+                    pill.child(h_flex().items_center().gap(px(4. * unit))
+                        .child(Icon::new(weather_icon(weather.code, weather.is_day)).size(px(fs * 1.1))).child(text.clone()))
+                }
+                Time => pill.child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(text.clone())),
+                Battery => {
+                    let b = rest::battery_part(&me.battery, &me.bt_batteries)?;
+                    let fill = if b.charging { rgb(0x43d3a2) } else if b.percent <= 20 { rgb(0xff8179) } else { rgb(0xf5f5f5) };
+                    pill.child(h_flex().items_center().gap(px(unit))
+                        .child(h_flex().h(px(20. * unit)).px(px(6. * unit)).items_center().rounded(px(5. * unit)).bg(fill)
+                            .child(marquee(window, text, widths[i] * scale - 16. * unit, fs * 0.86, true, rgb(0x141414).into(), now)))
+                        .child(div().w(px(3. * unit)).h(px(7. * unit)).rounded_full().bg(fill)))
+                }
+                Text | Countdown => pill.child(marquee(window, text, widths[i] * scale, fs, false, look.dim, now)),
+                _ => pill.child(div().text_color(look.dim).child(text.clone())),
+            };
+        }
+        row = row.child(pill);
+    }
+    Some((row, frames))
 }
 
 fn time_pill(me: &Island, size: Size, look: Look, now: u64, window: &Window, parts: Vec<(RestItem, String)>, scale: f32, text_w: f32) -> Div {
