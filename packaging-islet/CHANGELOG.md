@@ -2,6 +2,10 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.14.2 (22/12/2026), trên rustyfiles 1.3.2
+
+- Sửa lỗi Dock dưới luôn to từ 0.14.1. Khi bật thu nhỏ, cụm giữa co bằng hai bên khi phóng to ứng dụng và trở lại cỡ lớn khi khôi phục cửa sổ. Với “Luôn luôn một thanh”, Dock giữ cỡ nhỏ cả khi rê chuột hoặc mở menu. Dock trái và phải giữ nguyên.
+
 ## Islet 0.14.1 (22/12/2026), trên rustyfiles 1.3.2
 
 - Hợp nhất [Rustyfiles 1.3.2](https://github.com/gelenmedya/rustyfiles/releases/tag/v1.3.2), gồm các bản vá bảo mật, tuỳ chọn chụp bằng HyperSnip, chủ đề ZIP có phông chữ riêng và hiệu ứng Dock mới.

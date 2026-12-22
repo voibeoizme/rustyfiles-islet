@@ -1,7 +1,9 @@
 # Bàn giao: Rustyfiles + Islet & Islet Next
 
 Tài liệu này để bất kỳ ai (người hay công cụ AI khác như Cursor, Codex, Copilot...) mở repo là nắm được kiến trúc, quy trình build/phát hành và các cạm bẫy kỹ thuật để làm tiếp ngay.
-**Islet 0.14.1 trên Rustyfiles 1.3.2, Windows x64** đang ở nhánh `main`, chưa phát hành. Bản phát hành gần nhất là [0.14.0](https://github.com/voibeoizme/rustyfiles-islet/releases/tag/islet-v0.14.0). Chỉ build khi chủ dự án yêu cầu rõ.
+**Islet 0.14.2 trên Rustyfiles 1.3.2, Windows x64** đang ở nhánh `main`, chưa phát hành. Bản phát hành gần nhất là [0.14.1](https://github.com/voibeoizme/rustyfiles-islet/releases/tag/islet-v0.14.1). Chỉ build khi chủ dự án yêu cầu rõ.
+
+Ở 0.14.2, giữ logic thu nhỏ trong `dock/thin.rs` riêng cho cạnh dưới. Khi bật thu nhỏ, cụm giữa co bằng hai bên lúc phóng to cửa sổ. Chế độ một thanh luôn giữ chiều cao nhỏ kể cả khi rê chuột hoặc mở menu. Dock dọc giữ nguyên chiều rộng của 0.14.1.
 
 Khi hợp nhất `v1.3.2` (`2916fe12`), giữ `thin_wanted` trong Dock, `Slot::ShellSnip` cho phím dự phòng Win+Shift+S và xử lý riêng `--snip-out` cho Islet. Phần đăng ký PDF ở `default_fm.rs` dùng các hằng và hàm của `default_fm_undo.rs`. Rustyfiles đọc thêm phông chữ và tỉ lệ chữ, Islet Next vẫn dùng bảng màu chung. Giữ `rf-startup` cùng các crate của fork trong workspace.
 
@@ -79,7 +81,7 @@ Repo `voibeoizme/rustyfiles-islet` (công khai trên GitHub, nhánh `main`) là 
 | Đường dẫn | Vai trò |
 | --- | --- |
 | `crates/rf-islet/` | **Lõi Islet dùng chung** cho cả Rustyfiles + Islet và Islet Next |
-| `rf-islet/src/lib.rs` | Hằng số `VERSION` (`"0.14.1"`), khai báo toàn bộ module chia sẻ |
+| `rf-islet/src/lib.rs` | Hằng số `VERSION` (`"0.14.2"`), khai báo toàn bộ module chia sẻ |
 | `rf-islet/src/flash.rs`, `rest.rs`, `lunar.rs` | Báo nhanh 1,5 giây, danh sách đảo lúc rảnh, đếm ngược và âm lịch UTC+7 |
 | `rf-win/src/volkeys.rs`, `sysstatus/brightness.rs` | Nhận phím âm lượng, xác định màn hình trong bằng QueryDisplayConfig và chỉnh sáng ở luồng riêng |
 | `rf-islet/src/host.rs` | Trait `Host` trừu tượng hoá host (`HostSettings`, `TraySpec`, `NearbyNews`, `DownloadsBridge`, mở Công cụ/Cài đặt, `--snip`, mở thư mục...) |

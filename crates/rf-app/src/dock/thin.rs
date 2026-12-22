@@ -88,16 +88,19 @@ pub fn titles_wanted(s: &Settings) -> bool {
     s.dock_window_titles && s.dock_backdrop_always && s.dock_maximized_backdrop.is_on() && s.dock_position == crate::settings::DockPosition::Bottom
 }
 
-/// Only the automatic bottom bar shrinks when a window takes the space. Vertical clock columns
-/// stay full width, and switching back to separate islands must not leave a thin centre.
+/// Bottom docks can match the two short sides. Vertical docks need the full clock column.
 fn thin_wanted(s: &Settings) -> bool {
-    titles_wanted(s) || (s.dock_thin_when_maximized
-        && s.dock_position == crate::settings::DockPosition::Bottom
-        && !s.dock_side_tall
-        && s.dock_reserve
-        && s.dock_maximized_backdrop.is_on()
-        && !s.dock_backdrop_always
-        && !s.dock_backdrop_hide_maximized)
+    s.dock_position == crate::settings::DockPosition::Bottom && (s.dock_thin_when_maximized || titles_wanted(s))
+}
+
+fn one_bar_wanted(s: &Settings) -> bool {
+    // On the bottom edge, an opaque bar only when maximized still follows the window.
+    let vertical_bar = s.dock_position != crate::settings::DockPosition::Bottom && s.dock_backdrop_hide_maximized;
+    (s.dock_backdrop_always || vertical_bar) && s.dock_maximized_backdrop.is_on()
+}
+
+fn keep_thin_wanted(s: &Settings) -> bool {
+    thin_wanted(s) && (one_bar_wanted(s) || s.dock_keep_thin_on_hover)
 }
 
 /// Called with the settings before the islands lay themselves out (the dock's start and each reading of the file).
@@ -372,9 +375,9 @@ pub fn on_settings(cx: &mut App) {
         let thin = thin_wanted(s);
         (
             thin,
-            thin && s.dock_thin_when_maximized && s.dock_keep_thin_on_hover,
+            keep_thin_wanted(s),
             s.dock_maximized_backdrop.needs_maximized_watch(s.dock_backdrop_always, s.dock_backdrop_hide_maximized),
-            (s.dock_backdrop_always || s.dock_backdrop_hide_maximized) && s.dock_maximized_backdrop.is_on(),
+            one_bar_wanted(s),
         )
     });
     let want_watch = want_thin || want_backdrop;
@@ -668,7 +671,8 @@ fn reevaluate_all(cx: &mut App) {
 /// Works out thin or full and the band for one dock from the facts as they are now, starts the motion if the answer changed, sets the band
 /// if its rule says so (the home dock's) and asks for a look at the next deadline.
 fn reevaluate(mon: MonId, cx: &mut App) {
-    let open = open_anything(cx) && host::active(cx) == mon;
+    // A permanent bar must also keep its height while a task menu is open.
+    let open = !cx.try_global::<ThinHost>().is_some_and(|h| h.one_bar) && open_anything(cx) && host::active(cx) == mon;
     let Some(h) = me(cx) else { return };
     let now = h.now_ms();
     let Some(m) = h.mon_mut(mon) else { return };
@@ -740,33 +744,45 @@ mod tests {
     use rf_win::dock::magnify::{self, Frame};
 
     #[test]
-    fn full_islands_keep_their_size_when_the_bar_changes() {
+    fn bottom_middle_follows_windows_but_one_bar_stays_thin() {
         use crate::settings::{DockPosition, Settings};
-        let mut s = Settings { dock_thin_when_maximized: true, dock_reserve: true, ..Default::default() };
-        for edge in [DockPosition::Right, DockPosition::Left, DockPosition::Bottom] {
-            s.dock_position = edge;
-            assert!(!super::thin_wanted(&s), "separate islands stay full");
-        }
+        let mut s = Settings { dock_position: DockPosition::Bottom, dock_thin_when_maximized: true, ..Default::default() };
+        let mut model = super::Model::new();
+        let mut thin = |settings: &Settings, maximized: bool, near: bool| {
+            model.inputs.enabled = super::thin_wanted(settings);
+            model.inputs.maximized = maximized || super::one_bar_wanted(settings);
+            model.inputs.near = near;
+            model.inputs.keep_thin_on_hover = super::keep_thin_wanted(settings);
+            model.look(0).thin
+        };
+        assert!(!thin(&s, false, false));
+        assert!(thin(&s, true, false));
+        assert!(!thin(&s, false, false));
         s.set_dock_backdrop_always(true);
-        assert!(!super::thin_wanted(&s), "a permanent bar must not force the icons to shrink");
-        s.dock_backdrop_always = false;
-        assert!(super::thin_wanted(&s), "the automatic bottom bar can still be thin");
-        s.dock_side_tall = true;
-        assert!(!super::thin_wanted(&s));
-        s.dock_side_tall = false;
-        for edge in [DockPosition::Left, DockPosition::Right] {
-            s.dock_position = edge;
-            assert!(!super::thin_wanted(&s), "the clock column needs the full width");
-            s.dock_backdrop_hide_maximized = true;
-            assert!(!super::thin_wanted(&s));
-            s.dock_backdrop_hide_maximized = false;
-        }
-        s.dock_position = DockPosition::Bottom;
+        assert!(thin(&s, false, false));
+        assert!(thin(&s, false, true));
+        assert!(thin(&s, true, true));
+        s.set_dock_backdrop_always(false);
         s.dock_backdrop_hide_maximized = true;
-        assert!(!super::thin_wanted(&s));
-        s.dock_backdrop_always = true;
+        assert!(!thin(&s, false, false));
+        assert!(thin(&s, true, false));
+        s.dock_backdrop_hide_maximized = false;
+        s.set_dock_backdrop_always(true);
+        s.dock_thin_when_maximized = false;
+        assert!(!thin(&s, true, false));
         s.dock_window_titles = true;
-        assert!(super::thin_wanted(&s), "task buttons need the thin row");
+        assert!(thin(&s, false, false));
+    }
+
+    #[test]
+    fn vertical_docks_keep_the_full_clock_width() {
+        use crate::settings::{DockPosition, Settings};
+        for edge in [DockPosition::Right, DockPosition::Left] {
+            let mut s = Settings { dock_position: edge, dock_thin_when_maximized: true, ..Default::default() };
+            assert!(!super::thin_wanted(&s));
+            s.set_dock_backdrop_always(true);
+            assert!(!super::thin_wanted(&s));
+        }
     }
 
     #[test]
