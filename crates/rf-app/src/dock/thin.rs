@@ -88,6 +88,18 @@ pub fn titles_wanted(s: &Settings) -> bool {
     s.dock_window_titles && s.dock_backdrop_always && s.dock_maximized_backdrop.is_on() && s.dock_position == crate::settings::DockPosition::Bottom
 }
 
+/// Only the automatic bottom bar shrinks when a window takes the space. Vertical clock columns
+/// stay full width, and switching back to separate islands must not leave a thin centre.
+fn thin_wanted(s: &Settings) -> bool {
+    titles_wanted(s) || (s.dock_thin_when_maximized
+        && s.dock_position == crate::settings::DockPosition::Bottom
+        && !s.dock_side_tall
+        && s.dock_reserve
+        && s.dock_maximized_backdrop.is_on()
+        && !s.dock_backdrop_always
+        && !s.dock_backdrop_hide_maximized)
+}
+
 /// Called with the settings before the islands lay themselves out (the dock's start and each reading of the file).
 pub fn set_window_titles(on: bool) {
     TITLES.store(on, Ordering::Relaxed);
@@ -218,7 +230,7 @@ pub fn band_is_thin(cx: &App) -> bool {
 pub fn band_is_thin_on(_mon: MonId, cx: &App) -> bool {
     match cx.try_global::<ThinHost>() {
         Some(h) => h.enabled,
-        None => cx.try_global::<Settings>().is_some_and(|s| s.dock_thin_when_maximized),
+        None => cx.try_global::<Settings>().is_some_and(thin_wanted),
     }
 }
 
@@ -357,10 +369,10 @@ pub fn docks_changed(cx: &mut App) {
 /// The settings were read: follow the thin-dock and maximised-backdrop switches.
 pub fn on_settings(cx: &mut App) {
     let (want_thin, keep_thin_on_hover, want_backdrop, one_bar) = cx.try_global::<Settings>().map_or((false, false, false, false), |s| {
-        // (task buttons live in the thin bar: the bar is thin with them whatever the thin-dock switch says)
+        let thin = thin_wanted(s);
         (
-            s.dock_thin_when_maximized || titles_wanted(s),
-            s.dock_thin_when_maximized && s.dock_keep_thin_on_hover,
+            thin,
+            thin && s.dock_thin_when_maximized && s.dock_keep_thin_on_hover,
             s.dock_maximized_backdrop.needs_maximized_watch(s.dock_backdrop_always, s.dock_backdrop_hide_maximized),
             (s.dock_backdrop_always || s.dock_backdrop_hide_maximized) && s.dock_maximized_backdrop.is_on(),
         )
@@ -642,7 +654,7 @@ fn next_poll(near: bool) -> u64 {
 /// thin middle island grew back to full size whenever one of them opened over a full-screen window (the dock
 /// should not grow when the tray opens).
 fn open_anything(cx: &App) -> bool {
-    let keep_thin = cx.try_global::<Settings>().is_some_and(|s| s.dock_thin_when_maximized && s.dock_keep_thin_on_hover);
+    let keep_thin = cx.try_global::<ThinHost>().is_some_and(|h| h.keep_thin_on_hover);
     super::app_menu::is_open(cx) || super::island_menu::is_open_on(host::Kind::Middle, cx) || (!keep_thin && super::hover_preview::is_shown(cx))
 }
 
@@ -726,6 +738,36 @@ mod tests {
     }
     use rf_win::dock::layout::{self, ICON_REST};
     use rf_win::dock::magnify::{self, Frame};
+
+    #[test]
+    fn full_islands_keep_their_size_when_the_bar_changes() {
+        use crate::settings::{DockPosition, Settings};
+        let mut s = Settings { dock_thin_when_maximized: true, dock_reserve: true, ..Default::default() };
+        for edge in [DockPosition::Right, DockPosition::Left, DockPosition::Bottom] {
+            s.dock_position = edge;
+            assert!(!super::thin_wanted(&s), "separate islands stay full");
+        }
+        s.set_dock_backdrop_always(true);
+        assert!(!super::thin_wanted(&s), "a permanent bar must not force the icons to shrink");
+        s.dock_backdrop_always = false;
+        assert!(super::thin_wanted(&s), "the automatic bottom bar can still be thin");
+        s.dock_side_tall = true;
+        assert!(!super::thin_wanted(&s));
+        s.dock_side_tall = false;
+        for edge in [DockPosition::Left, DockPosition::Right] {
+            s.dock_position = edge;
+            assert!(!super::thin_wanted(&s), "the clock column needs the full width");
+            s.dock_backdrop_hide_maximized = true;
+            assert!(!super::thin_wanted(&s));
+            s.dock_backdrop_hide_maximized = false;
+        }
+        s.dock_position = DockPosition::Bottom;
+        s.dock_backdrop_hide_maximized = true;
+        assert!(!super::thin_wanted(&s));
+        s.dock_backdrop_always = true;
+        s.dock_window_titles = true;
+        assert!(super::thin_wanted(&s), "task buttons need the thin row");
+    }
 
     #[test]
     fn window_titles_count_only_in_the_one_bar_at_the_bottom() {
