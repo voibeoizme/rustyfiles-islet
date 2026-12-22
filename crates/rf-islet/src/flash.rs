@@ -7,6 +7,8 @@ pub const SHOW_MS: u64 = 1500;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Flash {
+    Language(String),
+    Ejected(char),
     Volume { percent: u8, muted: bool },
     Brightness { percent: u8 },
     /// The screen under the island takes no brightness commands.

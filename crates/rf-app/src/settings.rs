@@ -2879,6 +2879,15 @@ pub fn text_rem() -> f32 {
 }
 
 impl Settings {
+    /// Turning off the island hands alerts back to the Dock. A user can
+    /// still turn off the Dock's alerts separately after that.
+    pub(crate) fn set_islet_enabled(&mut self, on: bool) {
+        if self.islet.enabled && !on {
+            self.dock_hyperisland = true;
+        }
+        self.islet.enabled = on;
+    }
+
     pub(crate) fn apply_text_size(&self) {
         TEXT_PERCENT.store(crate::themes::text_percent().unwrap_or(self.text_percent), Ordering::Relaxed);
     }
@@ -4604,6 +4613,18 @@ mod dock_tests {
         let back = Settings::parse_lenient(&toml::to_string_pretty(&on).unwrap()).unwrap();
         assert!(back.dock_volume_right_click_menu, "on survives a save and a load");
         assert!(!Settings::parse_lenient("dock_volume_right_click_menu = \"yes\"\n").unwrap().dock_volume_right_click_menu, "a wrong value falls back to the default");
+    }
+
+    #[test]
+    fn disabling_islet_hands_alerts_back_to_the_dock() {
+        let mut s = Settings::default();
+        s.set_islet_enabled(true);
+        assert!(s.islet.enabled);
+        s.set_islet_enabled(false);
+        assert!(!s.islet.enabled && s.dock_hyperisland);
+        s.dock_hyperisland = false;
+        s.set_islet_enabled(false);
+        assert!(!s.dock_hyperisland);
     }
 
     #[test]

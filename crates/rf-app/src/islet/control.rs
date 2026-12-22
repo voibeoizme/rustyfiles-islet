@@ -13,7 +13,7 @@ use crate::settings::Settings;
 use crate::islet::settings::IsletSettings;
 
 /// The single-instance group of the island.
-pub const APP: &str = "rustyfiles-islet";
+pub const APP: &str = rf_islet::pipe::INTEGRATED_APP;
 
 /// The command-line argument of the island's process.
 pub const ARG: &str = "--islet";

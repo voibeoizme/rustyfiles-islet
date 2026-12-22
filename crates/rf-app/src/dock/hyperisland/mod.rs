@@ -70,13 +70,65 @@ fn hyper_mut(cx: &mut App) -> Option<&mut Hyper> {
     if cx.has_global::<Hyper>() { Some(cx.global_mut::<Hyper>()) } else { None }
 }
 
-/// The settings were read (at the Dock's start, and whenever the file is read again): HyperIsland starts or stops with its switch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Owners {
+    alerts: Option<&'static str>,
+    clipboard: Option<&'static str>,
+    beside_explorer: bool,
+}
+
+impl Global for Owners {}
+
+impl Owners {
+    fn read() -> Self {
+        Self {
+            alerts: rf_islet::pipe::owner(false),
+            clipboard: rf_islet::pipe::owner(true),
+            beside_explorer: crate::shell::live::current() == Some(crate::shell::ShellMode::Beside),
+        }
+    }
+
+    fn dock_keys(self, quick_alerts: bool) -> bool {
+        self.alerts.is_none() && self.beside_explorer && quick_alerts
+    }
+
+    fn dock_alerts(self, enabled: bool) -> bool {
+        enabled && self.alerts.is_none()
+    }
+}
+
+/// Standalone Islet can start or exit without changing the settings file.
+/// Watch the session signs, not the pipes, and stop the duplicate subscriptions.
 pub(crate) fn on_settings(cx: &mut App) {
-    let want = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_hyperisland);
+    if !cx.has_global::<Owners>() {
+        cx.set_global(Owners::read());
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                let next = Owners::read();
+                cx.update(|cx| {
+                    if *cx.global::<Owners>() != next {
+                        cx.set_global(next);
+                        sync_owner(cx);
+                        crate::clip_panel::sync(cx);
+                    }
+                });
+            }
+        }).detach();
+    }
+    sync_owner(cx);
+}
+
+fn sync_owner(cx: &mut App) {
+    let want = cx.try_global::<crate::settings::Settings>().is_some_and(|s| cx.global::<Owners>().dock_alerts(s.dock_hyperisland));
     match (want, cx.has_global::<Hyper>()) {
         (true, false) => start(cx),
         (false, true) => stop(cx),
         _ => {}
+    }
+    let keys = cx.try_global::<crate::settings::Settings>().is_some_and(|s| cx.global::<Owners>().dock_keys(s.islet.flash_volume));
+    if let Some(sources) = hyper_mut(cx).and_then(|h| h._sources.as_mut()) {
+        sources.sync_keys(keys);
     }
 }
 
@@ -127,6 +179,9 @@ fn stop(cx: &mut App) {
         return;
     }
     let h = cx.remove_global::<Hyper>();
+    if h.shown {
+        let _ = h.window.update(cx, |v, window, cx| v.on_hidden(window, cx));
+    }
     let _ = h.window.update(cx, |_, window, _| window.remove_window());
     log::info!("hyperisland: stopped");
 }
@@ -161,6 +216,10 @@ pub(crate) fn capsule_now(cx: &App) -> Option<([f32; 4], bool, f32)> {
 
 /// Something happened (from the sources, the islands, the view).
 pub fn apply(event: Event, cx: &mut App) {
+    // Events already queued before the next ownership check must not show twice.
+    if matches!(event, Event::Push(_)) && rf_islet::pipe::owner(false).is_some() {
+        return;
+    }
     let now = backdrop::now_ms();
     let Some(h) = hyper_mut(cx) else { return };
     match event {
@@ -371,6 +430,23 @@ impl Motion {
 mod tests {
     use super::Motion;
     use rf_win::dock::layout::Rect;
+
+    #[test]
+    fn dock_yields_to_either_island_and_resumes_on_exit() {
+        let mut owners = super::Owners { alerts: None, clipboard: None, beside_explorer: false };
+        assert!(!owners.dock_keys(true));
+        owners.beside_explorer = true;
+        assert!(owners.dock_keys(true));
+        assert!(!owners.dock_keys(false));
+        assert!(!owners.dock_alerts(false));
+        for app in [rf_islet::pipe::INTEGRATED_APP, rf_islet::pipe::STANDALONE_APP] {
+            owners.alerts = Some(app);
+            assert!(!owners.dock_alerts(true));
+            assert!(!owners.dock_keys(true));
+            owners.alerts = None;
+            assert!(owners.dock_alerts(true));
+        }
+    }
 
     #[test]
     fn the_full_screen_form_moves_on_the_spring_and_lands_exactly() {

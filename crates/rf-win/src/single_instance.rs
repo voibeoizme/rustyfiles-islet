@@ -98,12 +98,21 @@ fn presence_name(what: &str) -> Vec<u16> {
 
 /// Says "`what` is there" until the guard is dropped. `None` when the sign could not be made ours.
 pub fn announce(what: &str) -> Option<Presence> {
+    announce_with_timeout(what, 1000)
+}
+
+/// A UI capability can change while the app is running. Never wait for another owner on the UI thread.
+pub fn try_announce(what: &str) -> Option<Presence> {
+    announce_with_timeout(what, 0)
+}
+
+fn announce_with_timeout(what: &str, timeout_ms: u32) -> Option<Presence> {
     let w = presence_name(what);
     unsafe {
         let h = CreateMutexW(None, true, PCWSTR(w.as_ptr())).ok()?;
         // (it was there already: a waiter of the last one holds it for a moment before letting go; ours once that is done)
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            let got = WaitForSingleObject(h, 1000);
+            let got = WaitForSingleObject(h, timeout_ms);
             if got != WAIT_OBJECT_0 && got != WAIT_ABANDONED {
                 let _ = CloseHandle(h);
                 return None;
@@ -582,6 +591,18 @@ mod app_tests {
             }
         }
         assert_eq!(got, 200);
+    }
+
+    #[test]
+    fn a_ui_capability_can_be_claimed_again_after_its_owner_exits() {
+        let sign = format!("rf-test-alerts-{}", std::process::id());
+        let first = try_announce(&sign).unwrap();
+        let other = sign.clone();
+        assert!(std::thread::spawn(move || try_announce(&other).is_none()).join().unwrap());
+        assert!(is_announced(&sign));
+        drop(first);
+        assert!(!is_announced(&sign));
+        assert!(try_announce(&sign).is_some());
     }
 
     #[test]

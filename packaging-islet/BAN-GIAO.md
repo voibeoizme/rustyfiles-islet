@@ -14,6 +14,8 @@ Khi hợp nhất `v1.3.2` (`2916fe12`), giữ `thin_wanted` trong Dock, `Slot::S
 
 ## Trạng thái để tiếp tục công việc
 
+Ở 0.14.1, Dock kiểm tra tín hiệu phiên của Islet và Islet Next trong `rf-islet/src/pipe.rs`. Khi có đảo, `dock/hyperisland` dừng các nguồn sự kiện trùng. Win+V của shell dùng lịch sử đang hoạt động trên đảo nếu có, không truyền dữ liệu clipboard qua pipe. Khi thử trên Windows, kiểm tra bật/tắt bằng Cài đặt và Thiết lập nhanh, đóng Islet Next, giữ phím âm lượng, đổi ngôn ngữ, Win+V và bật/tắt lịch sử. Giữ tên pipe của hai ứng dụng riêng.
+
 Làm việc tại `C:\Users\phamk\Downloads\rustyfiles-islet`, trên nhánh `main` của fork. Bản 0.13.9 phát hành từ commit `1c3dd253` (code 0.13.9 `8e7fe126` cộng việc viết lại `.github/workflows/build.yml`); các commit sau đó chỉ sửa tài liệu. Commit `7e792641` hợp nhất tag upstream `v1.1.6` (`855359a5`). Các thay đổi từ 0.13.3 đến 0.13.7 đã được commit trên `main` sau commit hợp nhất đó; 0.13.8 hợp nhất tag upstream `v1.2.0`.
 
 Khi hợp nhất 1.3.0 (tag `v1.3.0`, commit `e8df0b43`):

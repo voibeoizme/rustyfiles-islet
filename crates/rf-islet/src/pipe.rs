@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::sync::RwLock;
 
+pub const INTEGRATED_APP: &str = "rustyfiles-islet";
 pub const STANDALONE_APP: &str = "islet-next";
 
 static PIPE_APP: RwLock<&'static str> = RwLock::new(STANDALONE_APP);
@@ -19,6 +20,21 @@ pub fn pipe_app() -> &'static str {
     PIPE_APP.read().map_or(STANDALONE_APP, |s| *s)
 }
 
+/// The Dock only needs to know where to send UI requests. No clipboard content
+/// crosses the pipe. Each sign disappears on exit, including a crash.
+pub fn announce_owner(clipboard: bool) -> Option<rf_win::single_instance::Presence> {
+    rf_win::single_instance::try_announce(&owner_sign(pipe_app(), clipboard))
+}
+
+fn owner_sign(app: &str, clipboard: bool) -> String {
+    format!("{app}-{}", if clipboard { "clipboard" } else { "alerts" })
+}
+
+pub fn owner(clipboard: bool) -> Option<&'static str> {
+    [STANDALONE_APP, INTEGRATED_APP].into_iter()
+        .find(|app| rf_win::single_instance::is_announced(&owner_sign(app, clipboard)))
+}
+
 /// What a message on the island's pipe asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -26,6 +42,10 @@ pub enum Command {
     Reload,
     Screenshot,
     Recording,
+    Clipboard,
+    Language(String),
+    Ejected(char),
+    DockVolume { percent: u8, muted: bool },
     /// Send these files: the island lists the devices for them.
     Share(Vec<PathBuf>),
     /// Open Tools with these files.
@@ -70,6 +90,21 @@ pub fn tools_line(paths: &[PathBuf]) -> String {
 
 pub fn parse_command(line: &str) -> Command {
     let line = line.trim_end_matches(['\r', '\n']);
+    if let Some(code) = line.strip_prefix("language\t")
+        && (1..=16).contains(&code.len()) && !code.chars().any(char::is_control)
+    {
+        return Command::Language(code.to_owned());
+    }
+    if let Some(drive) = line.strip_prefix("ejected\t")
+        && drive.len() == 1 && drive.as_bytes()[0].is_ascii_alphabetic()
+    {
+        return Command::Ejected(drive.as_bytes()[0] as char);
+    }
+    if let Some((level, muted)) = line.strip_prefix("dock-volume\t").and_then(|v| v.split_once('\t'))
+        && let (Ok(percent @ 0..=100), Ok(muted)) = (level.parse::<u8>(), muted.parse::<bool>())
+    {
+        return Command::DockVolume { percent, muted };
+    }
     if let Some(rest) = line.strip_prefix("tool-done\t") {
         let mut parts = rest.split('\t');
         let title = parts.next().unwrap_or_default().to_string();
@@ -90,6 +125,7 @@ pub fn parse_command(line: &str) -> Command {
         return if paths.is_empty() { Command::Nothing } else { Command::Share(paths) };
     }
     match line.trim() {
+        "clipboard" => Command::Clipboard,
         "stop" => Command::Stop,
         "reload" => Command::Reload,
         _ => Command::Nothing,
@@ -99,6 +135,17 @@ pub fn parse_command(line: &str) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dock_commands_only_request_ui_and_reject_invalid_input() {
+        assert_eq!(parse_command("clipboard"), Command::Clipboard);
+        assert_eq!(parse_command("language\tVIE"), Command::Language("VIE".into()));
+        assert_eq!(parse_command("ejected\tF"), Command::Ejected('F'));
+        assert_eq!(parse_command("dock-volume\t75\tfalse"), Command::DockVolume { percent: 75, muted: false });
+        for bad in ["language\t", "language\ta\tb", "ejected\tC:", "dock-volume\t101\ttrue", "clipboard\ttext"] {
+            assert_eq!(parse_command(bad), Command::Nothing);
+        }
+    }
 
     #[test]
     fn messages_are_understood_and_unknown_ones_are_harmless() {

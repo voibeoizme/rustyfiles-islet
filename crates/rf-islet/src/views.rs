@@ -839,6 +839,8 @@ fn flash_pill(me: &Island, size: Size, look: Look, now: u64, window: &Window) ->
     let k = me.k;
     let fs = size.h * 0.36;
     let (icon, text) = match f {
+        Flash::Language(code) => (L::Keyboard, code.clone()),
+        Flash::Ejected(letter) => (L::Usb, t!("Safe to remove {drive}").replace("{drive}", &format!("{letter}:"))),
         Flash::Volume { muted: true, .. } => (L::VolumeX, t!("Muted").to_string()),
         Flash::Volume { percent, .. } => (if *percent == 0 { L::VolumeX } else if *percent < 34 { L::Volume1 } else { L::Volume2 }, format!("{percent}%")),
         Flash::Brightness { percent } => (L::Sun, format!("{percent}%")),

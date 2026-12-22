@@ -4110,5 +4110,8 @@
  "ce8c4c27": "2 đảo",
  "89e90d60": "3 đảo",
  "df1cec73": "Bố cục đảo lúc rảnh",
- "ee068553": "Tách riêng pin hoặc cả thời tiết và pin khi có dữ liệu. Bật các mục này bên dưới."
+ "ee068553": "Tách riêng pin hoặc cả thời tiết và pin khi có dữ liệu. Bật các mục này bên dưới.",
+ "b294e546": "Islet hiện thông báo khi đang chạy. Tắt Islet để chuyển thông báo về Dock.",
+ "20ac4be1": "Có thể tháo {drive} an toàn",
+ "633cecf8": "Islet hoặc Dock nhận phím âm lượng. Tắt để Windows xử lý khi Explorer đang chạy."
 }

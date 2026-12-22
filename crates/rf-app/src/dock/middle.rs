@@ -932,7 +932,7 @@ impl MiddleIsland {
         }
         let key = a.key.clone();
         if target == WheelTarget::Overall {
-            if let Some((volume, muted)) = super::right::turn_system_volume(notches) {
+            if let Some((volume, muted)) = super::right::turn_system_volume(notches, cx) {
                 self.volume_shown(key, Some(rf_win::appvolume::Level { volume, muted }), cx);
             }
             return;

@@ -430,8 +430,18 @@ impl Actions for GpuiActions<'_> {
     fn show_input_panel(&mut self, view: View) {
         let (on, win_key) = self.cx.try_global::<Settings>().map_or((false, false), |s| (s.shell_clip_panel, s.shell_win_key));
         // (our own clipboard panel when it is switched on; when it cannot open, Windows' panel as before)
-        if clip_panel_takes(view, on, win_key, super::live::current()) && crate::clip_panel::toggle(self.cx) {
-            return;
+        if clip_panel_takes(view, on, win_key, super::live::current()) {
+            if let Some(app) = rf_islet::pipe::owner(true) {
+                self.cx.background_executor().spawn(async move {
+                    if !rf_win::single_instance::send_to(app, "clipboard") {
+                        let _ = input_panel::show(View::Clipboard);
+                    }
+                }).detach();
+                return;
+            }
+            if crate::clip_panel::toggle(self.cx) {
+                return;
+            }
         }
         self.cx.background_executor().spawn(async move {
             if let Err(e) = input_panel::show(view) {

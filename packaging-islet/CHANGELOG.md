@@ -7,6 +7,9 @@ Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfil
 - Hợp nhất [Rustyfiles 1.3.2](https://github.com/gelenmedya/rustyfiles/releases/tag/v1.3.2), gồm các bản vá bảo mật, tuỳ chọn chụp bằng HyperSnip, chủ đề ZIP có phông chữ riêng và hiệu ứng Dock mới.
 - **Dock** giữ cụm ứng dụng ở kích thước đầy đủ khi đặt bên trái, bên phải, dùng ba đảo riêng hoặc luôn dùng một thanh. Dock dưới vẫn có thể thu mỏng khi tự chuyển sang một thanh lúc phóng to cửa sổ hoặc hiện tiêu đề cửa sổ.
 - **Chụp màn hình** từ Islet vẫn mở trình chú thích của đảo kể cả khi Rustyfiles dùng HyperSnip. Phím dự phòng Win+Shift+S của Rustyfiles có vị trí đăng ký riêng với các phím chụp, quay và dừng USB.
+- **Thông báo Islet và Dock** chỉ hiển thị ở một nơi. Khi Islet hoặc Islet Next chạy, HyperIsland tạm dừng và Dock chuyển thông báo đổi ngôn ngữ, tháo USB và chỉnh âm lượng sang đảo. Tắt Islet trong Rustyfiles sẽ bật lại HyperIsland trên Dock. Khi dùng Explorer, có thể tắt Báo nhanh để trả phím âm lượng cho Windows.
+- **Clipboard** khi dùng shell Rustyfiles và đã bật bảng Win+V, phím này mở thẻ Clipboard của Islet nếu đảo đang lưu lịch sử. Dock tạm dừng ghi riêng và giữ lịch sử trước đó trong bộ nhớ cho đến khi tắt bảng hoặc thoát Dock. Không chuyển nội dung clipboard giữa các tiến trình.
+- **Chụp màn hình và chuyển đổi** dùng chung cách gọi trình chụp, xử lý màu ảnh Windows và xuất trang PDF theo DPI. Islet giữ cửa sổ chú thích và các tuỳ chọn bố cục PDF riêng.
 - **Màu nền đảo** khi Windows dùng nền đen đơn sắc, nếu lớp kính báo nền sáng hơn thực tế, đảo thu gọn yêu cầu lấy lại nền và tạm dùng màu tối trung tính trong lúc chờ.
 - **Bố cục đảo lúc rảnh** cho chọn 1, 2 hoặc 3 đảo. Có thể tách thời tiết và pin khỏi đồng hồ. Mục bị tắt hoặc chưa có dữ liệu không chiếm chỗ.
 - **Kích thước đảo** có thanh kéo từ 80% đến 115%, mỗi nấc 5%. Nhấp đúp vào thanh để về mặc định 85%.

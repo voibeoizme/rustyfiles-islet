@@ -365,6 +365,8 @@ pub struct Island {
     /// The pictures of the history, by key.
     pub(super) pictures: std::collections::HashMap<u64, Arc<gpui_kit::Image>>,
     clip_seq: u32,
+    alert_owner: Option<rf_win::single_instance::Presence>,
+    clipboard_owner: Option<rf_win::single_instance::Presence>,
     /// The clipboard's number after the island itself wrote to it (that copy is not shown as new).
     own_seq: u32,
     /// "Copied" shows on the pill since then.
@@ -1811,6 +1813,9 @@ impl Island {
 
     /// Quick paste follows its setting (and the clipboard's: it pastes from the history).
     fn sync_quick_paste(&mut self) {
+        if self.alert_owner.is_some() && self.s.clipboard != self.clipboard_owner.is_some() {
+            self.clipboard_owner = if self.s.clipboard { pipe::announce_owner(true) } else { None };
+        }
         let want = self.s.clipboard && self.s.quick_paste;
         if want && self.quick.is_none() {
             let tx = self.events.clone();
@@ -3746,6 +3751,8 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
         tab: Tab::Home,
         clips: History::default(),
         pictures: Default::default(),
+        alert_owner: messages.as_ref().and_then(|_| pipe::announce_owner(false)),
+        clipboard_owner: None,
         clip_seq: rf_win::clipboard::sequence(),
         own_seq: 0,
         copied_at: 0,
@@ -4034,6 +4041,36 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
                             break;
                         }
                     }
+                    Command::Clipboard => cx.update(|cx| view.update(cx, |me, cx| {
+                        if me.s.clipboard && !me.hidden && me.editing.is_none()
+                            && matches!(me.view, View::Rest | View::Big | View::Clock | View::Player | View::ClockMini)
+                        {
+                            if matches!(me.view, View::Clock | View::Big) && me.tab == Tab::Clipboard {
+                                me.go(me.rest_view(), cx);
+                            } else {
+                                me.go(View::Clock, cx);
+                                me.set_tab(Tab::Clipboard, cx);
+                            }
+                        } else {
+                            // Do not close a note, recording or file transfer to handle Win+V.
+                            cx.background_executor().spawn(async move {
+                                use rf_win::shellhost::input_panel;
+                                let _ = input_panel::show(input_panel::View::Clipboard);
+                            }).detach();
+                        }
+                    })),
+                    Command::Language(_) | Command::Ejected(_) | Command::DockVolume { .. } => cx.update(|cx| view.update(cx, |me, cx| {
+                        use super::flash::Flash;
+                        let flash = match command {
+                            Command::Language(code) => Flash::Language(code),
+                            Command::Ejected(letter) => Flash::Ejected(letter),
+                            Command::DockVolume { percent, muted } if me.s.flash_volume => Flash::Volume { percent, muted },
+                            _ => return,
+                        };
+                        me.flash.push(flash, backdrop::now_ms());
+                        me.retarget(cx);
+                        cx.notify();
+                    })),
                     Command::Screenshot => cx.update(|cx| view.update(cx, |me, cx| { if me.s.screenshot { me.shoot(cx); } })),
                     Command::Recording => cx.update(|cx| view.update(cx, |me, cx| {
                         if me.rec.is_some() || me.rec_count.is_some() { me.record_stop(cx); } else if me.s.recording { me.record_go(cx); }

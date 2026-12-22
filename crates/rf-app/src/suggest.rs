@@ -392,7 +392,7 @@ fn turn(item: Item, on: bool, cx: &mut App) {
         }),
         Item::CatchExplorer => settings::update(cx, |s| s.catch_explorer_windows = on),
         Item::Dock => settings::update(cx, |s| s.dock_enabled = on),
-        Item::Islet => settings::update(cx, |s| s.islet.enabled = on),
+        Item::Islet => settings::update(cx, |s| s.set_islet_enabled(on)),
         Item::Glass => settings::update(cx, |s| {
             s.backdrop = if on {
                 BackdropPref::Glass

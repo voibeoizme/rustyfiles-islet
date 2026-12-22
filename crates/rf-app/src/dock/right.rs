@@ -1005,7 +1005,7 @@ impl RightIsland {
         if notches == 0 {
             return;
         }
-        let Some((after, muted)) = turn_system_volume(notches) else { return };
+        let Some((after, muted)) = turn_system_volume(notches, cx) else { return };
         cx.stop_propagation();
         // the tip above the symbol says the new level at once (the snapshot may not have it yet)
         if self.tip_on == Some(OwnTip::Status(Status::Volume))
@@ -1026,7 +1026,7 @@ impl RightIsland {
 /// so the level can grow (issue 3420). The new level and whether it is muted come back for the tip or the icon to show at once (the
 /// snapshot may not have it yet); `None` when there is no sound device to turn. The volume symbol of the right island and, with
 /// `dock_scroll_volume_overall`, the wheel over a dock icon both turn the system by this one rule (issue 3604).
-pub(super) fn turn_system_volume(notches: i32) -> Option<(f32, bool)> {
+pub(super) fn turn_system_volume(notches: i32, cx: &mut App) -> Option<(f32, bool)> {
     let now = rf_win::sysstatus::audio::snapshot().filter(|s| s.available)?;
     let after = volume_after_notches(now.volume, notches);
     let unmute = wheel_unmutes(now.muted, notches, after);
@@ -1036,7 +1036,11 @@ pub(super) fn turn_system_volume(notches: i32) -> Option<(f32, bool)> {
     if unmute {
         rf_win::sysstatus::audio::set_muted(false);
     }
-    Some((after, now.muted && !unmute))
+    let muted = now.muted && !unmute;
+    if rf_islet::pipe::owner(false).is_some() {
+        super::hyperisland::sources::push(rf_win::dock::hyperisland::Activity::Volume { level: after, muted }, cx);
+    }
+    Some((after, muted))
 }
 
 /// The volume symbol's tip: its name and the level ("Ses: 42 %"), or that it is muted.

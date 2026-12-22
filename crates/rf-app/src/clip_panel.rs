@@ -200,8 +200,9 @@ pub fn sync(cx: &mut App) {
     use std::sync::atomic::Ordering;
     // (also only while the shell's keyboard layer runs: without it nothing opens the panel, and a history nobody can look at or
     // clear must not go on recording)
-    let want = crate::shell::keylayer::takes_shell_chords(cx)
+    let enabled = crate::shell::keylayer::takes_shell_chords(cx)
         && cx.try_global::<Settings>().is_some_and(|s| s.shell_clip_panel && crate::shell::keylayer::combos_wanted(s.shell_win_key, crate::shell::live::current()));
+    let want = enabled && rf_islet::pipe::owner(true).is_none();
     let running = LISTENER.lock().is_some();
     if want && !running {
         if STARTING.swap(true, Ordering::AcqRel) {
@@ -214,7 +215,7 @@ pub fn sync(cx: &mut App) {
                 .background_executor()
                 .spawn(async move {
                     listener::start(|kept| {
-                        if LISTENER.lock().is_some() {
+                        if LISTENER.lock().is_some() && rf_islet::pipe::owner(true).is_none() {
                             history().lock().add(kept, now_ms());
                             CHANGES.fetch_add(1, Ordering::Relaxed);
                         }
@@ -240,6 +241,10 @@ pub fn sync(cx: &mut App) {
         if let Some(l) = l {
             l.stop();
         }
+    }
+    // A handoff pauses the Dock listener. Keep its existing pins and entries
+    // in memory until the panel itself is switched off or the process exits.
+    if !enabled {
         history().lock().clear(false);
     }
 }

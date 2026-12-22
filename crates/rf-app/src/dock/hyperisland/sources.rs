@@ -8,7 +8,7 @@
 //! iPhone, where the Control Center's slider brings no volume pop-up). A volume key beside another shell shows nothing here because
 //! that shell already shows its own volume bar (issue 2698).
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
@@ -158,6 +158,9 @@ fn keep_cover(now: &MediaSession) -> bool {
 /// The subscriptions; dropping them stops every source.
 pub struct Sources {
     _audio: Subscription,
+    volume_keys: Option<rf_win::volkeys::Hook>,
+    volume_state: Arc<rf_win::volkeys::Shared>,
+    events: UnboundedSender<Event>,
     _watch: Subscription,
     _power: Subscription,
     _bluetooth: Subscription,
@@ -166,6 +169,25 @@ pub struct Sources {
 }
 
 impl Sources {
+    /// Beside Explorer, use the same key handler as Islet so Windows does not
+    /// also show its own bar. In shell mode the Dock already handles these keys.
+    pub fn sync_keys(&mut self, enabled: bool) {
+        let state = &self.volume_state;
+        state.enabled.store(enabled, Ordering::Relaxed);
+        if enabled && self.volume_keys.is_none() {
+            let tx = self.events.clone();
+            let ctl = std::sync::Mutex::new(rf_win::volkeys::VolumeControl::default());
+            self.volume_keys = rf_win::volkeys::start(state.clone(), move |key| {
+                let mut control = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(level) = control.apply(key, Instant::now(), &mut rf_win::shellhost::appcmd::SystemOutputs) {
+                    let _ = tx.unbounded_send(Event::Push(Activity::Volume { level: level.volume, muted: level.muted }));
+                }
+            });
+        } else if !enabled && !state.held.load(Ordering::Acquire) {
+            self.volume_keys = None;
+        }
+    }
+
     /// Previous, play / pause or next, from the expanded music form.
     pub fn transport(&self, t: Transport) {
         self.media.transport(t);
@@ -174,7 +196,17 @@ impl Sources {
 
 /// News from the Dock's islands (the keyboard language, a safe eject); nothing happens while HyperIsland is off.
 pub fn push(a: Activity, cx: &mut App) {
-    super::apply(Event::Push(a), cx);
+    if let Some(app) = rf_islet::pipe::owner(false) {
+        let line = match &a {
+            Activity::Language { code } => format!("language\t{code}"),
+            Activity::SafeToRemove { letter, .. } => format!("ejected\t{letter}"),
+            Activity::Volume { level, muted } => format!("dock-volume\t{}\t{muted}", audio::percent(*level)),
+            _ => return,
+        };
+        cx.background_executor().spawn(async move { rf_win::single_instance::send_to(app, &line); }).detach();
+    } else {
+        super::apply(Event::Push(a), cx);
+    }
 }
 
 /// Starts the sources; their news reaches `super::apply` on the Dock's thread.
@@ -183,7 +215,11 @@ pub fn start(cx: &mut App) -> Sources {
     let audio_tx: UnboundedSender<Event> = tx.clone();
     // (the first reading is the state at the start, not a change: it is only remembered)
     let last = std::sync::Mutex::new(None::<(f32, bool)>);
+    let volume_state = Arc::new(rf_win::volkeys::Shared::default());
+    volume_state.shown.store(true, Ordering::Relaxed);
+    let device = volume_state.clone();
     let audio_sub = audio::subscribe(move |snap| {
+        device.has_device.store(snap.available, Ordering::Relaxed);
         if !snap.available {
             return;
         }
@@ -231,7 +267,7 @@ pub fn start(cx: &mut App) -> Sources {
         }
         *prev = Some((now.title.clone(), now.artist.clone(), now.playing));
     });
-    let watch_tx = tx;
+    let watch_tx = tx.clone();
     // (Windows sends the panel's brightness once when the watch registers, and again with the same value at times: only a real change
     // is news)
     let last_brightness = std::sync::Mutex::new(None::<u32>);
@@ -251,7 +287,7 @@ pub fn start(cx: &mut App) -> Sources {
             cx.update(|cx| super::apply(event, cx));
         }
     });
-    Sources { _audio: audio_sub, _watch: watch, _power: power_sub, _bluetooth: bt_sub, media: media_watch, _pump: pump }
+    Sources { volume_state, volume_keys: None, events: tx, _audio: audio_sub, _watch: watch, _power: power_sub, _bluetooth: bt_sub, media: media_watch, _pump: pump }
 }
 
 #[cfg(test)]
