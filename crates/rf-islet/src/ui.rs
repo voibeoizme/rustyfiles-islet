@@ -286,7 +286,7 @@ pub mod prompt {
             f(title, detail, initial, placeholder, ok_label, on_ok, window, cx);
             return;
         }
-        show_builtin(title, detail, initial, placeholder, ok_label, on_ok, window, cx);
+        show_builtin(title, detail, initial, placeholder, ok_label, PromptAction::Text(on_ok), window, cx);
     }
 
     pub fn edit_idle_text(current: String, window: &mut Window, cx: &mut App, save: fn(String, &mut App)) {
@@ -295,22 +295,10 @@ pub mod prompt {
     }
 
     pub fn edit_countdown(name: String, date: String, window: &mut Window, cx: &mut App, save: fn(String, String, &mut App)) {
-        ask_text(crate::t!("Event name"), None, name, String::new(), crate::t!("Next"),
-            Box::new(move |name, window, cx| {
-                ask_date(crate::rest::clip_text(&name), date, false, window, cx, save);
-            }), window, cx);
-    }
-
-    fn ask_date(name: String, date: String, invalid: bool, window: &mut Window, cx: &mut App, save: fn(String, String, &mut App)) {
-        let error = invalid.then(|| crate::t!("Invalid date. Use YYYY-MM-DD.").to_string());
-        ask_text(crate::t!("Event date"), error, date, "YYYY-MM-DD".into(), crate::t!("Save"),
-            Box::new(move |date, window, cx| {
-                if crate::rest::parse_date(&date).is_some() {
-                    save(name, date.trim().into(), cx);
-                } else {
-                    ask_date(name, date, true, window, cx, save);
-                }
-            }), window, cx);
+        // The host closes its active prompt after the callback, including any
+        // replacement prompt opened by that callback. Keep both fields together.
+        show_builtin(crate::t!("Day countdown"), None, name, String::new(), crate::t!("Save"),
+            PromptAction::Countdown { date, save }, window, cx);
     }
 
     type ShortcutSave = Box<dyn FnOnce(String, &mut App)>;
@@ -478,18 +466,38 @@ pub mod prompt {
         });
     }
 
+    use gpui_kit::component::input::{Input, InputEvent, InputState};
+
+    enum PromptAction<D> {
+        Text(PromptCallback),
+        Countdown { date: D, save: fn(String, String, &mut App) },
+    }
+
     struct BuiltinPrompt {
         title: &'static str,
         detail: Option<String>,
-        input: Entity<gpui_kit::component::input::InputState>,
+        input: Entity<InputState>,
         ok_label: &'static str,
-        on_ok: Option<PromptCallback>,
+        action: Option<PromptAction<Entity<InputState>>>,
+        invalid_date: bool,
+        _events: Vec<Subscription>,
     }
 
     impl BuiltinPrompt {
         fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
             let text = self.input.read(cx).value().to_string();
-            if let Some(cb) = self.on_ok.take() {
+            if let Some(PromptAction::Countdown { date, save }) = &self.action {
+                let value = date.read(cx).value();
+                let Some((name, value)) = crate::rest::countdown_fields(&text, &value) else {
+                    self.invalid_date = true;
+                    date.update(cx, |s, cx| s.focus(window, cx));
+                    cx.notify();
+                    return;
+                };
+                save(name, value, cx);
+                self.action = None;
+                window.remove_window();
+            } else if let Some(PromptAction::Text(cb)) = self.action.take() {
                 window.remove_window();
                 cb(text, window, cx);
             }
@@ -500,7 +508,10 @@ pub mod prompt {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             super::theme::apply_window_style(window, cx);
             let p = super::theme::WindowPalette::for_window(window);
-            let input = self.input.clone();
+            let date = match &self.action {
+                Some(PromptAction::Countdown { date, .. }) => Some(date),
+                _ => None,
+            };
             v_flex()
                 .size_full()
                 .p(px(16.))
@@ -509,7 +520,14 @@ pub mod prompt {
                 .text_color(p.text)
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(self.title))
                 .when_some(self.detail.clone(), |d, text| d.child(div().text_xs().text_color(p.text_secondary).child(text)))
-                .child(gpui_kit::component::input::Input::new(&input))
+                .when(date.is_some(), |d| d.child(div().text_xs().child(crate::t!("Event name"))))
+                .child(Input::new(&self.input))
+                .when_some(date, |d, date| d
+                    .child(div().text_xs().child(format!("{} (YYYY-MM-DD)", crate::t!("Event date"))))
+                    .child(Input::new(date))
+                    .when(self.invalid_date, |d| d.child(div().text_xs().text_color(p.danger)
+                        .child(crate::t!("Invalid date. Use YYYY-MM-DD.")))))
+
                 .child(
                     h_flex()
                         .w_full()
@@ -550,14 +568,18 @@ pub mod prompt {
         initial: String,
         placeholder: String,
         ok_label: &'static str,
-        on_ok: PromptCallback,
+        action: PromptAction<String>,
         parent: &mut Window,
         cx: &mut App,
     ) {
         let mut bounds = parent.bounds();
-        bounds.origin.x += (bounds.size.width - px(360.)) / 2.;
-        bounds.origin.y += (bounds.size.height - px(170.)) / 2.;
-        bounds.size = size(px(360.), px(170.));
+        let dialog = match &action {
+            PromptAction::Text(_) => size(px(360.), px(170.)),
+            PromptAction::Countdown { .. } => size(px(400.), px(320.)),
+        };
+        bounds.origin.x += (bounds.size.width - dialog.width) / 2.;
+        bounds.origin.y += (bounds.size.height - dialog.height) / 2.;
+        bounds.size = dialog;
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions { title: Some(title.into()), appears_transparent: true, ..Default::default() }),
@@ -574,7 +596,36 @@ pub mod prompt {
                 }
                 st
             });
-            cx.new(|_| BuiltinPrompt { title, detail, input, ok_label, on_ok: Some(on_ok) })
+            cx.new(|cx: &mut Context<BuiltinPrompt>| {
+                let mut events = Vec::new();
+                let action = match action {
+                    PromptAction::Text(cb) => PromptAction::Text(cb),
+                    PromptAction::Countdown { date, save } => {
+                        let date = cx.new(|cx| {
+                            let mut st = InputState::new(window, cx).placeholder("YYYY-MM-DD");
+                            st.set_value(date, window, cx);
+                            st
+                        });
+                        let next = date.clone();
+                        events.push(cx.subscribe_in(&input, window, move |_, _, ev: &InputEvent, window, cx| {
+                            if let InputEvent::PressEnter { .. } = ev {
+                                next.update(cx, |s, cx| s.focus(window, cx));
+                            }
+                        }));
+                        events.push(cx.subscribe_in(&date, window, |me, _, ev: &InputEvent, window, cx| {
+                            if let InputEvent::PressEnter { .. } = ev {
+                                me.submit(window, cx);
+                            } else if matches!(ev, InputEvent::Change) && me.invalid_date {
+                                me.invalid_date = false;
+                                cx.notify();
+                            }
+                        }));
+                        input.update(cx, |s, cx| s.focus(window, cx));
+                        PromptAction::Countdown { date, save }
+                    }
+                };
+                BuiltinPrompt { title, detail, input, ok_label, action: Some(action), invalid_date: false, _events: events }
+            })
         });
     }
 }

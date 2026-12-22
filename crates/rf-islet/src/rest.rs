@@ -86,6 +86,11 @@ pub fn clip_text(s: &str) -> String {
     chars.into_iter().collect::<String>().trim_end().to_string()
 }
 
+pub(crate) fn countdown_fields(name: &str, date: &str) -> Option<(String, String)> {
+    parse_date(date)?;
+    Some((clip_text(name), date.trim().to_owned()))
+}
+
 /// A day typed as `YYYY-MM-DD` (exactly that, and a real day).
 pub fn parse_date(s: &str) -> Option<(i32, u32, u32)> {
     let mut p = s.trim().split('-');
@@ -194,6 +199,14 @@ mod tests {
         assert_eq!(clip_text(&edge), "a".repeat(39));
         let double = format!("{}e\u{0323}\u{0302}", "a".repeat(38));
         assert_eq!(clip_text(&double), "a".repeat(38));
+    }
+
+    #[test]
+    fn countdown_saves_both_fields_only_after_a_valid_date() {
+        let name = "  My  event ";
+        assert_eq!(countdown_fields(name, ""), None);
+        assert_eq!(countdown_fields(name, "2027-02-29"), None);
+        assert_eq!(countdown_fields(name, " 2028-02-29 "), Some(("My event".into(), "2028-02-29".into())));
     }
 
     #[test]
