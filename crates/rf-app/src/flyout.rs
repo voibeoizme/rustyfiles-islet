@@ -13,6 +13,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::glass_watch::{self, PopupGlass};
+#[cfg(target_os = "linux")]
+use crate::gpui_platform_windows;
 use crate::theme::Palette;
 
 /// Builds the flyout content on every frame (so it always shows the current state).
@@ -76,8 +78,10 @@ pub fn toggle(key: &'static str, pos: Point<Pixels>, width: f32, body: Body, exp
     let material = cx.global::<crate::settings::Settings>().menu_material;
     let chosen = material.for_panel(crate::glass::liquid(crate::look::window::hwnd_of(owner)), explorer_style, crate::settings::materials_available(), crate::settings::glass_available());
     let (liquid, explorer_style, backdrop) = match chosen {
-        Some((liquid, bg, opaque)) => (liquid, opaque, bg),
-        None => (liquid, explorer_style, if explorer_style { WindowBackgroundAppearance::Opaque } else { crate::theme::popup_material(liquid) }),
+        // When the material resolves to Opaque (explorer style), use Transparent for the window
+        // background so the rounded corners are transparent instead of white.
+        Some((liquid, bg, opaque)) => (liquid, opaque, if opaque { WindowBackgroundAppearance::Transparent } else { bg }),
+        None => (liquid, explorer_style, if explorer_style { WindowBackgroundAppearance::Transparent } else { crate::theme::popup_material(liquid) }),
     };
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, size(px(width), px(80.))))),

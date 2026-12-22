@@ -24,6 +24,8 @@ pub enum Slot {
     Recording,
     /// Stopping or resuming a USB drive (#3065).
     UsbStop,
+    /// Win+Shift+S while rustyfiles is the shell.
+    ShellSnip,
 }
 
 impl Slot {
@@ -146,6 +148,17 @@ pub fn set_second(keys: Option<&str>) -> Result<(), HotkeyError> {
     set_for(Slot::UsbStop, keys)
 }
 
+/// Where a press of the third hotkey (the snip's Win+Shift+S) goes (called on the hotkey thread; the newest caller wins).
+pub fn set_third_handler(f: impl Fn() + Send + 'static) {
+    set_handler_for(Slot::ShellSnip, f);
+}
+
+/// The third hotkey (the snip's Win+Shift+S while no Explorer is the shell): makes `keys` the hotkey, or drops it. Same answer as
+/// [`set`].
+pub fn set_third(keys: Option<&str>) -> Result<(), HotkeyError> {
+    set_for(Slot::ShellSnip, keys)
+}
+
 /// "alt-space" → (MOD_ALT, VK_SPACE). A modifier is required (a bare key would be taken from
 /// every app).
 pub fn parse(keys: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
@@ -208,6 +221,14 @@ pub fn parse(keys: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_snip_does_not_replace_an_islet_or_usb_shortcut() {
+        use super::Slot::*;
+        let mut ids = [QuickSearch, Screenshot, Recording, UsbStop, ShellSnip].map(|slot| slot.id());
+        ids.sort_unstable();
+        assert!(ids.windows(2).all(|pair| pair[0] != pair[1]));
+    }
 
     #[test]
     fn parses_shortcuts() {

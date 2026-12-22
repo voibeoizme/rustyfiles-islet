@@ -157,6 +157,57 @@ enum SelfTest {
         check(GitRepo.repoRoot(repo.appendingPathComponent("src/deep"))?.standardizedFileURL.path == repo.standardizedFileURL.path,
               "a folder in a repository finds its root")
 
+        // 0-. Settings in categories (as on Windows since 2026-12-07): every setting the long pages
+        // had is on exactly one sub-page, none twice, none lost; each category has a sub-page
+        do {
+            let before = SettingsContent.everyRow().compactMap(\.title).sorted()
+            let after = SettingsPage.allCases.flatMap { SettingsContent.rows($0).compactMap(\.title) }.sorted()
+            if before != after {
+                let diff = Set(before + after).filter { t in before.filter { $0 == t }.count != after.filter { $0 == t }.count }
+                print("settings not on exactly one sub-page: \(diff.sorted())")
+            }
+            check(before == after, "every setting is on exactly one sub-page of Settings")
+            check(SettingsCategory.allCases.allSatisfy { !$0.pages.isEmpty }, "every Settings category has a sub-page")
+        }
+
+        // 0a. browsing a repository someone else made runs nothing its own settings name (a private
+        // security report): its file monitor and its filters are programs git would start by itself
+        if FileManager.default.isExecutableFile(atPath: AppSettings.gitProgram) {
+            let evil = root.appendingPathComponent("evil-repo")
+            let ran1 = root.appendingPathComponent("fsmonitor-ran"), ran2 = root.appendingPathComponent("filter-ran")
+            try? fm.createDirectory(at: evil, withIntermediateDirectories: true)
+            func git(_ a: [String]) {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: AppSettings.gitProgram)
+                p.arguments = a
+                p.currentDirectoryURL = evil
+                p.standardOutput = FileHandle.nullDevice
+                p.standardError = FileHandle.nullDevice
+                try? p.run()
+                p.waitUntilExit()
+            }
+            git(["init", "-q"])
+            try? "a\n".write(to: evil.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+            git(["-c", "user.name=t", "-c", "user.email=t@t", "add", "a.txt"])
+            git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "a"])
+            try? "a changed\n".write(to: evil.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+            try? "* filter=evil\n".write(to: evil.appendingPathComponent(".gitattributes"), atomically: true, encoding: .utf8)
+            git(["config", "core.fsmonitor", "touch '\(ran1.path)'; false"])
+            git(["config", "filter.evil.clean", "touch '\(ran2.path)'; cat"])
+            let info = GitRepo.info(evil), states = GitStatus.read(evil)
+            check(!fm.fileExists(atPath: ran1.path) && !fm.fileExists(atPath: ran2.path),
+                  "browsing a repository runs neither its file monitor nor its filters")
+            check(info != nil && states?["a.txt"] == String(localized: "Modified"), "its branch and its changes are still read")
+            let listed = { (s: String) in Data(s.replacingOccurrences(of: "|", with: "\0").utf8) }
+            if case .success(let o) = GitRepo.overrides(from: listed("global|filter.lfs.clean|local|filter.x.smudge|command|core.untrackedcache|")) {
+                check(o.contains("filter.x.clean=") && !o.contains("filter.lfs.clean="), "the repository's filters are switched off, the user's own are kept")
+            } else { check(false, "the repository's filters are switched off, the user's own are kept") }
+            if case .failure = GitRepo.overrides(from: listed("local|filter.a=b.clean|command|core.untrackedcache|")),
+               case .failure = GitRepo.overrides(from: listed("local|filter.x.clean|")) {
+                check(true, "a filter name that cannot be passed safely, or a cut listing, stops git")
+            } else { check(false, "a filter name that cannot be passed safely, or a cut listing, stops git") }
+        }
+
         // 0b. a two-finger swipe as macOS 26 sends it: a .began with no movement, movement on
         // .changed, the end as .cancelled (issue 430); and a vertical scroll that is not one
         func scroll(_ v: SwipeScrollView, _ phase: Int64, dx: Int32, dy: Int32 = 0) {
@@ -349,7 +400,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { finish(root) } } } } } } } } }
+                                unreadable(root) { links(root) { inside(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { finish(root) } } } } } } } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -679,6 +730,12 @@ enum SelfTest {
         }
         check(FinderAlias.folder(alias)?.standardizedFileURL == target.standardizedFileURL && FinderAlias.folder(target) == nil,
               "a folder's alias resolves to the folder, the folder itself is no alias")
+        let link = dir.appendingPathComponent("link")
+        try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        check(FinderAlias.original(alias)?.standardizedFileURL == target.standardizedFileURL
+              && FinderAlias.original(link)?.standardizedFileURL == target.standardizedFileURL
+              && FinderAlias.original(target) == nil,
+              "an alias and a link have an original to show, a plain folder has none (issue 3774)")
         let wc = AppDelegate.shared.openWindow(at: dir)
         let d = UserDefaults.standard, was = d.object(forKey: "viewMode")
         wc.list.setViewMode(.details)
@@ -728,5 +785,52 @@ enum SelfTest {
             check(false, "a folder with its own icon shows it in the list (issue 2343)")
         }
         done()
+    }
+
+    /// 21. a mouse wheel turned down moves the List (filled column by column) sideways (issue 3287).
+    private static func listWheel(_ root: URL, then done: @escaping () -> Void) {
+        let dir = root.appendingPathComponent("list-wheel")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for i in 0..<400 {
+            FileManager.default.createFile(atPath: dir.appendingPathComponent(String(format: "a file with a long enough name %03d.txt", i)).path, contents: nil)
+        }
+        let wc = AppDelegate.shared.openWindow(at: dir)
+        func waitUntil(_ ready: @escaping () -> Bool, then next: @escaping (Bool) -> Void) {
+            let deadline = Date().addingTimeInterval(6)
+            func poll() {
+                if ready() { return next(true) }
+                if Date() >= deadline { return next(false) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { MainActor.assumeIsolated { poll() } }
+            }
+            poll()
+        }
+        // A scroll view does not move for a wheel event made here (it takes only the window's own
+        // event stream), so this checks what the List hands on: the wheel turned into sideways.
+        func wheelTest() {
+            waitUntil({ wc.list.listByColumns && wc.list.tiles.numberOfItems(inSection: 0) == 400 }) { ready in
+                var ok = false
+                if let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -3, wheel2: 0, wheel3: 0),
+                   let e = NSEvent(cgEvent: cg) {
+                    let t = TileCollectionView.sideways(e)
+                    ok = e.scrollingDeltaY != 0 && t.scrollingDeltaX == e.scrollingDeltaY && t.scrollingDeltaY == 0
+                }
+                check(ready && ok, "a mouse wheel moves the List sideways (issue 3287)")
+                wc.close()
+                done()
+            }
+        }
+        // the folder is read first: a load that ends later would put back the folder's own layout
+        waitUntil({ wc.list.folder?.count() == 400 }) { _ in
+            // the List fills by columns only without groups; the user's own settings are used,
+            // so the layout is put back as it was
+            let d = UserDefaults.standard, keys = ["viewMode", "groupBy", "folderLayouts"]
+            let was = keys.map { d.object(forKey: $0) }
+            wc.list.group(by: .none)
+            wc.list.setViewMode(.list)
+            for (key, value) in zip(keys, was) {
+                if let value { d.set(value, forKey: key) } else { d.removeObject(forKey: key) }
+            }
+            wheelTest()
+        }
     }
 }

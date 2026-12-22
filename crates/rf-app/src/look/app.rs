@@ -2,6 +2,8 @@
 //! rustyfiles'tan iletiler (`ipc::Msg`) ve isteğe bağlı sistem geneli klavye kancasıyla çalışır.
 //! rustyfiles'ın `settings.toml`'undan yalnız dil ve temayı okur, hiç yazmaz.
 
+#[cfg(target_os = "linux")]
+use crate::gpui_platform_windows;
 use gpui_kit::*;
 
 use super::config::LookSettings;
@@ -249,6 +251,23 @@ pub fn main() {
         sync_tray(cx);
         // önizleme penceresi kapanınca DirectLook çalışmayı sürdürür (arka planda bekler)
         cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
+        // A drive that is about to be ejected: a preview of a file on it closes (issue 4225: Windows' event log named directlook.exe
+        // beside rustyfiles.exe as holding the disk; the file shown, its folder's watch and the working directory are handles on it).
+        // The working directory is left by `rf_win::removal` itself.
+        {
+            let (tx, mut rx) = futures::channel::mpsc::unbounded::<(char, std::sync::mpsc::Sender<()>)>();
+            rf_win::removal::start(move |letter, ack| {
+                let _ = tx.unbounded_send((letter, ack));
+            });
+            cx.spawn(async move |cx| {
+                use futures::StreamExt;
+                while let Some((letter, ack)) = rx.next().await {
+                    cx.update(|cx| LookManager::release_drive(letter, cx));
+                    let _ = ack.send(());
+                }
+            })
+            .detach();
+        }
         cx.on_window_closed(|cx, _| {
             if !LookManager::is_visible(cx) {
                 let stays = cx.global::<LookSettings>().stays_alone();

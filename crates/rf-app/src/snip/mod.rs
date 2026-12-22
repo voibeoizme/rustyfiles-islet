@@ -62,7 +62,7 @@ use toolbar::ToolbarView;
 pub const ARG: &str = "--snip";
 
 /// `rustyfiles.exe --snip --snip-out=<file>`: Islet's island asks for a snip. There is no notice (the island shows its own card): the
-/// picture is copied as always, saved in `Pictures\Screenshots`, and that file's path is written to `<file>` (nothing is written when
+/// picture is copied as always, saved in the Windows screenshots folder, and that file's path is written to `<file>` (nothing is written when
 /// the snip is cancelled).
 pub const OUT_ARG: &str = "--snip-out=";
 
@@ -129,12 +129,60 @@ fn work_end(cx: &mut App) {
     ended(cx);
 }
 
+// Only our own snipper writes the output path that Islet waits for.
+fn standalone_hypersnip(enabled: bool, out: Option<&std::path::Path>) -> bool {
+    enabled && out.is_none()
+}
+
 /// `--snip`: the process is only this. Called once the application runs.
 pub fn run_standalone(cx: &mut App) {
     STANDALONE.store(true, Ordering::Relaxed);
-    start(cx);
+    // (the hand-over to HyperSnip is decided here and now: this process has nothing else to do, and `start`'s hand-over runs on a task
+    // that `ended` below would not wait for, so the process ended before HyperSnip was started)
+    if standalone_hypersnip(cx.try_global::<Settings>().is_some_and(|s| s.hypersnip_snip), out_file().as_deref()) && hand_to_hypersnip() {
+        cx.quit();
+        return;
+    }
+    start_own(cx);
     // (nothing started: nothing to wait for)
     ended(cx);
+}
+
+/// Win+Shift+S as a registered hotkey too, while the keyboard layer takes the Windows-key chords (no Explorer is the shell).
+///
+/// WHY: the layer's hook runs without administrator rights, and Windows does not give such a hook the keys pressed while a program
+/// running as administrator is in front (UIPI). With Explorer the shell that only meant Windows' own snipping tool answered; with no
+/// Explorer nothing did, and Win+Shift+S did nothing over an elevated window. A hotkey registered with Windows is answered whatever
+/// is in front. The two never both fire: when the hook sees the chord it swallows the S, and Windows never matches the hotkey.
+/// Registering waits for the hotkey thread's answer, so it is done off the interface thread.
+pub fn set_backup_hotkey(on: bool, cx: &mut App) {
+    static WANT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    let want = if on { 2 } else { 1 };
+    if WANT.swap(want, std::sync::atomic::Ordering::Relaxed) == want {
+        return;
+    }
+    if on {
+        static ROUTED: std::sync::Once = std::sync::Once::new();
+        ROUTED.call_once(|| {
+            let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+            rf_win::hotkey::set_third_handler(move || {
+                let _ = tx.unbounded_send(());
+            });
+            cx.spawn(async move |cx| {
+                use futures::StreamExt;
+                while rx.next().await.is_some() {
+                    log::info!("win+shift+s: the registered hotkey answered (the keyboard hook did not see the chord)");
+                    cx.update(start);
+                }
+            })
+            .detach();
+        });
+    }
+    let _ = std::thread::Builder::new().name("snip-hotkey".into()).spawn(move || {
+        if let Err(e) = rf_win::hotkey::set_third(on.then_some("win-shift-s")) {
+            log::warn!("win+shift+s could not be registered as a hotkey: {e:?}");
+        }
+    });
 }
 
 /// Starts a snip after `wait` (the control centre's button: its panel is put away first, so that it is not in the picture).
@@ -146,9 +194,59 @@ pub fn start_after(wait: Duration, cx: &mut App) {
     .detach();
 }
 
-/// Starts a snip: the screen is captured on a thread, then the overlay opens. An overlay that is already up is closed and the snip
-/// begins again; nothing is done while a picture is being taken or a copy is being made.
+/// A snip is being handed to HyperSnip (its program is being looked for and started): a second press meanwhile is not a second
+/// hand-over.
+static HANDING: AtomicBool = AtomicBool::new(false);
+
+/// HyperSnip's id in `addons.json`.
+pub const HYPERSNIP_ADDON: &str = "hypersnip";
+
+/// Starts a snip. With the HyperSnip add-on installed (and its switch on, as it is once installed) the snip is HyperSnip's: Win+Shift+S,
+/// the control centre's button and `--snip` all start `hypersnip.exe --snip`, which asks a running HyperSnip or takes one snip itself.
+/// Looking for the program and starting it happen off the interface thread; if either fails the built-in snip runs as before, so the
+/// keys never do nothing.
 pub fn start(cx: &mut App) {
+    let wanted = cx.try_global::<Settings>().is_some_and(|s| s.hypersnip_snip);
+    if !wanted {
+        return start_own(cx);
+    }
+    if HANDING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let handed = cx.background_executor().spawn(async { hand_to_hypersnip() }).await;
+        cx.update(|cx| {
+            HANDING.store(false, Ordering::Relaxed);
+            if !handed {
+                start_own(cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// Starts `hypersnip.exe --snip` when the add-on is installed; false when it is not, or did not start.
+fn hand_to_hypersnip() -> bool {
+    let Some(exe) = crate::addons::program(HYPERSNIP_ADDON) else {
+        // (a warning, not a note: the switch is on, so the user expects HyperSnip, and the log must say why the built-in came)
+        log::warn!("snip: HyperSnip is not installed where rustyfiles looks ({:?}), the built-in snip runs", crate::addons::root());
+        return false;
+    };
+    match std::process::Command::new(&exe).arg("--snip").spawn() {
+        Ok(_) => {
+            log::info!("snip: handed to HyperSnip");
+            true
+        }
+        Err(e) => {
+            log::warn!("snip: HyperSnip did not start ({e}), the built-in snip runs");
+            false
+        }
+    }
+}
+
+/// The built-in snip: the screen is captured on a thread, then the overlay opens. An overlay that is already up is closed and the
+/// snip begins again; nothing is done while a picture is being taken or a copy is being made.
+fn start_own(cx: &mut App) {
     let had_session = close_session(cx).is_some();
     if busy_for_start(cx) {
         log::info!("snip: one is already going on");
@@ -412,9 +510,13 @@ pub fn cancel(cx: &mut App) {
 /// theme's. In the Dock's process that theme is the Dock's own (Segoe UI Variable), so the setting is read first (2026-12-15: "the
 /// snip does not have rustyfiles' chosen font").
 pub(crate) fn ui_font(cx: &App) -> gpui::SharedString {
-    cx.try_global::<Settings>()
-        .and_then(|s| s.font.clone())
-        .map(Into::into)
+    crate::themes::font()
+        .or_else(|| cx.try_global::<Settings>().and_then(|s| s.font.clone()))
+        .map(|f| {
+            // (the built-in Inal Sans is loaded only where it is asked for; this process may not have applied the app's theme)
+            crate::ui_font::prepare(&f, cx);
+            f.into()
+        })
         .unwrap_or_else(|| gpui_kit::component::theme::Theme::global(cx).font_family.clone())
 }
 
@@ -434,20 +536,13 @@ fn take(region: Rect, cx: &mut App) {
     work_begin();
     let (tx, rx) = futures::channel::oneshot::channel();
     let spawned = std::thread::Builder::new().name("rf-snip-copy".into()).spawn(move || {
-        let made = finish::run(&sources, region, autosave);
+        let out = out_file();
+        let made = finish::run(&sources, region, autosave || out.is_some());
         // (the pictures go with this thread: the memory is back before the notice has been read)
         drop(sources);
         // for the island: the saved file's path, and no notice
-        if let Some(out) = out_file() {
-            let saved = made.png.as_ref().and_then(|png| {
-                let t = rf_win::snip::save::local_time();
-                let dir = rf_win::snip::save::screenshots_dir()?;
-                let _ = std::fs::create_dir_all(&dir);
-                let name = format!("Screenshot {:04}-{:02}-{:02} {:02}.{:02}.{:02}", t.year, t.month, t.day, t.hour, t.minute, t.second);
-                let path = (1..100).map(|n| dir.join(if n == 1 { format!("{name}.png") } else { format!("{name} ({n}).png") })).find(|p| !p.exists())?;
-                std::fs::write(&path, png.as_slice()).ok().map(|_| path)
-            });
-            if let Some(p) = saved {
+        if let Some(out) = out {
+            if let Some(Ok(p)) = made.outcome.saved {
                 let _ = std::fs::write(&out, p.to_string_lossy().as_bytes());
             }
             let _ = tx.send(finish::Made::failed("handed to the island"));
@@ -548,6 +643,14 @@ pub fn settings_cards(p: &crate::theme::Palette, s: &Settings) -> Vec<AnyElement
 mod tests {
     // (explicit names: a glob would bring in the toolkit's `test` attribute)
     use super::{Settings, WindowBackgroundAppearance, hidden_popup, is_arg};
+
+    #[test]
+    fn islet_snips_keep_the_output_file_even_with_hypersnip_enabled() {
+        use super::standalone_hypersnip;
+        assert!(!standalone_hypersnip(true, Some(std::path::Path::new("islet-result.txt"))));
+        assert!(standalone_hypersnip(true, None));
+        assert!(!standalone_hypersnip(false, None));
+    }
 
     #[test]
     fn only_the_exact_argument_starts_the_standalone_snip() {

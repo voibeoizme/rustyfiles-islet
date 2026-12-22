@@ -2,6 +2,12 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Islet 0.14.1 (22/12/2026), trên rustyfiles 1.3.2
+
+- Hợp nhất [Rustyfiles 1.3.2](https://github.com/gelenmedya/rustyfiles/releases/tag/v1.3.2), gồm các bản vá bảo mật, tuỳ chọn chụp bằng HyperSnip, chủ đề ZIP có phông chữ riêng và hiệu ứng Dock mới.
+- **Dock** giữ cụm ứng dụng ở kích thước đầy đủ khi đặt bên trái, bên phải, dùng ba đảo riêng hoặc luôn dùng một thanh. Dock dưới vẫn có thể thu mỏng khi tự chuyển sang một thanh lúc phóng to cửa sổ hoặc hiện tiêu đề cửa sổ.
+- **Chụp màn hình** từ Islet vẫn mở trình chú thích của đảo kể cả khi Rustyfiles dùng HyperSnip. Phím dự phòng Win+Shift+S của Rustyfiles có vị trí đăng ký riêng với các phím chụp, quay và dừng USB.
+
 ## Islet 0.14.0 (20/12/2026), trên rustyfiles 1.3.0
 
 - **Báo nhanh** trên đảo thu gọn trong 1,5 giây khi chỉnh âm lượng, độ sáng, cắm hoặc rút sạc và kết nối thiết bị Bluetooth có báo pin. Thẻ đang mở và thông báo cần xử lý vẫn giữ nguyên.

@@ -19,6 +19,8 @@ use rf_core::transfer::{self as xfer, OpStats, Outcome, Pace, Stage};
 use rf_win::fileops::{self, ByteProgress, Tracker, Transfer};
 
 use crate::theme::{self, Palette};
+#[cfg(target_os = "linux")]
+use crate::gpui_platform_windows;
 
 #[derive(Clone, PartialEq)]
 pub enum OpPhase {
@@ -1185,13 +1187,24 @@ fn transfer_now(
         start_with(
             cx,
             title,
-            move |_| {
+            move |t| {
                 noted.note(kind, &sources, &dest);
-                for s in &sources {
-                    rf_win::remote::upload_tree(s, &url)?;
+                // (names already on the server are asked about first, as a copy on this PC asks: an upload wrote over them, #1716)
+                let there = rf_win::remote::list(&url)?;
+                let same = |a: &str, b: &str| rf_win::remote::same_name(&url, a, b);
+                let no_ask = |list: &[rf_win::fastcopy::Conflict]| Some(vec![rf_win::fastcopy::Resolve::KeepBoth; list.len()]);
+                let ask: &dyn Fn(&[rf_win::fastcopy::Conflict]) -> Option<Vec<rf_win::fastcopy::Resolve>> = match &t.ask {
+                    Some(ask) => ask,
+                    None => &no_ask,
+                };
+                let Some(plan) = plan_upload(&sources, &dest, &there, &same, ask) else { return Ok(false) };
+                for (s, name) in &plan {
+                    rf_win::remote::upload_tree_as(s, &url, name)?;
                 }
-                if kind == Transfer::Move {
-                    fileops::delete(&sources, false)?;
+                // (a move takes away here only what went up: what was skipped stays)
+                let sent: Vec<std::path::PathBuf> = plan.into_iter().map(|(s, _)| s).collect();
+                if kind == Transfer::Move && !sent.is_empty() {
+                    fileops::delete(&sent, false)?;
                 }
                 Ok(true)
             },
@@ -1212,7 +1225,13 @@ fn transfer_now(
     let landed = arrived.clone();
     let top = dest.clone();
     let (reread, noted) = reread_after();
+    // a tag follows its item to where a move takes it (it followed a rename only: Discord, 2026-12-17). What is tagged is looked up
+    // here, before the move; where each went is read from the engine's pairs on the worker, and the tags are moved when it is done
+    let tagged = if kind == Transfer::Move { crate::tags::under(cx, &sources) } else { Vec::new() };
+    let tag_moves = Arc::new(std::sync::Mutex::new(Vec::<(std::path::PathBuf, std::path::PathBuf)>::new()));
+    let tags_went = tag_moves.clone();
     let on_done: OnDone = Box::new(move |_, cx: &mut App| {
+        crate::tags::follow(cx, &std::mem::take(&mut *tag_moves.lock().unwrap()));
         if let Some(f) = after {
             f(std::mem::take(&mut *arrived.lock().unwrap()), cx);
         }
@@ -1244,6 +1263,7 @@ fn transfer_now(
             fileops::transfer_tracked(kind, &sources, &dest, t.clone())
         };
         let pairs = t.results.lock().unwrap().clone();
+        *tags_went.lock().unwrap() = rf_core::tags::moved_to(&tagged, &pairs);
         // what now sits directly in the destination: the new item, or the folder a merge went into
         let mut tops: Vec<std::path::PathBuf> = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -1577,6 +1597,20 @@ pub fn extract_pick(cx: &mut App, archives: Vec<std::path::PathBuf>) {
     .detach();
 }
 
+/// Asks for a folder (Windows' folder dialog) and copies the items there: F5 of Total Commander's keys in a tab with one pane.
+pub fn copy_pick(cx: &mut App, sources: Vec<std::path::PathBuf>) {
+    let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
+    let title = t!("Klasöre kopyala").to_string();
+    rf_win::sta::run(move |owner| {
+        let _ = tx.send(rf_win::dialogs::pick(owner, &title, rf_win::dialogs::Pick::Folder));
+    });
+    cx.spawn(async move |cx| {
+        let Ok(Some(dest)) = rx.await else { return };
+        cx.update(|cx| transfer(cx, Transfer::Copy, sources, dest));
+    })
+    .detach();
+}
+
 /// Asks for a folder (Windows' folder dialog) and moves the items there.
 pub fn move_pick(cx: &mut App, sources: Vec<std::path::PathBuf>) {
     let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
@@ -1647,6 +1681,7 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
             return Ok(false);
         }
         let opts = crate::archive_view::options(&archive);
+        crate::archive_view::forget_if_not_remembered(&archive);
         let (into, place) = match &to {
             ExtractTo::Here => (parent.clone(), Place::Folder),
             ExtractTo::Named => (parent.clone(), Place::Named),
@@ -1685,6 +1720,65 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
         }
     });
     start_with(cx, title, work, Some(done));
+}
+
+/// What an upload of `sources` into the server folder `dest` sends, and under which name: a name the folder already has (`there`,
+/// compared by `same`) is asked about (`ask`) as a copy on this PC asks. Replace sends it as it is (a folder is written into),
+/// Skip leaves it out, Keep both and "another name" send it under a free name. A file against a folder cannot replace: it is
+/// kept beside. `None`: the question was cancelled, nothing is sent.
+fn plan_upload(
+    sources: &[std::path::PathBuf],
+    dest: &std::path::Path,
+    there: &[rf_core::Entry],
+    same: &dyn Fn(&str, &str) -> bool,
+    ask: &dyn Fn(&[rf_win::fastcopy::Conflict]) -> Option<Vec<rf_win::fastcopy::Resolve>>,
+) -> Option<Vec<(std::path::PathBuf, String)>> {
+    use rf_win::fastcopy::{Conflict, Resolve};
+    let mut plan: Vec<(std::path::PathBuf, String)> = Vec::new();
+    let mut clashes: Vec<(Conflict, String)> = Vec::new();
+    for s in sources {
+        let name = s.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let Some(e) = there.iter().find(|e| same(&e.name, &name)) else {
+            plan.push((s.clone(), name));
+            continue;
+        };
+        let meta = std::fs::metadata(s).ok();
+        let src_dir = meta.as_ref().is_some_and(|m| m.is_dir());
+        clashes.push((
+            Conflict {
+                src: s.clone(),
+                dst: dest.join(&*e.name),
+                src_dir,
+                dst_dir: e.is_dir(),
+                src_size: if src_dir { 0 } else { meta.as_ref().map_or(0, |m| m.len()) },
+                dst_size: e.size,
+                src_time: meta.and_then(|m| m.modified().ok()),
+                dst_time: u64::try_from(e.modified_ms).ok().filter(|ms| *ms > 0).map(|ms| std::time::UNIX_EPOCH + Duration::from_millis(ms)),
+            },
+            name,
+        ));
+    }
+    if clashes.is_empty() {
+        return Some(plan);
+    }
+    let answers = ask(&clashes.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>())?;
+    for ((c, name), r) in clashes.into_iter().zip(answers) {
+        let r = if r == Resolve::Replace && c.mismatched() { Resolve::KeepBoth } else { r };
+        let wanted = match &r {
+            Resolve::Skip => continue,
+            Resolve::Replace => {
+                plan.push((c.src, name));
+                continue;
+            }
+            Resolve::As(n) if !n.trim().is_empty() && n.trim() == n && n != "." && n != ".." && !n.contains(['/', '\\']) => n.clone(),
+            _ => name,
+        };
+        // (a name neither on the server nor given to another item of this upload)
+        let taken = |n: &str| there.iter().any(|e| same(&e.name, n)) || plan.iter().any(|(_, p)| same(p, n));
+        let name = if taken(&wanted) { rf_win::remote::kept_name(&wanted, c.src_dir, &taken) } else { wanted };
+        plan.push((c.src, name));
+    }
+    Some(plan)
 }
 
 /// What happens to the files whose names are taken where an archive is extracted: the question a copy asks, or what Settings says
@@ -2494,6 +2588,7 @@ fn fmt_duration_with(secs: f32, (sec, min, hour): (&str, &str, &str)) -> String 
 
 #[cfg(test)]
 mod tests {
+    use super::plan_upload;
     use super::{Glance, OpPhase, OpState, Ops, Ordering, Question, fmt_duration_with, glance_of};
     use rf_core::transfer::{self as xfer, Stage};
     use rf_win::fastcopy::Resolve;
@@ -2822,6 +2917,66 @@ mod tests {
         bad.dismissed = true;
         assert_eq!(bad.view().stage, Stage::Hidden);
     }
+
+    /// An upload onto a server asks about the names already there, as a copy on this PC does (#1716: it wrote over them).
+    #[test]
+    fn an_upload_asks_about_names_already_on_the_server() {
+        use rf_core::{Entry, EntryKind};
+        let dir = std::env::temp_dir().join(format!("rf-plan-upload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        for f in ["a.txt", "new.txt", "b.txt", "c.txt", "d.txt"] {
+            std::fs::write(dir.join(f), b"here").unwrap();
+        }
+        let src = |n: &str| dir.join(n);
+        let dest = std::path::Path::new("sftp://me@h/srv");
+        let there = vec![
+            Entry::new("a.txt", EntryKind::File, 9, 1_600_000_000_000, 0, 0),
+            Entry::new("a (2).txt", EntryKind::File, 1, 0, 0, 0),
+            Entry::new("b.txt", EntryKind::File, 9, 0, 0, 0),
+            Entry::new("c.txt", EntryKind::Dir, 0, 0, 0, 0),
+            Entry::new("d.txt", EntryKind::File, 9, 0, 0, 0),
+            Entry::new("docs", EntryKind::Dir, 0, 0, 0, 0),
+            Entry::new("NEW.TXT", EntryKind::File, 9, 0, 0, 0),
+        ];
+        let exact = |a: &str, b: &str| a == b;
+        let sources: Vec<_> = ["a.txt", "new.txt", "b.txt", "c.txt", "d.txt", "docs"].iter().map(|n| src(n)).collect();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let ask = |list: &[rf_win::fastcopy::Conflict]| {
+            asked.borrow_mut().extend(list.iter().map(|c| (c.dst.file_name().unwrap().to_string_lossy().into_owned(), c.src_dir, c.dst_dir, c.dst_size)));
+            // a.txt kept beside, b.txt skipped, c.txt (a folder there) "replaced", d.txt under a taken name of the user's (numbered from it, as
+            // on this PC), docs written into
+            Some(vec![Resolve::KeepBoth, Resolve::Skip, Resolve::Replace, Resolve::As("a (2).txt".into()), Resolve::Replace])
+        };
+        let plan = plan_upload(&sources, dest, &there, &exact, &ask).expect("not cancelled");
+        assert_eq!(
+            *asked.borrow(),
+            [
+                ("a.txt".to_string(), false, false, 9),
+                ("b.txt".to_string(), false, false, 9),
+                ("c.txt".to_string(), false, true, 0),
+                ("d.txt".to_string(), false, false, 9),
+                ("docs".to_string(), true, true, 0),
+            ],
+            "only the names already there are asked about; NEW.TXT is another name on SFTP"
+        );
+        let got: Vec<(String, String)> =
+            plan.iter().map(|(s, n)| (s.file_name().unwrap().to_string_lossy().into_owned(), n.clone())).collect();
+        let want = [("new.txt", "new.txt"), ("a.txt", "a (3).txt"), ("c.txt", "c (2).txt"), ("d.txt", "a (2) (2).txt"), ("docs", "docs")];
+        assert_eq!(got, want.map(|(a, b)| (a.to_string(), b.to_string())), "skipped b.txt is not sent; a file cannot replace a folder");
+        // a cancelled question sends nothing
+        assert!(plan_upload(&sources, dest, &there, &exact, &|_| None).is_none());
+        // on FTP the case does not tell names apart: new.txt is asked about too
+        let any_case = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+        let n = std::cell::Cell::new(0);
+        let count = |list: &[rf_win::fastcopy::Conflict]| {
+            n.set(list.len());
+            Some(vec![Resolve::Skip; list.len()])
+        };
+        assert!(plan_upload(&sources, dest, &there, &any_case, &count).unwrap().is_empty());
+        assert_eq!(n.get(), 6);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 // ---------- Acrylic popup (Windows 11 flyout material) ----------
@@ -2874,7 +3029,15 @@ fn open_popup(ops: &Entity<Ops>, owner: AnyWindowHandle, cx: &mut App) -> Option
     // on HyperGlass the panel is on the same glass as the menus (it was Acrylic there)
     let (liquid, bg) = material.resolve(crate::glass::liquid(owner_hwnd), explorer_style, crate::settings::materials_available(), crate::settings::glass_available());
     let explorer_style = bg == WindowBackgroundAppearance::Opaque;
-    let backdrop = if bg == WindowBackgroundAppearance::Blurred { crate::theme::window_material(bg) } else { bg };
+    // Use Transparent for the window background when drawing a rounded card (explorer style),
+    // so the corners outside the rounded shape are transparent instead of white.
+    let backdrop = if explorer_style {
+        WindowBackgroundAppearance::Transparent
+    } else if bg == WindowBackgroundAppearance::Blurred {
+        crate::theme::window_material(bg)
+    } else {
+        bg
+    };
     let top = theme::titlebar_h() + px(theme::address_row_h(false) - 4.);
     let x = origin.x + width - px(8. + FLYOUT_W);
     let bounds = Bounds::new(point(x, origin.y + top), size(px(FLYOUT_W), px(120.)));
@@ -3052,6 +3215,7 @@ fn update_row(p: &Palette) -> Option<AnyElement> {
     let store = matches!(crate::installer::state(), State::StoreUpdate);
     let (title, detail, pct, ready) = match crate::installer::state() {
         State::Downloading(v, pct) => (t!("rustyfiles {v} indiriliyor").replace("{v}", &v), crate::i18n::pct(pct as f32), Some(pct), false),
+        State::Preparing(v) => (t!("rustyfiles {v} hazırlanıyor").replace("{v}", &v), t!("Hazırlanıyor…").to_string(), None, false),
         State::Ready(v) => (t!("rustyfiles {v} hazır").replace("{v}", &v), t!("Yeniden başlatınca kurulur").to_string(), None, true),
         // (the Store edition: told here too; its button opens the Store page instead of restarting)
         State::StoreUpdate => (t!("Microsoft Store'da yeni sürüm var.").to_string(), String::new(), None, true),
@@ -3098,7 +3262,7 @@ fn update_row(p: &Palette) -> Option<AnyElement> {
                                     if store {
                                         cx.open_url(crate::settings_view::STORE_PAGE);
                                     } else {
-                                        std::thread::spawn(crate::installer::restart_to_update);
+                                        crate::installer::restart_to_update_saving(cx);
                                     }
                                 }),
                         )
@@ -3176,8 +3340,8 @@ pub fn update_toast(p: &Palette, picker: bool, dismissed: Option<&str>) -> Optio
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.9))
                             .child(t!("Yeniden başlat"))
-                            .on_click(|_, _, _| {
-                                std::thread::spawn(crate::installer::restart_to_update);
+                            .on_click(|_, _, cx| {
+                                crate::installer::restart_to_update_saving(cx);
                             }),
                     )
                     .child(
