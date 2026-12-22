@@ -2,7 +2,18 @@
 
 This is a private personal fork of rustyfiles with Islet (a Dynamic-Island style bar) built in.
 Before changing anything, read `packaging-islet/BAN-GIAO.md` (the handover: layout, rules, build, how to add a feature).
-The owner writes Vietnamese; answer in Vietnamese.
+The owner writes Vietnamese. Answer in Vietnamese.
+
+## Keep the handover current
+
+After every completed change, update `packaging-islet/BAN-GIAO.md` in Vietnamese as part of the same work. Record what changed, the relevant files or commands, verification and anything still untested, pending build or unpublished. After a build or publication, update the artifact location, source commit and release status. Keep the current state at the top, correcting stale instructions. The changelog is separate.
+
+## Build policy for this fork
+
+- Build only when the owner requests it. A normal build uses the Fast profile via `packaging-islet/build.ps1 -NoPull`. Keep the Cargo caches. Use `-NextOnly` for an explicit Islet Next-only request.
+- Skip duplicate tests with `-SkipTests` only if the relevant tests already passed on the same source or the owner asks to skip them.
+- Use `-ReleaseBuild` only for an explicit optimized Release build. Only an explicit request to publish on GitHub authorizes `-Release`, which builds the Release profile and publishes it. Never publish Fast artifacts.
+- See section 5 of `packaging-islet/BAN-GIAO.md`. These instructions take precedence over upstream build examples below.
 
 ---
 

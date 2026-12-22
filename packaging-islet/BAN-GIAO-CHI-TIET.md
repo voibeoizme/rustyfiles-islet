@@ -1,5 +1,7 @@
 # Tài liệu bàn giao: Rustyfiles + Islet
 
+> Bản lưu lịch sử 0.12.2. Dùng [BAN-GIAO.md](BAN-GIAO.md) cho hiện trạng, quy định và lệnh build hiện hành. Mặc định dùng Fast.
+
 Cập nhật: 06/12/2026, Islet 0.12.2 trên rustyfiles 1.1.2. Bản tóm tắt ngắn hơn là `packaging-islet/BAN-GIAO.md`; file này là bản chi tiết (nguyên tắc giao diện, việc đã bỏ, việc còn mở).
 
 Tài liệu này để bất kỳ ai (người hoặc một công cụ AI khác: Cursor, Copilot, Codex, Claude khác…) tiếp tục phát triển mà không cần đọc lại lịch sử trò chuyện.

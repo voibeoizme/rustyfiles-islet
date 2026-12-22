@@ -1,7 +1,11 @@
 # Bàn giao: Rustyfiles + Islet & Islet Next
 
 Tài liệu này để bất kỳ ai (người hay công cụ AI khác như Cursor, Codex, Copilot...) mở repo là nắm được kiến trúc, quy trình build/phát hành và các cạm bẫy kỹ thuật để làm tiếp ngay.
-**Islet 0.14.2 trên Rustyfiles 1.3.2, Windows x64** đang ở nhánh `main`, chưa phát hành. Bản phát hành gần nhất là [0.14.1](https://github.com/voibeoizme/rustyfiles-islet/releases/tag/islet-v0.14.1). Chỉ build khi chủ dự án yêu cầu rõ.
+**Islet 0.14.2 trên Rustyfiles 1.3.2, Windows x64** đang ở nhánh `main`, chưa phát hành. Bản phát hành gần nhất là [0.14.1](https://github.com/voibeoizme/rustyfiles-islet/releases/tag/islet-v0.14.1). Chỉ build khi chủ dự án yêu cầu rõ. **Mặc định dùng Fast**. Chỉ dùng Release khi chủ dự án yêu cầu bản Release hoặc phát hành chính thức.
+
+**Cập nhật bàn giao sau mỗi thay đổi.** Trước khi kết thúc công việc, cập nhật chính file này bằng tiếng Việt. Ghi phần đã sửa, đường dẫn hoặc lệnh liên quan, kiểm tra đã chạy và phần còn chờ. Sau khi build hoặc phát hành, ghi commit nguồn, nơi lưu gói và trạng thái phát hành. Sửa thông tin cũ nếu đã thay đổi. Giữ phần hiện trạng ở đầu file, chi tiết lịch sử ở `CHANGELOG.md`.
+
+**Quy trình hiện tại (22/12/2026).** Đã đưa Fast vào `build.ps1` và hai file BAT, có tùy chọn chỉ làm Islet Next. Đã kiểm tra script với file mẫu và công cụ giả lập cho Fast, Release cục bộ, NextOnly và trường hợp chặn NextOnly đi kèm phát hành. Chưa build ứng dụng bằng Fast và chưa đo thời gian trên máy này. Bộ nhớ đệm cũ được giữ nguyên. Xem lệnh ở mục 5.
 
 Bốn gói cục bộ 0.14.2 trong `dist/islet-0.14.2-local` được build từ `bac04842`. Các bản sửa chiều rộng tên nghệ sĩ và đồng bộ tông Dock sau commit đó chỉ có trong mã nguồn, chưa có trong bốn gói.
 
@@ -16,7 +20,7 @@ Khi hợp nhất `v1.3.2` (`2916fe12`), giữ `thin_wanted` trong Dock, `Slot::S
 1. Mở thư mục repo trên PC (`C:\Users\phamk\Downloads\rustyfiles-islet`) rồi chạy `git pull --ff-only`. `main` phải ở commit của mục "Trạng thái" bên dưới hoặc mới hơn.
 2. Mở Claude Code trong thư mục đó. `CLAUDE.md` tự nạp `AGENTS.md` và file này; trả lời bằng tiếng Việt.
 3. Việc nên làm đầu tiên là **thử kỹ bản 0.13.10 trên máy thật**, vì phần lớn giao diện chưa được thử. Bản zip là portable (có `.portable`, dữ liệu nằm trong `data\`, không đụng cài đặt thật). Các mục cần thử: đảo và mọi cửa sổ của Islet Next trên lớp vẽ mới (gpui-kit 1.0), nhấp phải logo Windows trên Dock, HyperTask trong menu Dock và Tiện ích bổ sung, ghi phím tắt chụp/quay, Dock trái với kiểu một thanh, chọn Rustyfiles PDF làm mặc định rồi mở `.pdf` từ Explorer.
-4. Máy Windows build được trực tiếp bằng `packaging-islet\build.ps1` (cần MSVC, Windows SDK có `rc.exe`, `vpk` 1.2.161 và `gh` đã đăng nhập). Xem mục 5.
+4. Máy Windows build được trực tiếp bằng `packaging-islet\build.ps1` (cần MSVC và Windows SDK có `rc.exe`, dùng `vpk` 1.2.161 để tạo bộ cài, chỉ cần `gh` đã đăng nhập khi phát hành). Xem mục 5.
 
 ## Trạng thái để tiếp tục công việc
 
@@ -134,6 +138,8 @@ Repo `voibeoizme/rustyfiles-islet` (công khai trên GitHub, nhánh `main`) là 
 5. **Phiên bản & nhật ký:** `VERSION` nằm duy nhất ở `crates/rf-islet/src/lib.rs` (3 số, số thứ 2 và 3 tối đa 10 rồi quay vòng: `0.13.2 → ... → 0.13.10 → 0.14.0`). Mỗi bản cập nhật ghi 1 mục tiếng Việt lên đầu `packaging-islet/CHANGELOG.md`.
 6. **Không dùng GitHub Actions** (chủ repo chốt lại ngày 18/12/2026): luôn build cục bộ qua `packaging-islet/build.ps1`. Repo không còn workflow nào. Đăng release là bước riêng, chỉ làm khi chủ repo yêu cầu.
 7. **Ngôn ngữ giao tiếp:** chủ repo dùng tiếng Việt; trả lời bằng tiếng Việt.
+8. **Build Fast mặc định.** Khi chủ dự án nói “build”, dùng Fast trên mã hiện tại. Giữ cache Cargo. Release cục bộ và đăng GitHub là hai yêu cầu riêng.
+9. **Bàn giao sau mỗi thay đổi.** Cập nhật `packaging-islet/BAN-GIAO.md` theo quy định đầu file, kể cả khi chỉ sửa quy trình hoặc tài liệu.
 
 ---
 
@@ -152,24 +158,19 @@ Repo `voibeoizme/rustyfiles-islet` (công khai trên GitHub, nhánh `main`) là 
 
 ### Build cục bộ và phát hành
 
-Chỉ chạy khi chủ dự án yêu cầu build. Lần build cục bộ 0.13.6 dùng môi trường MSVC x64 và Windows SDK có `rc.exe`, đặt `CARGO_INCREMENTAL=0`, `CARGO_NET_OFFLINE=true`, `VPK_RUNTIME=win-x64`, rồi chạy `packaging-islet/build.ps1 -NoPull -OutDir dist\islet-0.13.6-local`. Với bản sửa sau đó, chọn thư mục đầu ra mới để còn đối chiếu gói cũ.
+Dùng PowerShell ở gốc repo và môi trường MSVC x64. Bảng dưới dùng `-NoPull` để build đúng cây làm việc hiện tại. Hai file BAT vẫn kéo mã mới theo quy trình cũ.
 
-Lệnh sau dành riêng cho yêu cầu **phát hành lên GitHub**:
-```powershell
-powershell -ExecutionPolicy Bypass -File packaging-islet\build.ps1 -NoPull -Release
-```
-(Hoặc bấm đúp `Build Islet.bat` / `Build Islet (nhanh, bo test).bat` ở gốc repo; `-Release` yêu cầu working tree sạch và commit `HEAD` đã push lên `origin`, có `vpk` 1.2.161 và `gh` đã đăng nhập.)
+| Yêu cầu | Lệnh | Thư mục mặc định |
+|---|---|---|
+| Build thường | `powershell -NoProfile -ExecutionPolicy Bypass -File packaging-islet/build.ps1 -NoPull` | `dist/fast` |
+| Chỉ Islet Next | Thêm `-NextOnly` | `dist/fast/next-only` |
+| Build Release cục bộ | Thêm `-ReleaseBuild` | `dist` |
+| Phát hành lên GitHub khi được yêu cầu rõ | Thêm `-Release` | `dist` và GitHub Releases |
 
-Script thực hiện tự động:
-1. Chạy `cargo test -p rf-islet -p islet-next -p rf-app` (trừ khi truyền `-SkipTests`).
-2. `cargo build --release -p rf-app -p rf-dialog -p rf-shellguard -p islet-next`.
-3. Tạo 2 thư mục portable (có `.portable` → dữ liệu lưu vào `data\` cạnh `current\`) + nén thành 2 file zip trong `dist\`:
-   - `Rustyfiles-Islet-<ver>.zip`
-   - `Islet-Next-<ver>.zip`
-4. Nếu có `vpk`, đóng gói 2 bộ cài Velopack (cài vào `%LocalAppData%\rustyfiles` và `%LocalAppData%\islet-next`):
-   - `Rustyfiles-Islet-<ver>-Setup.exe` (`-u rustyfiles`)
-   - `Islet-Next-<ver>-Setup.exe` (`-u islet-next`, icon `crates/islet-next/assets/islet.ico`)
-5. Nếu có `-Release`, đăng cả 4 file vào cùng GitHub Release tag `islet-v<ver>` với release notes trích từ `packaging-islet/CHANGELOG.md`.
+- Fast dùng `cargo build --profile fast --locked` với cache `target/fast`, bật biên dịch tăng dần và tắt LTO. Tránh đặt `CARGO_INCREMENTAL=0` khi dùng Fast. Lần đầu cần tạo cache, thời gian phụ thuộc máy và phần mã thay đổi.
+- `Build Islet.bat` chạy kiểm thử. `Build Islet (nhanh, bo test).bat` dùng `-SkipTests`. Cả hai mặc định dùng Fast. Chỉ dùng `-SkipTests` khi các kiểm thử liên quan đã qua trên đúng mã nguồn hoặc chủ dự án yêu cầu bỏ qua. Script không tự suy đoán kết quả cũ.
+- Script tạo ZIP portable và bộ cài Setup.exe nếu có Velopack cho Rustyfiles + Islet và Islet Next. `-NextOnly` chỉ tạo gói Islet Next. Chọn `-OutDir` mới để giữ lại các gói cùng phiên bản. Không dọn cache khi chưa được yêu cầu.
+- `-ReleaseBuild` dùng `target/release` và không đăng gì. `-Release` luôn dùng Release cho cả hai ứng dụng và đăng tag `islet-v<ver>` với ghi chú từ `CHANGELOG.md`. Cần cây làm việc sạch, HEAD đã push lên origin và `gh` đăng nhập. Không đăng gói Fast lên GitHub.
 
 ### Vị trí lưu dữ liệu của từng ứng dụng
 - **Rustyfiles + Islet:** bản cài `%APPDATA%\rustyfiles\`, bản portable `<gốc>\data\` (`settings.toml` chứa `[islet]`).

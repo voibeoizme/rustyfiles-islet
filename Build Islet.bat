@@ -1,8 +1,8 @@
 @echo off
 chcp 65001 >nul
 title Build Rustyfiles-Islet
-echo Build Rustyfiles-Islet: keo code moi tu GitHub, chay test, build ban release, dong goi zip vao thu muc dist.
-echo Mat khoang 10-15 phut. Dung tat cua so nay giua chung.
+echo Build Islet Fast - mac dinh dong goi vao dist\fast.
+echo Lan dau co the lau do tao cache. Dung tat cua so nay giua chung.
 echo.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0packaging-islet\build.ps1" %*
 echo.

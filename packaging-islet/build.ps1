@@ -1,16 +1,25 @@
 # Local build of Rustyfiles + Islet (the only way it is built: no GitHub Actions).
 # Run it from anywhere; by default it builds this repository and writes the packages to <repo>\dist (not in git).
-# Usage: powershell -ExecutionPolicy Bypass -File packaging-islet\build.ps1 [-SkipTests] [-NoPull] [-Release] [-Repo <path>] [-OutDir <path>]
+# Usage: powershell -ExecutionPolicy Bypass -File packaging-islet\build.ps1 [-SkipTests] [-NoPull] [-NextOnly] [-ReleaseBuild] [-Release] [-Repo <path>] [-OutDir <path>]
 param(
     [string]$Repo = (Split-Path -Parent $PSScriptRoot),
     [string]$OutDir = '',
     [switch]$SkipTests,
     [switch]$NoPull,
+    [switch]$NextOnly,
+    [switch]$ReleaseBuild,
     # the installer and the zip go up as a GitHub release (see the end)
     [switch]$Release
 )
 $ErrorActionPreference = 'Stop'
-if (-not $OutDir) { $OutDir = Join-Path $Repo 'dist' }
+if ($NextOnly -and $Release) { throw 'GitHub releases require both applications.' }
+$buildProfile = if ($ReleaseBuild -or $Release) { 'release' } else { 'fast' }
+$binDir = "target/$buildProfile"
+if (-not $OutDir) {
+    $OutDir = Join-Path $Repo 'dist'
+    if ($buildProfile -eq 'fast') { $OutDir = Join-Path $OutDir 'fast' }
+    if ($NextOnly) { $OutDir = Join-Path $OutDir 'next-only' }
+}
 $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
 Set-Location $Repo
 
@@ -18,33 +27,40 @@ if (-not $NoPull) { git pull --ff-only; if ($LASTEXITCODE) { throw 'git pull fai
 $sha = (git rev-parse --short HEAD)
 
 if (-not $SkipTests) {
-    cargo test --locked -p rf-islet -p islet-next -p rf-app
+    $testPackages = @('-p', 'rf-islet', '-p', 'islet-next')
+    if (-not $NextOnly) { $testPackages += @('-p', 'rf-app') }
+    cargo test --locked @testPackages
     if ($LASTEXITCODE) { throw 'cargo test failed' }
 }
-cargo build --release --locked -p rf-app -p rf-dialog -p rf-shellguard -p rf-elevate -p rf-launcher -p islet-next
+$packages = @('-p', 'islet-next')
+if (-not $NextOnly) { $packages += @('-p', 'rf-app', '-p', 'rf-dialog', '-p', 'rf-shellguard', '-p', 'rf-elevate', '-p', 'rf-launcher') }
+"Building $buildProfile ($sha) into $OutDir"
+cargo build --profile $buildProfile --locked @packages
 if ($LASTEXITCODE) { throw 'cargo build failed' }
 
 $ver = (Select-String -Path crates/rf-islet/src/lib.rs -Pattern 'VERSION: &str = "([^"]+)"').Matches[0].Groups[1].Value
 $name = "Rustyfiles-Islet-$ver"
 New-Item -ItemType Directory $OutDir -Force | Out-Null
-$stage = Join-Path $OutDir $name
-if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-New-Item -ItemType Directory "$stage/current" -Force | Out-Null
-Copy-Item target/release/rustyfiles.exe, target/release/directlook.exe, target/release/rustyfiles-shellguard.exe, target/release/rustyfiles-elevated.exe, target/release/rustyfiles_dialog.dll, LICENSE "$stage/current"
-New-Item -ItemType File "$stage/.portable" | Out-Null
-Copy-Item packaging-islet/CHANGELOG.md, packaging-islet/GHI-CHU.md, packaging-islet/HUONG-DAN-ISLET.html, 'packaging-islet/Mo Rustyfiles.bat' $stage
-$zip = Join-Path $OutDir "$name.zip"
-if (Test-Path $zip) { Remove-Item $zip -Force }
-Compress-Archive -Path $stage -DestinationPath $zip
-Copy-Item packaging-islet/CHANGELOG.md (Join-Path $OutDir "$name-CHANGELOG.md") -Force
-"BUILT $zip (commit $sha)"
+if (-not $NextOnly) {
+    $stage = Join-Path $OutDir $name
+    if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+    New-Item -ItemType Directory "$stage/current" -Force | Out-Null
+    Copy-Item "$binDir/rustyfiles.exe", "$binDir/directlook.exe", "$binDir/rustyfiles-shellguard.exe", "$binDir/rustyfiles-elevated.exe", "$binDir/rustyfiles_dialog.dll", LICENSE "$stage/current"
+    New-Item -ItemType File "$stage/.portable" | Out-Null
+    Copy-Item packaging-islet/CHANGELOG.md, packaging-islet/GHI-CHU.md, packaging-islet/HUONG-DAN-ISLET.html, 'packaging-islet/Mo Rustyfiles.bat' $stage
+    $zip = Join-Path $OutDir "$name.zip"
+    if (Test-Path $zip) { Remove-Item $zip -Force }
+    Compress-Archive -Path $stage -DestinationPath $zip
+    Copy-Item packaging-islet/CHANGELOG.md (Join-Path $OutDir "$name-CHANGELOG.md") -Force
+    "BUILT $zip (commit $sha)"
+}
 
 # Standalone Islet Next portable stage + zip
 $isletName = "Islet-Next-$ver"
 $isletStage = Join-Path $OutDir $isletName
 if (Test-Path $isletStage) { Remove-Item $isletStage -Recurse -Force }
 New-Item -ItemType Directory "$isletStage/current" -Force | Out-Null
-Copy-Item target/release/islet.exe, LICENSE "$isletStage/current"
+Copy-Item "$binDir/islet.exe", LICENSE "$isletStage/current"
 New-Item -ItemType File "$isletStage/.portable" | Out-Null
 Copy-Item packaging-islet/CHANGELOG.md, packaging-islet/HUONG-DAN-ISLET.html, 'packaging-islet/Mo Islet Next.bat' $isletStage
 $isletZip = Join-Path $OutDir "$isletName.zip"
@@ -60,18 +76,20 @@ Compress-Archive -Path $isletStage -DestinationPath $isletZip
 $setup = ''
 $isletSetup = ''
 if (Get-Command vpk -ErrorAction SilentlyContinue) {
-    $appVer = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
-    # (each Islet version is a newer package than the one before it: 1.1.2-islet.0.11.6 < 1.1.2-islet.0.11.7 < 1.1.3-islet...)
-    $packVer = "$appVer-islet.$ver"
-    $vpkOut = Join-Path $OutDir "velopack-$ver"
-    if (Test-Path $vpkOut) { Remove-Item $vpkOut -Recurse -Force }
-    # Velopack runs this command from the repo. Relative paths keep the template intact on Windows PowerShell even in paths with spaces.
-    vpk pack -u rustyfiles -v $packVer -p "$stage/current" -e rustyfiles.exe -o $vpkOut --packTitle rustyfiles --packAuthors "Özer Güzel, Islet" -i crates/rf-app/assets/rustyfiles.ico -s crates/rf-app/assets/splash.gif --splashProgressColor "#ff6a1a" --signParallel 1 --signTemplate "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/vpk-sign.ps1 target/release/rustyfiles-launcher.exe {{file}}"
-    if ($LASTEXITCODE) { throw 'vpk pack failed' }
-    $setup = Join-Path $OutDir "$name-Setup.exe"
-    Copy-Item (Join-Path $vpkOut 'rustyfiles-win-Setup.exe') $setup -Force
-    Remove-Item $vpkOut -Recurse -Force
-    "INSTALLER $setup"
+    if (-not $NextOnly) {
+        $appVer = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+        # (each Islet version is a newer package than the one before it: 1.1.2-islet.0.11.6 < 1.1.2-islet.0.11.7 < 1.1.3-islet...)
+        $packVer = "$appVer-islet.$ver"
+        $vpkOut = Join-Path $OutDir "velopack-$ver"
+        if (Test-Path $vpkOut) { Remove-Item $vpkOut -Recurse -Force }
+        # Velopack runs this command from the repo. Relative paths keep the template intact on Windows PowerShell even in paths with spaces.
+        vpk pack -u rustyfiles -v $packVer -p "$stage/current" -e rustyfiles.exe -o $vpkOut --packTitle rustyfiles --packAuthors "Özer Güzel, Islet" -i crates/rf-app/assets/rustyfiles.ico -s crates/rf-app/assets/splash.gif --splashProgressColor "#ff6a1a" --signParallel 1 --signTemplate "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/vpk-sign.ps1 $binDir/rustyfiles-launcher.exe {{file}}"
+        if ($LASTEXITCODE) { throw 'vpk pack failed' }
+        $setup = Join-Path $OutDir "$name-Setup.exe"
+        Copy-Item (Join-Path $vpkOut 'rustyfiles-win-Setup.exe') $setup -Force
+        Remove-Item $vpkOut -Recurse -Force
+        "INSTALLER $setup"
+    }
 
     $vpkIsletOut = Join-Path $OutDir "velopack-islet-$ver"
     if (Test-Path $vpkIsletOut) { Remove-Item $vpkIsletOut -Recurse -Force }
