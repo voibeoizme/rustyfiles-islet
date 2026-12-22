@@ -5,9 +5,10 @@ Tài liệu này để bất kỳ ai (người hay công cụ AI khác như Curs
 
 **Cập nhật bàn giao sau mỗi thay đổi.** Trước khi kết thúc công việc, cập nhật chính file này bằng tiếng Việt. Ghi phần đã sửa, đường dẫn hoặc lệnh liên quan, kiểm tra đã chạy và phần còn chờ. Sau khi build hoặc phát hành, ghi commit nguồn, nơi lưu gói và trạng thái phát hành. Sửa thông tin cũ nếu đã thay đổi. Giữ phần hiện trạng ở đầu file, chi tiết lịch sử ở `CHANGELOG.md`.
 
-**Quy trình hiện tại (22/12/2026).** Đã đưa Fast vào `build.ps1` và hai file BAT, có tùy chọn chỉ làm Islet Next. Đã kiểm tra script với file mẫu và công cụ giả lập cho Fast, Release cục bộ, NextOnly và trường hợp chặn NextOnly đi kèm phát hành. Chưa build ứng dụng bằng Fast và chưa đo thời gian trên máy này. Bộ nhớ đệm cũ được giữ nguyên. Xem lệnh ở mục 5.
+**Build Fast gần nhất (22/12/2026).** Commit `20012886`, phiên bản 0.14.2, có cả sửa chiều rộng tên nghệ sĩ và đồng bộ tông sáng/tối giữa Dock với các bảng mở ra. Bốn gói thử trong `dist/fast` gồm ZIP và Setup.exe của Rustyfiles + Islet và Islet Next. Chưa phát hành. Bốn gói Release cũ ở `dist/islet-0.14.2-local` từ `bac04842` cùng số phiên bản nhưng thiếu hai thay đổi này.
 
-Bốn gói cục bộ 0.14.2 trong `dist/islet-0.14.2-local` được build từ `bac04842`. Các bản sửa chiều rộng tên nghệ sĩ và đồng bộ tông Dock sau commit đó chỉ có trong mã nguồn, chưa có trong bốn gói.
+- Chạy `packaging-islet/build.ps1 -NoPull -SkipTests` với 3 tác vụ Cargo, bật incremental, dùng MSVC x64 và Velopack. Đã có 1.421 kiểm thử Dock và 2 kiểm thử chia chỗ tên nghệ sĩ qua riêng trước đó. Lần đầu tạo `target/fast` (6,21 GiB) mất 28 phút 28 giây biên dịch, tổng 29 phút 04 giây cả đóng gói. Lặp lại riêng lệnh Cargo khi mã không đổi mất 20,87 giây. Chưa đo khi sửa mã.
+- Đã kiểm tra CRC hai ZIP, đối chiếu các chương trình và DLL trong ZIP với `target/fast`, kiểm tra định dạng PE của hai bộ cài. Bộ cài chưa ký số. Chưa chạy cài đặt hay thử giao diện. Nhật ký ở `target/build-fast-20012886.log` và `target/fast-warm-20012886.log`. Xem lệnh ở mục 5.
 
 Ở `dock/band_backdrop.rs`, `bar_tone_locks` dùng tông thanh của từng màn hình cho các cụm khi thanh phủ lên chúng. Với MergeBar tự thích ứng, giữ cụm giữa tự đo nền vì đó là nguồn màu của thanh. Khi tông cụm giữa đổi, `dock/host.rs` cập nhật thanh ngay trong lần kiểm tra đó. Khi thử giao diện, dùng hình nền có hai góc sáng và giữa tối, mở Start và lịch, rồi chuyển qua lại giữa một thanh và các cụm tách.
 
