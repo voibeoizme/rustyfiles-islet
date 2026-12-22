@@ -45,21 +45,18 @@ pub fn picture(source: &Path, format: PictureFormat, options: &PictureOptions) -
     } else {
         crate::look::decode::decode_whole(source)?
     };
-    // (the decoders here give BGRA)
-    let rgba_of = |mut data: Vec<u8>| {
-        for px in data.chunks_exact_mut(4) {
-            px.swap(0, 2);
-        }
-        data
-    };
+    use crate::convert_documents::into_rgba;
     let bytes = if decoded.frames.len() > 1 && !options.first_frame_only && rf_convert::holds_animation(format) {
         let frames: Vec<rf_convert::Frame> =
-            decoded.frames.into_iter().map(|(f, delay_ms)| rf_convert::Frame { width: f.width, height: f.height, rgba: rgba_of(f.data), delay_ms }).collect();
+            decoded.frames.into_iter().map(|(f, delay_ms)| {
+                let (width, height, rgba) = into_rgba(f);
+                rf_convert::Frame { width, height, rgba, delay_ms }
+            }).collect();
         rf_convert::encode_animation(&frames, format, options)?
     } else {
         let (frame, _) = decoded.frames.into_iter().next().ok_or_else(|| anyhow::anyhow!("the picture has no frame"))?;
-        let rgba = rgba_of(frame.data);
-        rf_convert::encode_picture_with(Picture { width: frame.width, height: frame.height, rgba: &rgba }, format, options, exif.as_deref())?
+        let (width, height, rgba) = into_rgba(frame);
+        rf_convert::encode_picture_with(Picture { width, height, rgba: &rgba }, format, options, exif.as_deref())?
     };
     Ok(rf_convert::write_new(dir, &name, &bytes)?)
 }

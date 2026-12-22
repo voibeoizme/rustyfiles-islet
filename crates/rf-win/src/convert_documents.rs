@@ -22,12 +22,17 @@ fn decode_rgba(source: &Path) -> anyhow::Result<(u32, u32, Vec<u8>)> {
     crate::shell::ensure_com();
     let decoded = if rf_convert::is_camera_raw(&rf_convert::ext_of(source)) { crate::look::decode::decode_raw_whole(source)? } else { crate::look::decode::decode_whole(source)? };
     let (frame, _) = decoded.frames.into_iter().next().ok_or_else(|| anyhow::anyhow!("the picture has no frame"))?;
+    Ok(into_rgba(frame))
+}
+
+/// Both the converter and Tools receive Windows pixels in BGRA order.
+pub fn into_rgba(frame: crate::thumbs::Bgra) -> (u32, u32, Vec<u8>) {
     let mut rgba = frame.data;
     // (the decoders here give BGRA)
     for px in rgba.chunks_exact_mut(4) {
         px.swap(0, 2);
     }
-    Ok((frame.width, frame.height, rgba))
+    (frame.width, frame.height, rgba)
 }
 
 /// What became of a set of pictures written into one PDF.
@@ -127,6 +132,13 @@ fn page_width_for(w_dip: f32, h_dip: f32, dpi: u32) -> u32 {
     width.max(16.0) as u32
 }
 
+/// One export path for the file menu and Islet Tools. Both get the same DPI
+/// and pixel limits, independent of the size used for on-screen previews.
+pub fn render_page(pdf: &crate::look::pdf::Pdf, index: u32, dpi: u32) -> anyhow::Result<crate::thumbs::Bgra> {
+    let (w, h) = pdf.page_size(index)?;
+    pdf.render_up_to(index, page_width_for(w, h, dpi), MAX_PAGE_WIDTH)
+}
+
 /// What became of one PDF turned into pictures.
 pub struct PagesOutcome {
     pub source: PathBuf,
@@ -167,14 +179,9 @@ pub fn pdf_pages(
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                let (w_dip, h_dip) = pdf.page_size(i)?;
-                let width = page_width_for(w_dip, h_dip, dpi);
-                let page = pdf.render_up_to(i, width, MAX_PAGE_WIDTH)?;
-                let mut rgba = page.data;
-                for px in rgba.chunks_exact_mut(4) {
-                    px.swap(0, 2);
-                }
-                let bytes = rf_convert::encode_picture(Picture { width: page.width, height: page.height, rgba: &rgba }, format, options)?;
+                let page = render_page(&pdf, i, dpi)?;
+                let (width, height, rgba) = into_rgba(page);
+                let bytes = rf_convert::encode_picture(Picture { width, height, rgba: &rgba }, format, options)?;
                 drop(rgba);
                 made.push(rf_convert::write_new(dir, &format!("{stem}-{:0digits$}.{}", i + 1, format.ext()), &bytes)?);
                 done += 1;
@@ -204,6 +211,12 @@ mod tests {
 
     /// A Markdown document written as a PDF by our own writer is drawn by Windows' engine: the title is there as dark pixels on white,
     /// and the PDF's text pages come out as one picture each.
+    #[test]
+    fn tools_and_converter_preserve_alpha_and_pixel_order() {
+        let pixels = crate::thumbs::Bgra { width: 2, height: 1, data: vec![1, 2, 3, 4, 5, 6, 7, 8] };
+        assert_eq!(into_rgba(pixels), (2, 1, vec![3, 2, 1, 4, 7, 6, 5, 8]));
+    }
+
     #[test]
     fn our_pdf_is_drawn_by_windows_and_split_into_page_pictures() {
         let dir = temp("pdf");

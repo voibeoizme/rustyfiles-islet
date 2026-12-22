@@ -87,11 +87,7 @@ pub fn load(path: &Path) -> Result<DynamicImage, ToolError> {
             // HEIC, HEIF, AVIF...: Windows' decoders (turned upright already)
             let d = rf_win::look::decode::decode_full(path, 16_384).map_err(|_| bad(first))?;
             let (bgra, _) = d.frames.into_iter().next().ok_or_else(|| bad("no picture".into()))?;
-            let mut data = bgra.data;
-            for px in data.chunks_exact_mut(4) {
-                px.swap(0, 2);
-            }
-            image::RgbaImage::from_raw(bgra.width, bgra.height, data).map(DynamicImage::ImageRgba8).ok_or_else(|| bad("the picture's size".into()))
+            crate::render::to_rgba(bgra).map(DynamicImage::ImageRgba8).ok_or_else(|| bad("the picture's size".into()))
         }
         #[cfg(not(windows))]
         Err(e) => Err(bad(e)),
