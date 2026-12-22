@@ -16,6 +16,10 @@ Khi hợp nhất `v1.3.2` (`2916fe12`), giữ `thin_wanted` trong Dock, `Slot::S
 
 ## Trạng thái để tiếp tục công việc
 
+Cũng ở 0.14.2, `dock/model.rs` ghép mã ứng dụng trước khi ghép theo đường dẫn. `dock/middle.rs` kiểm tra lại sau 1,25 giây và sau mỗi 15 giây không có sự kiện. Trong `rf-islet/src/views.rs`, dùng chung `idle_battery` cho mọi bố cục, tránh cuộn phần trăm hoặc vẽ thêm viền cho đảo tách. Khi chỉnh âm lượng và độ sáng, dùng chiều rộng còn lại cho thanh mức. Khi trở về trạng thái nghỉ, `split_idle` vẽ đúng bố cục từ đầu. `rest::split_frames` mở dần khe giữa các nhóm và áp dụng `pill_hover` riêng theo vùng nhận chuột.
+
+Chuyển động của Islet và Islet Next ở `rf-islet/src/shape.rs` dùng `dock::grow` khi mở, `dock::spring::curve` khi đóng như bảng điều khiển và `dock::magnify::Presence` cho rê chuột, nhấn. Tốc độ 1,4× mặc định tương ứng 220 ms mở và 160 ms đóng. Kiểm tra thêm trường hợp tắt hiệu ứng, đổi hướng khi chưa mở hết và chuyển chuột qua các khe.
+
 Ở 0.14.1, Dock kiểm tra tín hiệu phiên của Islet và Islet Next trong `rf-islet/src/pipe.rs`. Khi có đảo, `dock/hyperisland` dừng các nguồn sự kiện trùng. Win+V của shell dùng lịch sử đang hoạt động trên đảo nếu có, không truyền dữ liệu clipboard qua pipe. Khi thử trên Windows, kiểm tra bật/tắt bằng Cài đặt và Thiết lập nhanh, đóng Islet Next, giữ phím âm lượng, đổi ngôn ngữ, Win+V và bật/tắt lịch sử. Giữ tên pipe của hai ứng dụng riêng.
 
 Làm việc tại `C:\Users\phamk\Downloads\rustyfiles-islet`, trên nhánh `main` của fork. Bản 0.13.9 phát hành từ commit `1c3dd253` (code 0.13.9 `8e7fe126` cộng việc viết lại `.github/workflows/build.yml`); các commit sau đó chỉ sửa tài liệu. Commit `7e792641` hợp nhất tag upstream `v1.1.6` (`855359a5`). Các thay đổi từ 0.13.3 đến 0.13.7 đã được commit trên `main` sau commit hợp nhất đó; 0.13.8 hợp nhất tag upstream `v1.2.0`.

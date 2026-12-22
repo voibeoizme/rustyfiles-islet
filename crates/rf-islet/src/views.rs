@@ -92,8 +92,8 @@ pub(super) fn island(me: &mut Island, pal: Palette, fallback: bool, neutral: boo
         // files dragged onto the island: sent to a device on the network
         .on_drag_move::<ExternalPaths>(cx.listener(|me, _: &DragMoveEvent<ExternalPaths>, _, cx| me.drag_over(cx)))
         .on_drop(cx.listener(|me, paths: &ExternalPaths, _, cx| me.dropped(paths.paths().to_vec(), cx)));
-    // Keep the gaps open while an idle update (e.g. a new temperature) changes the width.
-    if (t >= 1. || me.prev_view == View::Rest) && me.view == View::Rest && me.s.idle_layout != IdleLayout::Single
+    // Use the split layout from the first frame back to rest, including during a resize.
+    if me.view == View::Rest && me.s.idle_layout != IdleLayout::Single
         && me.main_act().is_none() && me.flash_now(now).is_none()
         && (me.copied_at == 0 || now.saturating_sub(me.copied_at) >= 1500)
         && let Some((row, frames)) = split_idle(me, f, g, look, fallback, now, window)
@@ -215,6 +215,28 @@ fn idle_parts(me: &Island) -> Vec<(RestItem, String)> {
     }).collect()
 }
 
+// Keep the percentage fixed even when a Bluetooth device has a long name.
+fn battery_label(text: &str) -> (&str, &str) {
+    text.rsplit_once(' ').unwrap_or(("", text))
+}
+
+fn battery_width(window: &Window, text: &str, k: f32) -> f32 {
+    let (name, percent) = battery_label(text);
+    let extra = if name.is_empty() { 0. } else { text_width(window, name, 11. * k, true).min(60. * k) + 3. * k };
+    text_width(window, percent, 11. * k, true).ceil() + 11. * k + extra
+}
+
+fn idle_battery(me: &Island, text: &str, k: f32) -> Div {
+    let Some(b) = rest::battery_part(&me.battery, &me.bt_batteries) else { return div() };
+    let fill = if b.charging { rgb(0x43d3a2) } else if b.percent <= 20 { rgb(0xff8179) } else { rgb(0xf5f5f5) };
+    let (name, percent) = battery_label(text);
+    let body = h_flex().h(px(16. * k)).px(px(4. * k)).items_center().rounded(px(4. * k)).bg(fill)
+        .text_size(px(11. * k)).line_height(px(16. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(0x141414))
+        .when(!name.is_empty(), |d| d.gap(px(3. * k)).child(div().max_w(px(60. * k)).overflow_hidden().text_ellipsis().child(name.to_owned())))
+        .child(div().flex_shrink_0().child(percent.to_owned()));
+    h_flex().items_center().gap(px(k)).child(body).child(div().w(px(2. * k)).h(px(6. * k)).rounded_full().bg(fill))
+}
+
 /// The same frames clip the native glass and define the gaps that pass clicks through.
 fn split_idle(me: &mut Island, f: Size, g: [f32; 4], look: Look, fallback: bool, now: u64, window: &Window) -> Option<(Div, Vec<[f32; 4]>)> {
     use RestItem::*;
@@ -228,7 +250,7 @@ fn split_idle(me: &mut Island, f: Size, g: [f32; 4], look: Look, fallback: bool,
     let gap = 9. * k;
     let widths: Vec<f32> = parts.iter().map(|(item, text)| match item {
         Weather => fs * 1.1 + 4. * k + text_width(window, text, fs, false),
-        Battery => text_width(window, text, fs * 0.86, true).min(106. * k) + 16. * k,
+        Battery => battery_width(window, text, k),
         Countdown | Text => text_width(window, text, fs, false).min(132. * k),
         _ => text_width(window, text, fs, *item == Time),
     }).collect();
@@ -242,16 +264,40 @@ fn split_idle(me: &mut Island, f: Size, g: [f32; 4], look: Look, fallback: bool,
         me.rest_w = target / k;
         window.request_animation_frame();
     }
-    let scale = ((f.w - gaps) / total).clamp(0.1, 1.);
+    let (base, t, moving) = me.current(now);
+    let collapsing = moving && me.prev_view != View::Rest;
+    let scale = ((base.w - gaps) / total).clamp(0.1, 1.);
     let unit = k * scale;
     let fs = fs * scale;
     let mut row = div().relative().size_full();
-    let frames = rest::pill_frames(g, &natural, gap);
-    for (group, &[left, _, w, _]) in groups.iter().zip(&frames) {
+    // Draw the final columns throughout the collapse. Only the glass joins them while
+    // the card is tall, then its inner edges pull apart before the motion finishes.
+    let mut bounds = shape::in_window(base, k);
+    let tall = collapsing && base.h > shape::PILL.h * k * 1.65;
+    if collapsing {
+        bounds[2] = bounds[2].min(target);
+        bounds[0] = g[0] + (f.w - bounds[2]) * 0.5;
+        if tall { bounds[3] = shape::PILL.h * k; }
+    }
+    let columns = rest::pill_frames(bounds, &natural, gap);
+    let progress = if collapsing { (t - 0.32) / 0.42 } else { 1. };
+    let frames = if tall { Vec::new() } else { rest::split_frames(&columns, gap, progress, &me.pill_hover, k) };
+    if fallback {
+        if tall {
+            row = row.bg(look.panel);
+        } else {
+            for &[x, _, w, h] in &frames {
+                row = row.child(div().absolute().left(px(x - g[0])).top_0().w(px(w)).h(px(h)).rounded(px(h / 2.)).bg(look.panel));
+            }
+        }
+    }
+    let opacity = if collapsing { shape::fades(true, t).1 } else { 1. };
+    for (index, (group, &[left, _, w, h])) in groups.iter().zip(&columns).enumerate() {
         let x = left - g[0];
-        let mut pill = h_flex().absolute().left(px(x)).top_0().w(px(w)).h(px(f.h))
-            .rounded(px(f.h / 2.)).border_1().border_color(alpha(look.text, 0.32))
-            .when(fallback, |d| d.bg(look.panel)).overflow_hidden()
+        // Keep the row at its final baseline when the tall card starts clipping into pills.
+        let height = if collapsing { shape::PILL.h * k } else { frames.get(index).map_or(h, |frame| frame[3]) };
+        let mut pill = h_flex().absolute().left(px(x)).top_0().w(px(w)).h(px(height))
+            .opacity(opacity).overflow_hidden()
             .items_center().justify_center().text_size(px(fs)).whitespace_nowrap();
         for (pos, &i) in group.iter().enumerate() {
             let (item, text) = &parts[i];
@@ -272,14 +318,7 @@ fn split_idle(me: &mut Island, f: Size, g: [f32; 4], look: Look, fallback: bool,
                         .child(Icon::new(weather_icon(weather.code, weather.is_day)).size(px(fs * 1.1))).child(text.clone()))
                 }
                 Time => pill.child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(text.clone())),
-                Battery => {
-                    let b = rest::battery_part(&me.battery, &me.bt_batteries)?;
-                    let fill = if b.charging { rgb(0x43d3a2) } else if b.percent <= 20 { rgb(0xff8179) } else { rgb(0xf5f5f5) };
-                    pill.child(h_flex().items_center().gap(px(unit))
-                        .child(h_flex().h(px(20. * unit)).px(px(6. * unit)).items_center().rounded(px(5. * unit)).bg(fill)
-                            .child(marquee(window, text, widths[i] * scale - 16. * unit, fs * 0.86, true, rgb(0x141414).into(), now)))
-                        .child(div().w(px(3. * unit)).h(px(7. * unit)).rounded_full().bg(fill)))
-                }
+                Battery => pill.child(idle_battery(me, text, unit)),
                 Text | Countdown => pill.child(marquee(window, text, widths[i] * scale, fs, false, look.dim, now)),
                 _ => pill.child(div().text_color(look.dim).child(text.clone())),
             };
@@ -299,6 +338,7 @@ fn time_pill(me: &Island, size: Size, look: Look, now: u64, window: &Window, par
                 let Some(w) = me.weather else { continue };
                 row.child(h_flex().gap(px(4. * k)).items_center().text_color(look.dim).child(Icon::new(weather_icon(w.code, w.is_day)).size(px(fs * 1.1))).child(text))
             }
+            RestItem::Battery => row.child(idle_battery(me, &text, k)),
             RestItem::Time => row.child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(text)),
             RestItem::Text => row.child(marquee(window, &text, text_w, fs, false, look.dim, now)),
             _ => row.child(div().text_color(look.dim).child(text)),
@@ -326,6 +366,7 @@ fn time_pill_width(me: &Island, parts: &[(RestItem, String)], window: &Window, n
     for (item, text) in parts {
         match item {
             RestItem::Weather => w += part(text) - 12. * k,
+            RestItem::Battery => w += battery_width(window, text, k),
             RestItem::Text => own = text_width(window, text, fs, false),
             _ => w += text_width(window, text, fs, *item == RestItem::Time),
         }
@@ -831,7 +872,30 @@ fn notice(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island
         .child(button("islet-ring-x", L::X, 28. * k, true, look, cx, |me, cx| me.dismiss_notice(cx)))
 }
 
-/// "Copied" on the pill for a moment after a copy (never what was copied).
+fn flash_bar_width(w: f32, icon: f32, label: f32, k: f32) -> f32 {
+    (w - 48. * k - icon - label).max(0.)
+}
+
+#[cfg(test)]
+mod idle_tests {
+    use super::{battery_label, flash_bar_width};
+
+    #[test]
+    fn the_percentage_is_separate_from_the_truncated_device_name() {
+        assert_eq!(battery_label("38%"), ("", "38%"));
+        assert_eq!(battery_label("My Bluetooth Headphones 100%"), ("My Bluetooth Headphones", "100%"));
+    }
+
+    #[test]
+    fn both_level_bars_use_the_space_between_the_icon_and_percentage() {
+        for k in [0.8, 1., 1.15] {
+            let w = flash_bar_width(260. * k, 16. * k, 32. * k, k);
+            assert!((w - 164. * k).abs() < 0.01);
+        }
+        assert_eq!(flash_bar_width(80., 16., 32., 1.), 0.);
+    }
+}
+
 /// The pill for a quick alert: a symbol, a bar when it has one, and the words or the percent.
 fn flash_pill(me: &Island, size: Size, look: Look, now: u64, window: &Window) -> Div {
     use crate::flash::{Flash, bar_fraction};
@@ -851,8 +915,14 @@ fn flash_pill(me: &Island, size: Size, look: Look, now: u64, window: &Window) ->
             format!("{}{}", if *plugged { t!("Charging") } else { t!("Unplugged") }, percent.map_or(String::new(), |p| format!("  {p}%"))),
         ),
     };
-    let available = size.w - 40. * k - fs * 1.25 - if bar_fraction(f).is_some() { 78. * k } else { 0. };
+    let fraction = bar_fraction(f);
+    let available = size.w - 40. * k - fs * 1.25;
     let width = text_width(window, &text, fs, true).min(available);
+    // Two 16 px margins and two 8 px gaps, with room for the widest percentage.
+    let bar = fraction.map(|x| {
+        let label = text_width(window, "100%", fs, true).max(width);
+        (flash_bar_width(size.w, fs * 1.25, label, k), x)
+    });
     h_flex()
         .size_full()
         .items_center()
@@ -862,10 +932,11 @@ fn flash_pill(me: &Island, size: Size, look: Look, now: u64, window: &Window) ->
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(look.text)
         .child(Icon::new(icon).size(px(fs * 1.25)).text_color(look.effect))
-        .when_some(bar_fraction(f), |d, x| d.child(thin_bar(70. * k, x, k, look)))
+        .when_some(bar, |d, (w, x)| d.child(thin_bar(w, x, k, look)))
         .child(marquee(window, &text, width, fs, true, look.text, now))
 }
 
+/// "Copied" on the pill for a moment after a copy (never what was copied).
 fn copied_pill(me: &Island, look: Look) -> Div {
     let k = me.k;
     h_flex()

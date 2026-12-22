@@ -3,6 +3,8 @@
 //! Lengths are logical px at 100 % unless said otherwise; `k` is Settings › Islet › Size as a factor (85 % = 0.85), `dev` the
 //! monitor's device px per logical px.
 
+use rf_win::dock::{grow, magnify, spring};
+
 /// A shape of the island: width, height, corner radius.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Size {
@@ -110,32 +112,42 @@ pub fn factor(scale_pct: u8) -> f32 {
     SCALES[scale_index(scale_pct)] as f32 / 100.0
 }
 
-/// How long a change of shape takes: Islet's speeds 1.0x, 1.4x (default) and 1.8x of a 560 ms base.
-pub fn duration_ms(speed_tenths: u8) -> u64 {
-    let s = speed_tenths.clamp(5, 30) as u64;
-    560 * 10 / s
+/// Match the dock at Islet's default speed, including its faster close.
+pub fn duration_ms(speed_tenths: u8, opening: bool) -> u64 {
+    let base = if opening { grow::OPEN_MS } else { grow::CLOSE_MS };
+    u64::from(base) * 14 / u64::from(speed_tenths.clamp(5, 30))
+}
+
+/// Independent springs keep the dock's momentum when crossing a gap or releasing a press.
+#[derive(Clone, Copy)]
+pub(crate) struct Hover {
+    over: magnify::Presence,
+    down: magnify::Presence,
+}
+
+impl Hover {
+    pub fn new() -> Self {
+        let idle = magnify::Presence::new(magnify::FADE_MS);
+        Self { over: idle, down: idle }
+    }
+
+    pub fn update(&mut self, target: f32, now: u64, duration: u32) -> f32 {
+        for (motion, active) in [(&mut self.over, target > 0.), (&mut self.down, target < 0.)] {
+            motion.set_duration(duration);
+            if active { motion.enter(now); } else { motion.leave(now); }
+        }
+        (self.over.value(now) - self.down.value(now)).clamp(-1., 1.)
+    }
+
+    pub fn moving(&self, now: u64) -> bool {
+        !self.over.settled(now) || !self.down.settled(now)
+    }
 }
 
 /// The window around the island (logical px): as big as the biggest shape plus its overshoot and some room. The window never changes
 /// size while the island moves: only the glass's shape and the window's region do.
 pub fn window_size(k: f32) -> (f32, f32) {
     ((LARGEST.w * (1.0 + OVERSHOOT + 0.02) + ROOM * 2.0) * k, (TOP_GAP + LARGEST.h * (1.0 + OVERSHOOT + 0.02) + ROOM) * k)
-}
-
-/// The spring of a growth: a quick ease out with a little overshoot (Islet's island bounces as it grows).
-pub fn ease_out_back(t: f32) -> f32 {
-    spring(t, 1.25)
-}
-
-/// An ease out that passes its end by `4·c1³ / (27·(c1+1)²)` of the way and comes back (c1 1.25: about 6 %).
-fn spring(t: f32, c1: f32) -> f32 {
-    // (exactly 0 at the start: the terms do not quite cancel in f32, and the first frame would move)
-    if t <= 0.0 {
-        return 0.0;
-    }
-    let t = t.min(1.0);
-    let c3 = c1 + 1.0;
-    1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
 }
 
 /// CSS's `cubic-bezier(x1, y1, x2, y2)` at `t` (the curve from (0, 0) to (1, 1); y may pass 1 on the way).
@@ -178,11 +190,9 @@ pub fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
     at(y1, y2, s)
 }
 
-/// The shrink: Islet 1.0.8's island spring, `cubic-bezier(0.22, 1.05, 0.32, 1)` (its `Motion.SpringIsland`, the one its island
-/// morphs with): quick, smooth, and only a breath past the end. It replaced a spring with a dip and a hold before the shrink, which
-/// still looked stiff beside Islet's.
+/// Like the dock's panel::frame, settle into the smaller shape without overshooting.
 pub fn ease_shrink(t: f32) -> f32 {
-    cubic_bezier(0.22, 1.05, 0.32, 1.0, t)
+    spring::curve(t)
 }
 
 /// How visible the leaving and the coming content are at progress `t` (out, in).
@@ -197,7 +207,8 @@ pub fn fades(shrink: bool, t: f32) -> (f32, f32) {
         let s = ((t - 25.0 / 280.0) / (250.0 / 280.0)).clamp(0.0, 1.0);
         (0.0, cubic_bezier(0.2, 0.7, 0.2, 1.0, s))
     } else {
-        ((1.0 - t * 3.0).clamp(0.0, 1.0), ((t - 0.3) * 2.0).clamp(0.0, 1.0))
+        let reveal = (t - grow::CONTENT_FADE_START) / (1. - grow::CONTENT_FADE_START);
+        (1. - magnify::ease_in_out(t * 3.), magnify::ease_in_out(reveal))
     }
 }
 
@@ -217,9 +228,9 @@ pub fn progress(elapsed_ms: u64, duration_ms: u64) -> f32 {
     if duration_ms == 0 { 1.0 } else { (elapsed_ms as f32 / duration_ms as f32).clamp(0.0, 1.0) }
 }
 
-/// The eased share of a move at progress `t`: the growth's bouncing spring, Islet's island spring for a shrink.
+/// Use the dock's grow and panel curves for both the glass and its contents.
 pub fn eased(a: Size, b: Size, t: f32) -> f32 {
-    if grows(a, b) { ease_out_back(t) } else { ease_shrink(t) }
+    if grows(a, b) { grow::ease_out(t) } else { ease_shrink(t) }
 }
 
 /// The shape at the eased share `e` of the way from `a` to `b` (past 1 in the overshoot). The radius never exceeds half the height.
@@ -341,9 +352,28 @@ mod tests {
 
     #[test]
     fn faster_speeds_are_shorter() {
-        assert_eq!(duration_ms(10), 560);
-        assert_eq!(duration_ms(14), 400);
-        assert!(duration_ms(18) < duration_ms(14));
+        assert_eq!(duration_ms(14, true), u64::from(grow::OPEN_MS));
+        assert_eq!(duration_ms(14, false), u64::from(grow::CLOSE_MS));
+        for opening in [true, false] {
+            assert!(duration_ms(10, opening) > duration_ms(14, opening));
+            assert!(duration_ms(18, opening) < duration_ms(14, opening));
+        }
+    }
+
+    #[test]
+    fn hover_reverses_without_jumping_and_respects_disabled_animations() {
+        let mut h = Hover::new();
+        let ms = magnify::FADE_MS;
+        assert_eq!(h.update(1., 0, ms), 0.);
+        let mid = h.update(1., 75, ms);
+        assert!(mid > 0. && mid < 1.);
+        assert_eq!(h.update(0., 75, ms), mid);
+        assert!(h.moving(75));
+        assert_eq!(h.update(0., 1000, ms), 0.);
+        assert!(!h.moving(1000));
+        assert_eq!(h.update(-1., 1001, 0), -1.);
+        assert_eq!(h.update(1., 1002, 0), 1.);
+        assert!(!h.moving(1002));
     }
 
     #[test]
@@ -358,11 +388,14 @@ mod tests {
     }
 
     #[test]
-    fn growths_bounce_and_shrinks_are_islets_spring() {
+    fn the_dock_spring_settles_without_pinching_the_pill() {
         let peak = |a: Size, b: Size| (0..=200).map(|i| eased(a, b, i as f32 / 200.0)).fold(0.0f32, f32::max);
         let grow = peak(PILL, CLOCK_CARD);
-        assert!(grow > 1.0 && grow < 1.0 + OVERSHOOT);
-        // a shrink only passes its end by a breath, so the pill is never pinched
+        assert_eq!(grow, 1.);
+        for t in [0.1, 0.25, 0.5, 0.9] {
+            assert_eq!(eased(PILL, BIG, t), rf_win::dock::grow::ease_out(t));
+            assert_eq!(eased(BIG, PILL, t), rf_win::dock::spring::curve(t));
+        }
         let shrink = peak(CLOCK_CARD, PILL);
         assert!(shrink >= 1.0 && shrink < 1.01, "{shrink}");
         for big in [BIG, CLOCK_CARD, PLAYER, LARGEST] {
@@ -384,8 +417,7 @@ mod tests {
         assert_eq!(cubic_bezier(0.22, 1.05, 0.32, 1.0, 0.0), 0.0);
         assert_eq!(cubic_bezier(0.22, 1.05, 0.32, 1.0, 1.0), 1.0);
         assert!((cubic_bezier(0.42, 0.0, 0.58, 1.0, 0.5) - 0.5).abs() < 1e-3);
-        // Islet's island spring is most of the way there by a third of the time
-        assert!(ease_shrink(1.0 / 3.0) > 0.75);
+        assert_eq!(ease_shrink(1.0 / 3.0), spring::curve(1.0 / 3.0));
     }
 
     #[test]

@@ -85,6 +85,22 @@ pub(crate) fn pill_frames([left, top, width, height]: [f32; 4], natural: &[f32],
     }).collect()
 }
 
+/// Extend facing edges until the round caps overlap. The outside edges and text centres
+/// stay in place as the glass separates during the last part of the collapse.
+pub(crate) fn split_frames(base: &[[f32; 4]], gap: f32, progress: f32, hover: &[f32; 3], k: f32) -> Vec<[f32; 4]> {
+    let t = progress.clamp(0., 1.);
+    let joined = 1. - t * t * (3. - 2. * t);
+    base.iter().enumerate().map(|(i, &[x, y, w, h])| {
+        let reach = (gap + h) * 0.5 * joined;
+        let left = if i > 0 { reach } else { 0. };
+        let right = if i + 1 < base.len() { reach } else { 0. };
+        let amount = hover[i];
+        let dw = amount * k * if amount > 0. { 6. } else { 4. };
+        let dh = amount * k * if amount > 0. { 2. } else { 1.5 };
+        [x - left - dw * 0.5, y, w + left + right + dw, h + dh]
+    }).collect()
+}
+
 /// The list with item `id` switched (an id that is not in the list changes nothing).
 pub fn toggled(list: &[RestEntry], id: &str) -> Vec<RestEntry> {
     list.iter().map(|e| if e.id == id { RestEntry { on: !e.on, ..e.clone() } } else { e.clone() }).collect()
@@ -225,6 +241,31 @@ mod tests {
                     assert!((pair[1][0] - pair[0][0] - pair[0][2] - 9. * k).abs() < 0.001);
                 }
                 assert!((frames[2][0] + frames[2][2] - 15. - width * k).abs() < 0.001);
+            }
+        }
+    }
+
+    #[test]
+    fn split_opens_progressively_and_hover_only_moves_the_pointed_pill() {
+        for sizes in [&[180., 64.][..], &[80., 120., 64.][..]] {
+            let base = pill_frames([10., 5., 290., 36.], sizes, 9.);
+            let mut last_gap = -37.;
+            for step in 0..=10 {
+                let frames = split_frames(&base, 9., step as f32 / 10., &[0.; 3], 1.);
+                let gap = frames[1][0] - frames[0][0] - frames[0][2];
+                assert!(gap > last_gap);
+                last_gap = gap;
+                assert_eq!(frames[0][0], 10.);
+            }
+            assert_eq!(split_frames(&base, 9., 1., &[0.; 3], 1.), base);
+            for i in 0..base.len() {
+                let mut hover = [0.; 3];
+                hover[i] = 1.;
+                let frames = split_frames(&base, 9., 1., &hover, 1.);
+                for j in 0..base.len() {
+                    assert_eq!(frames[j] != base[j], i == j);
+                }
+                assert!(frames[i][3] > base[i][3]);
             }
         }
     }

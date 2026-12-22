@@ -410,7 +410,8 @@ pub struct Island {
     beat_at: u64,
     /// The pointer on the resting pill: it swells a little (0 to 1, eased), and sinks a little while pressed (below 0).
     pub(super) hover: f32,
-    hover_at: u64,
+    pub(super) pill_hover: [f32; 3],
+    hover_motion: [shape::Hover; 4],
     // ---- screenshots and recording
     shooting: bool,
     pub(super) rec: Option<rf_win::record::Recorder>,
@@ -429,7 +430,7 @@ pub struct Island {
 
 impl Island {
     fn duration(&self) -> u64 {
-        if self.host.animations() { shape::duration_ms(self.s.speed) } else { 0 }
+        if self.host.animations() { shape::duration_ms(self.s.speed, shape::grows(self.from, self.to)) } else { 0 }
     }
 
     pub(super) fn has_music(&self) -> bool {
@@ -754,7 +755,7 @@ impl Island {
 
     /// The slide at `now` (with the shape's move; no overshoot), and the window moved to it when it changed.
     fn follow_slide(&mut self, t: f32, cx: &mut Context<Self>) {
-        let e = shape::ease_out_cubic(t);
+        let e = shape::eased(self.from, self.to, t);
         let s = (self.slide_from as f32 + (self.slide_to - self.slide_from) as f32 * e).round() as i32;
         if s != self.slide_now {
             self.slide_now = s;
@@ -815,6 +816,13 @@ impl Island {
             return None;
         }
         Some(self.island_on_screen(now))
+    }
+
+    fn pointed_pill(&self) -> Option<usize> {
+        let parts = self.region.as_ref().filter(|r| r.len() > 1)?;
+        let (x, y, _) = rf_win::dock::zoomwatch::pointer()?;
+        let w = self.window_rect();
+        parts.iter().position(|p| hit::takes_pointer(std::slice::from_ref(p), x - w.left, y - w.top))
     }
 
     fn pointer_on_island(&self, now: u64) -> bool {
@@ -3351,18 +3359,24 @@ impl Render for Island {
         } else {
             window.request_animation_frame();
         }
-        let dt = now.saturating_sub(self.hover_at).min(100) as f32;
-        self.hover_at = now;
-        self.hover = if self.host.animations() { self.hover + (want - self.hover) * (1.0 - (-dt / 55.0).exp()) } else { want };
-        if (want - self.hover).abs() < 0.01 {
-            self.hover = want;
+        let hover_ms = if self.host.animations() {
+            rf_win::dock::magnify::FADE_MS * 14 / u32::from(self.s.speed.clamp(5, 30))
+        } else { 0 };
+        let pointed = if want != 0. { self.pointed_pill() } else { None };
+        self.hover = self.hover_motion[0].update(want, now, hover_ms);
+        for (i, amount) in self.pill_hover.iter_mut().enumerate() {
+            let target = if pointed == Some(i) { want } else { 0. };
+            *amount = self.hover_motion[i + 1].update(target, now, hover_ms);
         }
-        // (frames while it moves, and while the pointer is on it: leaving is seen at the next frame)
-        if self.hover != want || want != 0.0 {
+        if want != 0. || self.hover_motion.iter().any(|m| m.moving(now)) {
             window.request_animation_frame();
         }
         let rest_f = f;
-        let f = shape::swollen(f, self.hover, self.k);
+        // The glass contains every pill, even when just one is being pressed.
+        let amount = if self.region.as_ref().is_some_and(|r| r.len() > 1) {
+            self.pill_hover.iter().copied().fold(0.0_f32, f32::max)
+        } else { self.hover };
+        let f = shape::swollen(f, amount, self.k);
         let neutral = self.black_desktop.is_some() && self.black_desktop == self.desktop_probe_area(now);
         let (pal, fallback, tone_moving) = if neutral {
             (backdrop::Palette::of(true), true, false)
@@ -3782,7 +3796,8 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
         beat: 0.,
         beat_at: 0,
         hover: 0.,
-        hover_at: 0,
+        hover_motion: [shape::Hover::new(); 4],
+        pill_hover: [0.; 3],
         shooting: false,
         rec: None,
         rec_count: None,

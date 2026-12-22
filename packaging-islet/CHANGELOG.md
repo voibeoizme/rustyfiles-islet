@@ -5,6 +5,11 @@ Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfil
 ## Islet 0.14.2 (22/12/2026), trên rustyfiles 1.3.2
 
 - Sửa lỗi Dock dưới luôn to từ 0.14.1. Khi bật thu nhỏ, cụm giữa co bằng hai bên khi phóng to ứng dụng và trở lại cỡ lớn khi khôi phục cửa sổ. Với “Luôn luôn một thanh”, Dock giữ cỡ nhỏ cả khi rê chuột hoặc mở menu. Dock trái và phải giữ nguyên.
+- Dock ưu tiên mã ứng dụng Windows trước đường dẫn chương trình khi ghép cửa sổ vào biểu tượng ghim. Kiểm tra lại sau khi mở hoặc đóng cửa sổ để cập nhật thông tin đến muộn và tránh sót cửa sổ khi Windows bỏ lỡ sự kiện.
+- Bỏ viền trắng thêm ở bố cục hai và ba đảo. Cả ba bố cục dùng cùng biểu tượng pin nhỏ, phần trăm đứng yên. Tên thiết bị Bluetooth dài được rút gọn.
+- Islet và Islet Next dùng chuyển động của Dock RustyFiles khi mở, thu nhỏ, rê chuột và nhấn. Ở tốc độ mặc định, đảo mở trong 220 ms và đóng trong 160 ms.
+- Khi thu nhỏ, khoảng cách giữa các đảo mở dần ngay trong chuyển động. Rê chuột vào đảo nào thì chỉ đảo đó nổi lên.
+- Thanh âm lượng và độ sáng trên đảo dài theo khoảng trống giữa biểu tượng và số phần trăm.
 
 ## Islet 0.14.1 (22/12/2026), trên rustyfiles 1.3.2
 
