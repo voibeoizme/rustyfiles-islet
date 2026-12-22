@@ -2,7 +2,7 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
-## Sau bản thử Fast 0.14.2, chưa đóng gói
+## Bản thử Fast 0.14.2 (23/12/2026), chưa phát hành
 
 - Sửa lỗi ChatGPT đã ghim nhưng mở lên xuất hiện thêm biểu tượng thứ hai khi nhiều mục trong cùng gói Windows dùng chung tệp chạy.
 - Thông báo chuyển đổi và tải tệp tách tên, trạng thái và hàng nút. Thẻ giữ nguyên khi đang rê chuột lên để chọn thao tác.
