@@ -40,8 +40,14 @@ pub enum MusicColors {
 /// The music card's effects, by the id Islet stored, in Islet's order.
 pub const MUSIC_EFFECTS: [&str; 12] = ["none", "eq", "breathe", "retro", "drop", "neon", "aurora", "bolt", "wave", "marquee", "spark", "pulse"];
 
-/// The island sizes offered, in percent (Islet's slider ran in steps; 85 was its default).
-pub const SCALES: [u8; 5] = [70, 85, 100, 115, 130];
+pub const DEFAULT_SCALE: u8 = 85;
+pub const SCALES: [u8; 8] = [80, 85, 90, 95, 100, 105, 110, 115];
+
+/// Old settings offered 70 and 130. Keep them at the nearest end of the new slider.
+pub fn scale_index(value: u8) -> usize {
+    let value = if (50..=200).contains(&value) { value } else { DEFAULT_SCALE };
+    SCALES.iter().position(|&step| value <= step + 2).unwrap_or(SCALES.len() - 1)
+}
 
 /// The animation speeds offered, in tenths (Islet's three buttons: 1.0, 1.4 (default), 1.8).
 pub const SPEEDS: [u8; 3] = [10, 14, 18];
@@ -167,7 +173,7 @@ impl Default for IsletSettings {
         // (Islet 1.0.8's own defaults, AppSettings() and FeatureSettings)
         Self {
             enabled: false,
-            scale: 85,
+            scale: DEFAULT_SCALE,
             screen: IsletScreen::Primary,
             speed: 14,
             light: false,

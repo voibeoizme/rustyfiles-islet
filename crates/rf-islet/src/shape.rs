@@ -106,8 +106,8 @@ pub const DRAG_START: f32 = 5.0;
 
 /// Size in percent as a factor (an unknown value reads as Islet's 85 %).
 pub fn factor(scale_pct: u8) -> f32 {
-    let p = if (50..=200).contains(&scale_pct) { scale_pct } else { 85 };
-    p as f32 / 100.0
+    use crate::settings::{SCALES, scale_index};
+    SCALES[scale_index(scale_pct)] as f32 / 100.0
 }
 
 /// How long a change of shape takes: Islet's speeds 1.0x, 1.4x (default) and 1.8x of a 560 ms base.
@@ -332,6 +332,10 @@ mod tests {
         assert_eq!(factor(100), 1.0);
         assert_eq!(factor(85), 0.85);
         assert_eq!(factor(0), 0.85);
+        assert_eq!(factor(70), 0.8);
+        assert_eq!(factor(130), 1.15);
+        assert_eq!(factor(92), 0.9);
+        assert_eq!(factor(93), 0.95);
         assert_eq!(PILL.at(0.5), Size::new(100.0, 18.0, 9.0));
     }
 

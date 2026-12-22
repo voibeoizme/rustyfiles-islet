@@ -7,7 +7,7 @@
 use gpui_kit::assets::IconName as L;
 use gpui_kit::*;
 
-use super::settings::{FPS, HOME_APPS, IsletScreen, MusicColors, RecordArea, SCALES, SPEEDS};
+use super::settings::{FPS, HOME_APPS, IsletScreen, MusicColors, RecordArea, SPEEDS};
 use crate::settings::Settings;
 use crate::settings_view::{card_body, dropdown, section, shell, sw};
 use crate::t;
@@ -104,8 +104,11 @@ fn capture_key(id: &'static str, p: &Palette, s: &Settings, recording: bool) -> 
 }
 
 fn scale_choice(id: &'static str, p: &Palette, s: &Settings) -> AnyElement {
-    let labels = SCALES.iter().map(|&v| (v, if v == 85 { format!("{v} % ({})", t!("default")) } else { format!("{v} %") })).collect();
-    dropdown(id, p, s.islet.scale, labels, |s, v| s.islet.scale = v)
+    rf_islet::scale_slider::slider(id, s.islet.scale, p.accent, p.border, |v, cx| {
+        if cx.global::<Settings>().islet.scale != v {
+            crate::settings::update_live(cx, |s| s.islet.scale = v);
+        }
+    })
 }
 
 fn screen_choice(id: &'static str, p: &Palette, s: &Settings) -> AnyElement {
@@ -204,7 +207,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             Switch(|s| s.islet.flash_battery, |s, v| s.islet.flash_battery = v)),
         e("islet-scroll_adjust", Island, L::Maximize2, t!("Scroll on the island"), t!("Scroll to change volume. Hold Ctrl and scroll to change brightness."),
             Switch(|s| s.islet.scroll_adjust, |s, v| s.islet.scroll_adjust = v)),
-        e("islet-scale", Island, L::Maximize2, t!("Island size"), t!("How big the island is drawn."), Choice(scale_choice)),
+        e("islet-scale", Island, L::Maximize2, t!("Island size"), t!("80-115% in 5% steps. Double-click the slider to reset to 85%."), Choice(scale_choice)),
         e("islet-screen", Island, L::Monitor, t!("Screen"), t!("Which monitor the island stands on."), Choice(screen_choice)),
         e("islet-speed", Island, L::Zap, t!("Animation speed"), t!("How fast the island grows and shrinks."), Choice(speed_choice)),
         e("islet-light", Island, L::Sun, t!("Light island"), t!("A light island instead of the dark one."), Switch(|s| s.islet.light, |s, v| s.islet.light = v)),

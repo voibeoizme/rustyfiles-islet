@@ -4,7 +4,7 @@ use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_islet::settings::{FPS, HOME_APPS, IsletScreen, MusicColors, RecordArea, SCALES, SPEEDS};
+use rf_islet::settings::{FPS, HOME_APPS, IsletScreen, MusicColors, RecordArea, SPEEDS};
 use rf_islet::t;
 use rf_islet::ui::theme::{self, RADIUS, RADIUS_SM, WindowPalette};
 
@@ -567,14 +567,12 @@ impl SettingsWin {
                     p,
                     L::Maximize2,
                     t!("Island size"),
-                    Some(t!("How big the island is drawn.").into()),
-                    segmented_control(
-                        "islet-scale",
-                        p,
-                        s.islet.scale,
-                        SCALES.iter().map(|&v| (v, format!("{v}%"))).collect(),
-                        |s, v| s.islet.scale = v,
-                    ),
+                    Some(t!("80-115% in 5% steps. Double-click the slider to reset to 85%.").into()),
+                    rf_islet::scale_slider::slider("islet-scale", s.islet.scale, p.accent, p.border, |v, cx| {
+                        if cx.global::<StandaloneSettings>().islet.scale != v {
+                            mutate_settings(cx, |s| s.islet.scale = v);
+                        }
+                    }),
                 ),
                 card(
                     p,

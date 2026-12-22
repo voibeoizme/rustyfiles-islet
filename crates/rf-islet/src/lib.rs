@@ -24,6 +24,7 @@ pub mod picker;
 pub mod pipe;
 pub mod rest;
 pub mod room;
+pub mod scale_slider;
 pub mod settings;
 pub mod shape;
 pub mod share;
