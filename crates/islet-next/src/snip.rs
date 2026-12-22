@@ -515,7 +515,9 @@ fn take(region: Rect, cx: &mut App) {
         .name("islet-snip-save".into())
         .spawn(move || {
             let parts: Vec<Part<'_>> = sources.iter().map(Source::part).collect();
-            if let Some(frame) = crop_parts(&parts, region) {
+            if rf_islet::screenshot::pipe_requested(out_file().as_deref()) {
+                rf_islet::screenshot::pipe_selection(&parts, region);
+            } else if let Some(frame) = crop_parts(&parts, region) {
                 let formats = Formats::of(&frame);
                 drop(frame);
                 if let Ok(mut clip) = SystemClipboard::new() {

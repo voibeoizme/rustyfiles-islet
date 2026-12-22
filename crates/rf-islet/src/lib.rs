@@ -29,6 +29,7 @@ pub mod settings;
 pub mod shape;
 pub mod share;
 pub mod shot_window;
+pub mod screenshot;
 pub mod storage;
 pub mod tools_window;
 pub mod theme_file;

@@ -36,6 +36,9 @@ pub const WIDE_PILL: Size = Size::new(260.0, 36.0, 18.0);
 pub const FLASH_PILL: Size = Size::new(260.0, 36.0, 18.0);
 /// A notice: the timer ran out, a battery is low.
 pub const NOTICE: Size = Size::new(360.0, 64.0, 32.0);
+/// A file result keeps actions below the filename and status.
+pub const FILE_RESULT: Size = Size::new(400.0, 108.0, 28.0);
+pub const SCREENSHOT_RESULT: Size = Size::new(460.0, 112.0, 28.0);
 /// The resting pill while music plays: cover, title, bars.
 pub const MUSIC_PILL: Size = Size::new(300.0, 36.0, 18.0);
 /// The pill while it records (a red dot and the time), the recording's card, its setup, and a screenshot's or a video's card.
@@ -441,7 +444,7 @@ mod tests {
     #[test]
     fn every_frame_of_a_move_fits_its_envelope_and_the_window() {
         let (ww, wh) = window_size(1.0);
-        for (a, b) in [(PILL, CLOCK_CARD), (CLOCK_CARD, PILL), (MUSIC_PILL, PLAYER), (PLAYER, BIG), (BIG, MUSIC_PILL), (WIDE_PILL, NOTICE), (NOTICE, PILL), (BIG, CLOCK_CARD), (PILL, SHARE), (NOTICE, SHARE), (MUSIC_PILL, OFFER), (OFFER, NOTICE), (PILL, PASTE), (MUSIC_PILL, PASTE), (PASTE, CLOCK_CARD)] {
+        for (a, b) in [(PILL, CLOCK_CARD), (CLOCK_CARD, PILL), (MUSIC_PILL, PLAYER), (PLAYER, BIG), (BIG, MUSIC_PILL), (WIDE_PILL, NOTICE), (PILL, FILE_RESULT), (FILE_RESULT, PILL), (PILL, SCREENSHOT_RESULT), (NOTICE, PILL), (BIG, CLOCK_CARD), (PILL, SHARE), (NOTICE, SHARE), (MUSIC_PILL, OFFER), (OFFER, NOTICE), (PILL, PASTE), (MUSIC_PILL, PASTE), (PASTE, CLOCK_CARD)] {
             let env = envelope(a, b);
             for i in 0..=40 {
                 let s = between(a, b, eased(a, b, i as f32 / 40.0));
@@ -451,6 +454,19 @@ mod tests {
             }
             let g = in_window(env, 1.0);
             assert!(g[0] >= 0.0 && g[0] + g[2] <= ww && g[1] + g[3] <= wh);
+        }
+    }
+
+    #[test]
+    fn file_cards_fit_two_rows_at_all_island_scales() {
+        for step in 16..=23 {
+            let k = step as f32 / 20.;
+            for card in [FILE_RESULT, SCREENSHOT_RESULT] {
+                let scaled = card.at(k);
+                assert!(scaled.h >= (44. + 8. + 30. + 24.) * k);
+                assert!(scaled.w - (36. + 12. + 36.) * k >= 250.);
+                assert!(scaled.w <= window_size(k).0);
+            }
         }
     }
 

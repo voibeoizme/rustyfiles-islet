@@ -136,6 +136,8 @@ pub struct IsletSettings {
     pub downloads: bool,
     // ---- capture
     pub screenshot: bool,
+    pub screenshot_edit_first: bool,
+    pub screenshot_autosave: bool,
     pub recording: bool,
     pub screenshot_hotkey: String,
     pub recording_hotkey: String,
@@ -215,6 +217,8 @@ impl Default for IsletSettings {
             device_name: String::new(),
             downloads: true,
             screenshot: true,
+            screenshot_edit_first: false,
+            screenshot_autosave: true,
             recording: true,
             screenshot_hotkey: String::new(),
             recording_hotkey: String::new(),
@@ -369,6 +373,20 @@ mod tests {
             let runtime = loaded.for_host(SurfaceTheme::Black);
             assert_eq!(runtime.surface_theme(), if mode == SurfaceTheme::App { SurfaceTheme::Black } else { mode });
             assert_eq!(loaded.theme, Some(mode));
+        }
+    }
+
+    #[test]
+    fn capture_settings_preserve_instant_copy_and_can_be_changed_independently() {
+        let mut s: IsletSettings = toml::from_str("").unwrap();
+        assert!(!s.screenshot_edit_first && s.screenshot_autosave);
+        for edit in [true, false] {
+            for save in [true, false] {
+                s.screenshot_edit_first = edit;
+                s.screenshot_autosave = save;
+                let back: IsletSettings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
+                assert_eq!((back.screenshot_edit_first, back.screenshot_autosave), (edit, save));
+            }
         }
     }
 

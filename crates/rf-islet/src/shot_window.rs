@@ -21,6 +21,7 @@ enum Tool {
     Arrow,
     Box,
     Text,
+    Pixelate,
 }
 
 /// The colours (0xRRGGBB): red, yellow, green, blue, white, black.
@@ -35,6 +36,10 @@ const PAD: f32 = 16.;
 
 pub struct ShotWindow {
     island: WeakEntity<Island>,
+    review: Option<(crate::screenshot::Shot, bool)>,
+    preview: Option<std::sync::Arc<RenderImage>>,
+    generation: u64,
+    focus: FocusHandle,
     path: PathBuf,
     /// The picture's size (px).
     w: f32,
@@ -88,7 +93,7 @@ fn open_with(island: WeakEntity<Island>, path: PathBuf, title: String, marks: Ve
         ..Default::default()
     };
     let r = crate::ui::open_root_window_now(opts, cx, move |_, cx| {
-        cx.new(|_| ShotWindow { island, path, w: pw as f32, h: ph as f32, tool: Tool::Pen, color: 0, marks, drawing: None, said: None, done })
+        cx.new(|cx| ShotWindow { island, review: None, preview: None, generation: 0, focus: cx.focus_handle(), path, w: pw as f32, h: ph as f32, tool: Tool::Pen, color: 0, marks, drawing: None, said: None, done })
     });
     match r {
         Ok((handle, _)) => crate::ui::raise(handle, cx),
@@ -96,7 +101,97 @@ fn open_with(island: WeakEntity<Island>, path: PathBuf, title: String, marks: Ve
     }
 }
 
+fn layout(region: rf_core::desktop::geom::Rect, screen: rf_core::desktop::geom::Rect, dpi: f32) -> (f32, f32, f32, f32) {
+    let (left, top) = (screen.left as f32 / dpi, screen.top as f32 / dpi);
+    let (sw, sh) = (screen.width() as f32 / dpi, screen.height() as f32 / dpi);
+    let (iw, ih) = (region.width() as f32 / dpi, region.height() as f32 / dpi);
+    let scale = ((sw - 2. * PAD) / iw).min((sh - BAR_H - 2. * PAD) / ih).min(1.).max(0.);
+    let w = (iw * scale + 2. * PAD).max(BAR_SMALL).min(sw);
+    let h = (ih * scale + BAR_H + 2. * PAD).min(sh);
+    let x = region.left as f32 / dpi + (iw - w) / 2.;
+    let y = region.top as f32 / dpi - BAR_H - PAD;
+    (x.clamp(left, left + (sw - w).max(0.)), y.clamp(top, top + (sh - h).max(0.)), w, h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::layout;
+
+    #[test]
+    fn editor_stays_on_the_selected_monitor_at_high_dpi() {
+        use rf_core::desktop::geom::Rect;
+        let screen = Rect::new(-1920, 0, 0, 1080);
+        for region in [screen, Rect::new(-32, 1000, -2, 1078), Rect::new(-1920, 0, -1900, 50)] {
+            let (x, y, w, h) = layout(region, screen, 1.5);
+            assert!(x >= -1280. && y >= 0. && x + w <= 0.01 && y + h <= 720.01);
+        }
+    }
+}
+
+pub(crate) fn review(island: WeakEntity<Island>, shot: crate::screenshot::Shot, save: bool, cx: &mut App) {
+    let region = shot.region;
+    let Some(mon) = rf_win::desktop::monitors::list().into_iter().max_by_key(|m| m.rect.intersect(&region).area()) else { return };
+    let dpi = mon.dpi.max(1) as f32 / 96.;
+    let (x, y, w, h) = layout(region, mon.rect, dpi);
+    let display_id = cx.displays().into_iter().find(|d| {
+        let b = d.bounds();
+        (f32::from(b.origin.x) - mon.rect.left as f32 / dpi).abs() < 1.5
+            && (f32::from(b.origin.y) - mon.rect.top as f32 / dpi).abs() < 1.5
+    }).map(|d| d.id());
+    let opts = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(x), px(y)), size(px(w), px(h))))),
+        display_id, titlebar: None, kind: WindowKind::PopUp, focus: true, show: true,
+        is_resizable: false, is_minimizable: false, ..Default::default()
+    };
+    let owner = island.clone();
+    let opened = crate::ui::open_root_window_now(opts, cx, move |window, cx| {
+        let view = cx.new(|cx| ShotWindow {
+            island, path: PathBuf::new(), w: region.width() as f32, h: region.height() as f32,
+            review: Some((shot, save)), focus: cx.focus_handle(), generation: 0, preview: None,
+            tool: Tool::Pen, color: 0, marks: Vec::new(), drawing: None, said: None, done: None,
+        });
+        let focus = view.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        view
+    });
+    match opened {
+        Ok((handle, _)) => crate::ui::raise(handle, cx),
+        Err(e) => { let _ = owner.update(cx, |me, cx| me.shot_result(Err(e.to_string()), cx)); }
+    }
+}
+
 impl ShotWindow {
+    fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((shot, save)) = self.review.take() else { return };
+        let island = self.island.clone();
+        let marks = std::mem::take(&mut self.marks);
+        cx.spawn(async move |_, cx| {
+            let result = cx.background_executor().spawn(async move { shot.finish(&marks, save) }).await;
+            let _ = island.update(cx, |me, cx| me.shot_result(result, cx));
+        }).detach();
+        window.remove_window();
+    }
+
+    fn update_preview(&mut self, cx: &mut Context<Self>) {
+        let Some((shot, _)) = &self.review else { return };
+        self.generation += 1;
+        let generation = self.generation;
+        let marks: Vec<_> = self.marks.iter().filter(|m| matches!(m, Mark::Pixelate { .. })).cloned().collect();
+        if marks.is_empty() { self.preview = None; return; }
+        let shot = shot.clone();
+        cx.spawn(async move |this, cx| {
+            let image = cx.background_executor().spawn(async move {
+                let mut frame = shot.frame();
+                rf_win::annotate::apply(&mut frame.bgra, frame.width, frame.height, &marks).ok()?;
+                let buf = image::RgbaImage::from_raw(frame.width, frame.height, frame.bgra)?;
+                Some(std::sync::Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
+            }).await;
+            let _ = this.update(cx, |w, cx| {
+                if w.generation == generation { w.preview = image; cx.notify(); }
+            });
+        }).detach();
+    }
+
     /// Where the picture is drawn in the window (x, y, scale).
     fn fit(&self, window: &Window) -> (f32, f32, f32) {
         let vw = f32::from(window.viewport_size().width);
@@ -132,6 +227,7 @@ impl ShotWindow {
             Tool::Pen => Some(Mark::Line { points: vec![at], color: self.argb(255), width, highlight: false }),
             Tool::Marker => Some(Mark::Line { points: vec![at], color: self.argb(100), width, highlight: true }),
             Tool::Arrow => Some(Mark::Arrow { from: at, to: at, color: self.argb(255), width }),
+            Tool::Pixelate => Some(Mark::Pixelate { a: at, b: at }),
             Tool::Box => Some(Mark::Box { a: at, b: at, color: self.argb(255), width }),
             Tool::Text => {
                 self.ask_text(at, s, window, cx);
@@ -151,7 +247,7 @@ impl ShotWindow {
                 }
             }
             Some(Mark::Arrow { to, .. }) => *to = at,
-            Some(Mark::Box { b, .. }) => *b = at,
+            Some(Mark::Pixelate { b, .. } | Mark::Box { b, .. }) => *b = at,
             _ => return,
         }
         cx.notify();
@@ -161,11 +257,13 @@ impl ShotWindow {
         if let Some(m) = self.drawing.take() {
             let keep = match &m {
                 Mark::Arrow { from, to, .. } => (from.0 - to.0).abs() + (from.1 - to.1).abs() > 4.,
-                Mark::Box { a, b, .. } => (a.0 - b.0).abs() > 3. && (a.1 - b.1).abs() > 3.,
+                Mark::Pixelate { a, b } | Mark::Box { a, b, .. } => (a.0 - b.0).abs() > 3. && (a.1 - b.1).abs() > 3.,
                 _ => true,
             };
             if keep {
+                let mosaic = matches!(m, Mark::Pixelate { .. });
                 self.marks.push(m);
+                if mosaic { self.update_preview(cx); }
                 self.said = None;
             }
         }
@@ -287,7 +385,7 @@ fn paint(marks: &[Mark], x0: f32, y0: f32, s: f32, window: &mut Window) {
             Mark::Box { a, b, color, width } => {
                 line(&[*a, (b.0, a.1), *b, (a.0, b.1), *a], *width, hsla(*color), window);
             }
-            Mark::Text { .. } => {}
+            Mark::Pixelate { .. } | Mark::Text { .. } => {}
         }
     }
 }
@@ -379,6 +477,8 @@ impl Render for ShotWindow {
             .child(tool_btn("shot-arrow", L::MoveUpRight, Tool::Arrow, t!("Arrow").to_string(), cx))
             .child(tool_btn("shot-box", L::Square, Tool::Box, t!("Box").to_string(), cx))
             .child(tool_btn("shot-text", L::Type, Tool::Text, t!("Text").to_string(), cx))
+            .when(self.review.is_some(), |d| d.child(tool_btn("shot-pixelate", L::Grid2x2, Tool::Pixelate,
+                if crate::i18n::use_vi() { "Khảm điểm ảnh" } else { "Pixelate" }.to_string(), cx)))
             .child(div().w(px(if one_colour { 4. } else { 10. })))
             .child(swatches)
             .child(div().w(px(if one_colour { 4. } else { 10. })))
@@ -393,14 +493,24 @@ impl Render for ShotWindow {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|w, _, _, cx| {
-                            w.marks.pop();
+                            if matches!(w.marks.pop(), Some(Mark::Pixelate { .. })) { w.update_preview(cx); }
                             cx.notify();
                         }),
                     ),
             )
             .child(div().flex_1())
             .when_some(self.said.clone().filter(|_| words), |d, said| d.child(div().text_size(px(12.)).text_color(p.text_secondary).mr(px(6.)).child(said)))
-            .when(self.done.is_none(), |d| {
+            .when(self.review.is_some(), |d| {
+                d.child(div().id("shot-cancel").cursor_pointer().p(px(7.)).rounded(theme::RADIUS_SM)
+                    .hover(|s| s.bg(p.hover)).child(Icon::new(L::X).size(px(17.)).text_color(p.text))
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.remove_window()))
+                    .child(h_flex().id("shot-accept").px(px(10.)).h(px(32.)).gap(px(5.)).items_center()
+                        .rounded(theme::RADIUS).bg(p.accent).text_color(gpui::white()).text_size(px(13.)).cursor_pointer()
+                        .hover(|s| s.opacity(0.85)).child(Icon::new(L::Copy).size(px(15.)))
+                        .when(vw >= 630., |d| d.child(t!("Copy")))
+                        .on_mouse_down(MouseButton::Left, cx.listener(|w, _, window, cx| w.accept(window, cx))))
+            })
+            .when(self.done.is_none() && self.review.is_none(), |d| {
                 d.child(action("shot-copy", L::Copy, t!("Copy").to_string(), false, cx, |w, cx| w.copy(cx)))
                     .child(action("shot-save", L::Save, t!("Save").to_string(), false, cx, |w, cx| w.save(false, cx)))
                     .child(action("shot-send", L::Send, t!("Send").to_string(), true, cx, |w, cx| w.save(true, cx)))
@@ -455,7 +565,31 @@ impl Render for ShotWindow {
             .bg(p.window_bg)
             .text_color(p.text)
             .child(bar)
-            .child(img(self.path.clone()).absolute().left(px(x0)).top(px(y0)).w(px(self.w * s)).h(px(self.h * s)))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|w, event: &KeyDownEvent, window, cx| {
+                if w.review.is_none() { return; }
+                let key = &event.keystroke;
+                match key.key.as_str() {
+                    "escape" => window.remove_window(),
+                    "enter" => w.accept(window, cx),
+                    "c" if key.modifiers.control => w.accept(window, cx),
+                    "z" if key.modifiers.control => {
+                        if matches!(w.marks.pop(), Some(Mark::Pixelate { .. })) { w.update_preview(cx); }
+                        cx.notify();
+                    }
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .child(match &self.review {
+                Some((shot, _)) => img(self.preview.clone().unwrap_or_else(|| shot.image.clone())),
+                None => img(self.path.clone()),
+            }.absolute().left(px(x0)).top(px(y0)).w(px(self.w * s)).h(px(self.h * s)))
+            .when_some(self.drawing.as_ref(), |d, mark| match mark {
+                Mark::Pixelate { a, b } => d.child(div().absolute().left(px(x0 + a.0.min(b.0) * s)).top(px(y0 + a.1.min(b.1) * s))
+                    .w(px((a.0 - b.0).abs() * s)).h(px((a.1 - b.1).abs() * s)).bg(gpui::rgb(0x333333)).border_1().border_color(p.accent)),
+                _ => d,
+            })
             .child(gpui::canvas(|_, _, _| (), move |_, _, window: &mut Window, _| paint(&all, x0, y0, s, window)).absolute().left_0().top_0().size_full())
             .children(texts)
             .child(

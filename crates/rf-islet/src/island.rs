@@ -161,8 +161,8 @@ pub(super) enum Notice {
     LowBattery(Option<String>, u8),
     /// A download ended (`ok`) or failed: its name and file.
     Download { name: String, path: Option<std::path::PathBuf>, ok: bool },
-    /// A screenshot was taken (copied, and saved here).
-    Shot(std::path::PathBuf),
+    /// Keep the current picture available for OCR and manual saving.
+    Shot(crate::screenshot::Shot),
     /// A recording ended: its file, or why it failed.
     Recorded(Result<std::path::PathBuf, String>),
     /// A tool's job ended (the Tools window): the tool, and the files made or why it failed.
@@ -170,6 +170,12 @@ pub(super) enum Notice {
 }
 
 impl Notice {
+    pub(super) fn has_file_actions(&self) -> bool {
+        matches!(self, Self::Tool { result: Ok(files), .. } if !files.is_empty())
+            || matches!(self, Self::Download { ok: true, path: Some(_), .. })
+    }
+
+
     /// The timer's and an alarm's notice: it chimes until it is clicked (or snoozed).
     pub(super) fn rings(&self) -> bool {
         matches!(self, Notice::TimerDone | Notice::Alarm(_))
@@ -463,7 +469,9 @@ impl Island {
             View::Paste => shape::PASTE,
             View::Player => shape::PLAYER,
             View::Big => shape::BIG,
-            View::Notice if matches!(self.notice, Some(Notice::Shot(_) | Notice::Recorded(_))) => shape::SHOT,
+            View::Notice if matches!(self.notice, Some(Notice::Shot(_))) => shape::SCREENSHOT_RESULT,
+            View::Notice if matches!(self.notice, Some(Notice::Recorded(_))) => shape::SHOT,
+            View::Notice if self.notice.as_ref().is_some_and(Notice::has_file_actions) => shape::FILE_RESULT,
             View::Notice => shape::NOTICE,
             View::Share if self.outgoing.as_ref().is_some_and(|o| o.picking()) => shape::SHARE,
             View::Share => shape::NOTICE,
@@ -1295,50 +1303,59 @@ impl Island {
         }
     }
 
-    /// A screenshot: rustyfiles' own snip (a part, a window or the whole screen), in a process of its own; it is copied, saved in
-    /// Pictures\Screenshots, and its card comes up here (mark it up, send it, show it).
     pub(super) fn shoot(&mut self, cx: &mut Context<Self>) {
-        if self.shooting {
-            return;
-        }
+        if self.shooting { return; }
         self.shooting = true;
-        if self.view != View::Rest {
-            self.go(View::Rest, cx);
-        }
-        let out = std::env::temp_dir().join(format!("islet-shot-{}.txt", chrono::Utc::now().timestamp_millis()));
+        if self.view != View::Rest { self.go(View::Rest, cx); }
         let host = self.host.clone();
+        let edit = self.s.screenshot_edit_first;
+        let save = self.s.screenshot_autosave;
         cx.spawn(async move |this, cx| {
-            // (the island shrinks back first: the snip's picture is taken at once)
             cx.background_executor().timer(Duration::from_millis(350)).await;
-            let got = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut cmd = host.snip_command(&out)?;
-                    let status = cmd.status();
-                    let path = std::fs::read_to_string(&out).ok().map(|s| std::path::PathBuf::from(s.trim()));
-                    let _ = std::fs::remove_file(&out);
-                    if let Err(e) = status {
-                        log::warn!("islet: the snip did not start: {e}");
-                    }
-                    path.filter(|p| p.exists())
-                })
-                .await;
+            let result = cx.background_executor().spawn(async move {
+                let mut cmd = host.snip_command(std::path::Path::new("-")).ok_or("Cannot start capture")?;
+                let out = cmd.output().map_err(|e| e.to_string())?;
+                if !out.status.success() { return Err("Capture failed".to_string()); }
+                if out.stdout.is_empty() { return Ok(None); }
+                let shot = crate::screenshot::Shot::read(out.stdout)?;
+                if edit { Ok(Some(shot)) } else { shot.finish(&[], save).map(Some) }
+            }).await;
             let _ = this.update(cx, |me, cx| {
                 me.shooting = false;
-                if let Some(p) = got {
-                    me.show_notice(Notice::Shot(p), cx);
+                match result {
+                    Ok(Some(shot)) if edit => me.review_shot(shot, save, cx),
+                    Ok(None) => {}
+                    Ok(Some(shot)) => me.shot_result(Ok(shot), cx),
+                    Err(e) => me.shot_result(Err(e), cx),
                 }
             });
-        })
-        .detach();
+        }).detach();
     }
 
-    /// The screenshot's mark-up window.
-    pub(super) fn edit_shot(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+    pub(super) fn shot_result(&mut self, result: Result<crate::screenshot::Shot, String>, cx: &mut Context<Self>) {
+        match result {
+            Ok(shot) => self.show_notice(Notice::Shot(shot), cx),
+            Err(e) => self.show_notice(Notice::Tool { title: t!("Screenshot").into(), result: Err(e) }, cx),
+        }
+    }
+
+    pub(super) fn review_shot(&mut self, shot: crate::screenshot::Shot, save: bool, cx: &mut Context<Self>) {
         let me = cx.entity().downgrade();
-        // (opened once this update is over, like a note's window)
-        cx.defer(move |cx| super::shot_window::open(me, path, cx));
-        self.dismiss_notice(cx);
+        cx.defer(move |cx| super::shot_window::review(me, shot, save, cx));
+        if self.view == View::Notice { self.dismiss_notice(cx); }
+    }
+
+    pub(super) fn save_shot(&mut self, shot: crate::screenshot::Shot, send: bool, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async move {
+                crate::screenshot::save_picture(&rf_win::snip::encode::png(&shot.frame()))
+            }).await;
+            let _ = this.update(cx, |me, cx| match result {
+                Ok(path) if send => me.send_file(path, cx),
+                Ok(path) => me.show_file(path, cx),
+                Err(e) => me.shot_result(Err(e), cx),
+            });
+        }).detach();
     }
 
     /// Sends a file (the screenshot, the video) to a device on the network: the island's share card.
@@ -1571,18 +1588,19 @@ impl Island {
     }
 
     /// "Get text" on a screenshot's card: the text in it goes to the clipboard (Windows' recognizer, on a worker thread).
-    pub(super) fn shot_text(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+    pub(super) fn shot_text(&mut self, shot: crate::screenshot::Shot, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let text = cx
                 .background_executor()
                 .spawn(async move {
                     #[cfg(windows)]
                     {
-                        rf_tools::picture_text(&path).map_err(|e| e.to_string())
+                        let frame = shot.frame();
+                        rf_win::ocr::recognize_text(&rf_win::thumbs::Bgra { width: frame.width, height: frame.height, data: frame.bgra }).map_err(|e| e.to_string())
                     }
                     #[cfg(not(windows))]
                     {
-                        let _ = path;
+                        let _ = shot;
                         Err::<String, String>("needs Windows".into())
                     }
                 })
@@ -3031,7 +3049,7 @@ impl Island {
             }
             Some(Notice::LowBattery(..)) if now.saturating_sub(self.notice_since) > 8000 && self.view == View::Notice => self.dismiss_notice(cx),
             Some(Notice::Link { .. }) if now.saturating_sub(self.notice_since) > 3000 && self.view == View::Notice => self.dismiss_notice(cx),
-            Some(Notice::Download { .. } | Notice::Tool { .. }) if now.saturating_sub(self.notice_since) > 7000 && self.view == View::Notice => self.dismiss_notice(cx),
+            Some(Notice::Download { .. } | Notice::Tool { .. }) if now.saturating_sub(self.notice_since) > 7000 && self.view == View::Notice && !self.pointer_on_island(now) => self.dismiss_notice(cx),
             Some(Notice::Shot(_) | Notice::Recorded(_)) if now.saturating_sub(self.notice_since) > 12000 && self.view == View::Notice && !self.pointer_on_island(now) => self.dismiss_notice(cx),
             _ => {}
         }

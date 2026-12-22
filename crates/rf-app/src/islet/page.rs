@@ -52,7 +52,7 @@ impl Section {
             Section::Battery => t!("The device batteries tab shows battery levels. A low battery alert appears at 15%."),
             Section::Sharing => t!("Works now: drag files onto the island to send them to a phone or PC that has Islet open on the same Wi-Fi; what they send you shows on the island to accept or decline, and goes to Downloads. The first time, let rustyfiles through the Windows firewall (private networks)."),
             Section::Clipboard => t!("Works now: right-click the island (or click it with nothing playing) for the clock card. Its Clipboard tab lists what you copied (click a row to copy it again, pin what you want to keep); its Notes tab holds quick notes written on the island. Quick paste: hold the middle button half a second in a text box."),
-            Section::Capture => t!("Works now: the camera and video buttons at the top of the clock card. A screenshot is copied and saved in Pictures › Screenshots; mark it up, send it or show it from its card. A recording goes to Videos › Islet as an MP4; the island is never in the video."),
+            Section::Capture => if crate::i18n::active().code() == "vi" { "Dùng nút máy ảnh trên đảo hoặc phím tắt để chụp. Video được lưu trong Videos › Islet." } else { t!("Use the camera on the island or a shortcut. Recordings go to Videos › Islet.") },
         }
     }
 }
@@ -338,6 +338,14 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("Annotate with a pen, arrows, rectangles, a highlighter or text. Everything stays on this PC."),
             Switch(|s| s.islet.screenshot, |s, v| s.islet.screenshot = v),
         ),
+        e("islet-shot-edit_first", Capture, L::Pen,
+            if crate::i18n::active().code() == "vi" { "Chỉnh sửa trước khi sao chép" } else { t!("Edit before copying") },
+            if crate::i18n::active().code() == "vi" { "Vẽ hoặc khảm điểm ảnh rồi nhấn Enter hoặc Ctrl+C. Nhấn Esc để hủy." } else { t!("Draw or pixelate, then press Enter or Ctrl+C. Esc cancels.") },
+            Switch(|s| s.islet.screenshot_edit_first, |s, v| s.islet.screenshot_edit_first = v)),
+        e("islet-shot-autosave", Capture, L::Save,
+            if crate::i18n::active().code() == "vi" { "Tự động lưu ảnh chụp" } else { t!("Save screenshots automatically") },
+            if crate::i18n::active().code() == "vi" { "Lưu vào Pictures › Screenshots. Tắt để tự lưu từng ảnh từ thẻ trên đảo." } else { t!("Save to Pictures › Screenshots. Turn off to save manually from the island.") },
+            Switch(|s| s.islet.screenshot_autosave, |s, v| s.islet.screenshot_autosave = v)),
         e(
             "islet-recording",
             Capture,

@@ -821,45 +821,49 @@ fn notice(me: &Island, size: Size, look: Look, now: u64, cx: &mut Context<Island
             Ok(files) => (
                 L::CircleCheck,
                 files.first().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-                if files.len() > 1 { format!("{title} · {} {}", files.len(), t!("files")) } else { format!("{title} · {}", t!("Done")) },
+                if files.len() > 1 { format!("{title} · {} {}", files.len(), t!("files")) } else { format!("{} · {title}", t!("Done")) },
                 gpui_kit::rgb(0x30D158).into(),
             ),
             Err(e) => (L::TriangleAlert, title.clone(), e.clone(), gpui_kit::rgb(0xFF453A).into()),
         },
         Some(Notice::Shot(_) | Notice::Recorded(_)) | None => (L::Bell, String::new(), String::new(), look.text),
     };
+    let file_result = me.notice.as_ref().is_some_and(Notice::has_file_actions);
     // the timer's bell swings while it rings
     let rings = me.notice.as_ref().is_some_and(Notice::rings);
     let swing = if rings { 0.6 + 0.4 * ((now as f32 / 180.0).sin().abs()) } else { 1.0 };
     let out = h_flex()
         .w(px(size.w))
-        .h(px(size.h))
+        .h(px(if file_result { 44. * k } else { size.h }))
         .px(px(18. * k))
         .gap(px(12. * k))
         .items_center()
-        .child(div().size(px(36. * k)).rounded_full().bg(alpha(color, 0.18)).flex().items_center().justify_center().child(Icon::new(icon).size(px(20. * k)).text_color(alpha(color, swing))))
+        .child(div().size(px(36. * k)).flex_shrink_0().rounded_full().bg(alpha(color, 0.18)).flex().items_center().justify_center().child(Icon::new(icon).size(px(20. * k)).text_color(alpha(color, swing))))
         .child(
             v_flex()
-                .min_w_0()
-                .child(div().text_size(px(15. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(title))
-                .child(div().text_size(px(12. * k)).text_color(look.dim).whitespace_nowrap().child(detail)),
+                .flex_1().min_w_0().overflow_hidden()
+                .child(div().w_full().text_size(px(15. * k)).line_height(px(20. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(title))
+                .child(div().w_full().text_size(px(12. * k)).line_height(px(17. * k)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(detail)),
         );
+    let with_actions = |header: Div, actions: Div| {
+        v_flex().w(px(size.w)).h(px(size.h)).justify_center().gap(px(8. * k)).overflow_hidden()
+            .child(header).child(actions)
+    };
+    let actions = || h_flex().w_full().px(px(18. * k)).gap(px(8. * k)).justify_end().items_center();
     if let Some(Notice::Download { path: Some(path), ok: true, .. }) = &me.notice {
         let (open, show) = (path.clone(), path.clone());
-        return out
-            .child(div().flex_1())
+        return with_actions(out, actions()
             .child(text_button("islet-dl-open", t!("Open").to_string(), false, look, k, cx, move |me, cx| me.open_download(open.clone(), cx)))
-            .child(text_button("islet-dl-show", t!("Show").to_string(), true, look, k, cx, move |me, cx| me.show_download(show.clone(), cx)));
+            .child(text_button("islet-dl-show", t!("Show").to_string(), true, look, k, cx, move |me, cx| me.show_download(show.clone(), cx))));
     }
     if let Some(Notice::Tool { result: Ok(files), .. }) = &me.notice
         && let Some(first) = files.first()
     {
         let (open, show, send) = (first.clone(), first.clone(), files.clone());
-        return out
-            .child(div().flex_1())
+        return with_actions(out, actions()
             .child(text_button("islet-tool-open", t!("Open").to_string(), false, look, k, cx, move |me, cx| me.open_download(open.clone(), cx)))
             .child(text_button("islet-tool-show", t!("Show").to_string(), false, look, k, cx, move |me, cx| me.show_download(show.clone(), cx)))
-            .child(text_button("islet-tool-send", t!("Send").to_string(), true, look, k, cx, move |me, cx| me.dropped(send.clone(), cx)));
+            .child(text_button("islet-tool-send", t!("Send").to_string(), true, look, k, cx, move |me, cx| me.dropped(send.clone(), cx))));
     }
     let reminder = matches!(me.notice, Some(Notice::Reminder { .. }));
     if !rings && !reminder {
@@ -2286,31 +2290,33 @@ fn record_setup(me: &Island, size: Size, look: Look, cx: &mut Context<Island>) -
 }
 
 /// A screenshot's card: the picture, then mark it up, send it, show it.
-fn shot_card(me: &Island, size: Size, path: std::path::PathBuf, look: Look, cx: &mut Context<Island>) -> Div {
+fn shot_card(me: &Island, size: Size, shot: crate::screenshot::Shot, look: Look, cx: &mut Context<Island>) -> Div {
     let k = me.k;
-    let (p1, p2, p3) = (path.clone(), path.clone(), path.clone());
-    let path_for_text = path.clone();
-    h_flex()
-        .w(px(size.w))
-        .h(px(size.h))
-        .px(px(14. * k))
-        .gap(px(10. * k))
-        .items_center()
-        .child(img(path).w(px(64. * k)).h(px(44. * k)).rounded(px(8. * k)).object_fit(ObjectFit::Cover))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(div().text_size(px(14. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().child(t!("Screenshot taken").to_string()))
-                .child(div().text_size(px(11. * k)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(t!("Copied and saved").to_string())),
-        )
-        .child(text_button("islet-shot-edit", t!("Mark up").to_string(), true, look, k, cx, move |me, cx| me.edit_shot(p1.clone(), cx)))
-        .child({
-            let p4 = path_for_text.clone();
-            text_button("islet-shot-text", t!("Get text").to_string(), false, look, k, cx, move |me, cx| me.shot_text(p4.clone(), cx))
-        })
-        .child(text_button("islet-shot-send", t!("Send").to_string(), false, look, k, cx, move |me, cx| me.send_file(p2.clone(), cx)))
-        .child(text_button("islet-shot-show", t!("Show").to_string(), false, look, k, cx, move |me, cx| me.show_file(p3.clone(), cx)))
+    let vi = crate::i18n::use_vi();
+    let status = match (shot.copied, shot.path.is_some(), shot.save_failed) {
+        (true, true, _) => t!("Copied and saved"),
+        (true, false, false) => t!("Copied"),
+        (true, false, true) => if vi { "Đã sao chép, lưu lỗi" } else { "Copied, save failed" },
+        (false, true, _) => if vi { "Đã lưu, sao chép lỗi" } else { "Saved, copy failed" },
+        _ => t!("Could not copy"),
+    };
+    let (edit, ocr, send, save) = (shot.clone(), shot.clone(), shot.clone(), shot.clone());
+    let header = h_flex().w_full().h(px(44. * k)).gap(px(12. * k)).items_center()
+        .child(img(shot.image).w(px(56. * k)).h(px(44. * k)).rounded(px(8. * k)).object_fit(ObjectFit::Cover))
+        .child(v_flex().flex_1().min_w_0().overflow_hidden()
+            .child(div().w_full().text_size(px(14. * k)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(t!("Screenshot taken").to_string()))
+            .child(div().w_full().text_size(px(11. * k)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(status)));
+    let actions = h_flex().w_full().gap(px(8. * k)).justify_end().items_center()
+        .child(text_button("islet-shot-edit", t!("Mark up").to_string(), true, look, k, cx, move |me, cx| me.review_shot(edit.clone(), me.s.screenshot_autosave, cx)))
+        .child(text_button("islet-shot-text", t!("Get text").to_string(), false, look, k, cx, move |me, cx| me.shot_text(ocr.clone(), cx)))
+        .child(text_button("islet-shot-send", if send.path.is_some() { t!("Send") } else if vi { "Lưu và gửi" } else { "Save & send" }.into(), false, look, k, cx, move |me, cx| {
+            if let Some(path) = &send.path { me.send_file(path.clone(), cx); } else { me.save_shot(send.clone(), true, cx); }
+        }))
+        .child(text_button("islet-shot-show", if save.path.is_some() { t!("Show") } else { t!("Save") }.into(), false, look, k, cx, move |me, cx| {
+            if let Some(path) = &save.path { me.show_file(path.clone(), cx); } else { me.save_shot(save.clone(), false, cx); }
+        }));
+    v_flex().w(px(size.w)).h(px(size.h)).px(px(18. * k)).gap(px(8. * k)).justify_center()
+        .child(header).child(actions)
 }
 
 /// A recording's card: saved (open, send, show), or why it failed.

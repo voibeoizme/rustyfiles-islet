@@ -533,6 +533,12 @@ fn take(region: Rect, cx: &mut App) {
     let (tx, rx) = futures::channel::oneshot::channel();
     let spawned = std::thread::Builder::new().name("rf-snip-copy".into()).spawn(move || {
         let out = out_file();
+        if rf_islet::screenshot::pipe_requested(out.as_deref()) {
+            let parts: Vec<_> = sources.iter().map(finish::Source::part).collect();
+            rf_islet::screenshot::pipe_selection(&parts, region);
+            let _ = tx.send(finish::Made::failed("handed to the island"));
+            return;
+        }
         let made = finish::run(&sources, region, autosave || out.is_some());
         // (the pictures go with this thread: the memory is back before the notice has been read)
         drop(sources);

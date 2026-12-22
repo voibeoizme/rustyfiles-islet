@@ -13,6 +13,7 @@ use windows::core::PCWSTR;
 /// One mark. Colours are 0xAARRGGBB.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mark {
+    Pixelate { a: (f32, f32), b: (f32, f32) },
     /// A free line (the pen; `highlight`: the marker, wide and see-through, drawn under the others).
     Line { points: Vec<(f32, f32)>, color: u32, width: f32, highlight: bool },
     Arrow { from: (f32, f32), to: (f32, f32), color: u32, width: f32 },
@@ -33,8 +34,7 @@ pub fn render(png: &[u8], marks: &[Mark]) -> Result<Vec<u8>, String> {
     for p in px.chunks_exact_mut(4) {
         p.swap(0, 2);
     }
-    crate::thumbs::keep_gdiplus_alive();
-    unsafe { draw(&mut px, w as i32, h as i32, marks)? };
+    apply(&mut px, w, h, marks)?;
     for p in px.chunks_exact_mut(4) {
         p.swap(0, 2);
     }
@@ -42,6 +42,66 @@ pub fn render(png: &[u8], marks: &[Mark]) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     image::DynamicImage::ImageRgba8(out).write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).map_err(|e| e.to_string())?;
     Ok(bytes)
+}
+
+/// Average only pixels inside the selected rectangle. Both preview and export
+/// use the same tiles, including partial tiles at the edges.
+pub fn mosaic(bgra: &[u8], w: u32, h: u32, a: (f32, f32), b: (f32, f32), mut tile: impl FnMut(u32, u32, u32, u32, [u8; 4])) {
+    let x0 = (a.0.min(b.0).floor() as u32).min(w);
+    let y0 = (a.1.min(b.1).floor() as u32).min(h);
+    let x1 = (a.0.max(b.0).ceil() as u32).min(w);
+    let y1 = (a.1.max(b.1).ceil() as u32).min(h);
+    for y in (y0..y1).step_by(16) {
+        for x in (x0..x1).step_by(16) {
+            let (right, bottom) = ((x + 16).min(x1), (y + 16).min(y1));
+            let mut sum = [0u32; 3];
+            for j in y..bottom {
+                let start = (j * w + x) as usize * 4;
+                for p in bgra[start..start + (right - x) as usize * 4].chunks_exact(4) {
+                    for c in 0..3 { sum[c] += p[c] as u32; }
+                }
+            }
+            let count = (right - x) * (bottom - y);
+            let [blue, green, red] = sum.map(|v| (v / count) as u8);
+            tile(x, y, right, bottom, [blue, green, red, 255]);
+        }
+    }
+}
+
+pub fn apply(px: &mut [u8], w: u32, h: u32, marks: &[Mark]) -> Result<(), String> {
+    if w == 0 || h == 0 || (w as u64 * h as u64) != (px.len() / 4) as u64 || px.len() % 4 != 0 {
+        return Err("invalid screenshot dimensions".into());
+    }
+    for mark in marks {
+        if let Mark::Pixelate { a, b } = mark {
+            let mut tiles = Vec::new();
+            mosaic(px, w, h, *a, *b, |x, y, r, bottom, color| tiles.push((x, y, r, bottom, color)));
+            for (x, y, right, bottom, color) in tiles {
+                for j in y..bottom {
+                    let start = (j * w + x) as usize * 4;
+                    for p in px[start..start + (right - x) as usize * 4].chunks_exact_mut(4) {
+                        p.copy_from_slice(&color);
+                    }
+                }
+            }
+        }
+    }
+    if marks.iter().any(|m| !matches!(m, Mark::Pixelate { .. })) {
+        crate::thumbs::keep_gdiplus_alive();
+        unsafe { draw(px, w as i32, h as i32, marks)? };
+    }
+    Ok(())
+}
+
+#[test]
+fn pixelation_clips_a_reversed_drag_and_leaves_the_rest_unchanged() {
+    let mut bytes: Vec<u8> = (0..20).flat_map(|v| [v, v, v, 255]).collect();
+    apply(&mut bytes, 20, 1, &[Mark::Pixelate { a: (24., 1.), b: (2., -1.) }]).unwrap();
+    assert_eq!(bytes[4], 1);
+    assert_eq!(bytes[8], 9);
+    assert_eq!(bytes[17 * 4], 9);
+    assert_eq!(bytes[19 * 4], 18);
+    assert!(apply(&mut bytes, 21, 1, &[]).is_err());
 }
 
 fn ok(s: Status, what: &str) -> Result<(), String> {

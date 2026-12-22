@@ -4,6 +4,8 @@ Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfil
 
 ## Sau bản thử Fast 0.14.2, chưa đóng gói
 
+- Thông báo chuyển đổi và tải tệp tách tên, trạng thái và hàng nút. Thẻ giữ nguyên khi đang rê chuột lên để chọn thao tác.
+- Islet và Islet Next có thể chỉnh sửa trước khi sao chép, khảm điểm ảnh và tắt tự động lưu. Khi chỉnh trước, nhấn Enter hoặc Ctrl+C để xác nhận, Ctrl+Z để hoàn tác, Esc để hủy. Từ thẻ kết quả có thể lấy chữ hoặc lưu và gửi.
 - Chọn giao diện riêng cho Dock và Islet hoặc đặt từng phần theo RustyFiles. Có thể chọn tự động theo nền, theo Windows, sáng, tối hoặc đen OLED. Islet Next có thể theo giao diện riêng của ứng dụng. Giữ lựa chọn sáng tối cũ khi nâng cấp.
 
 ## Bản thử Fast 0.14.2 (22/12/2026), chưa phát hành
