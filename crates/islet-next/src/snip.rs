@@ -1,6 +1,5 @@
 //! Standalone `--snip` capture overlay for Islet Next (`islet.exe --snip --snip-out=<file>`).
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -19,8 +18,7 @@ use rf_win::snip::frame::{Frame, Part, crop_parts};
 use rf_win::snip::geom::{self, Monitor, Pt};
 use rf_win::snip::model::{self, Model, Mode, Outcome};
 
-pub const ARG: &str = "--snip";
-pub const OUT_ARG: &str = "--snip-out=";
+use rf_islet::host::SNIP_ARG as ARG;
 
 const TOOLBAR_W: f32 = 340.0;
 const TOOLBAR_H: f32 = 48.0;
@@ -32,9 +30,7 @@ pub fn is_arg(first: Option<&str>) -> bool {
     first == Some(ARG)
 }
 
-fn out_file() -> Option<PathBuf> {
-    std::env::args().skip(1).find_map(|a| a.strip_prefix(OUT_ARG).map(PathBuf::from))
-}
+use rf_islet::host::snip_output as out_file;
 
 static CAPTURING: AtomicBool = AtomicBool::new(false);
 static WORKING: AtomicUsize = AtomicUsize::new(0);

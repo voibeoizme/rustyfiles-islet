@@ -1,6 +1,6 @@
 //! `rf_islet::host::Host` implementation for Rustyfiles + Islet (`rf-app`).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use gpui_kit::App;
@@ -124,13 +124,6 @@ impl Host for RustyfilesHost {
         let n = tool.and_then(|t| rf_tools::Tool::ALL.iter().position(|x| *x == t)).map_or(String::new(), |i| i.to_string());
         let args = std::iter::once(format!("{}{n}", rf_islet::tools_window::ARG)).chain(files.iter().map(|f| f.to_string_lossy().into_owned())).collect();
         crate::dock::actions::run_rustyfiles(args);
-    }
-
-    fn snip_command(&self, out_file: &Path) -> Option<std::process::Command> {
-        let exe = std::env::current_exe().ok()?;
-        let mut cmd = std::process::Command::new(exe);
-        cmd.arg(crate::snip::ARG).arg(format!("{}{}", crate::snip::OUT_ARG, out_file.display()));
-        Some(cmd)
     }
 
     fn downloads_bridge(&self) -> Option<Box<dyn DownloadsBridge>> {

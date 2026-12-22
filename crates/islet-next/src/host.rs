@@ -1,6 +1,6 @@
 //! `rf_islet::host::Host` implementation for standalone Islet Next (`islet.exe`).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use futures::channel::mpsc::UnboundedSender;
@@ -113,14 +113,6 @@ impl Host for StandaloneHost {
 
     fn open_tools(&self, tool: Option<rf_tools::Tool>, files: Vec<PathBuf>, cx: &mut App) {
         rf_islet::tools_window::open_standalone(tool, files, cx);
-    }
-
-    fn snip_command(&self, out_file: &Path) -> Option<std::process::Command> {
-        let exe = std::env::current_exe().ok()?;
-        let mut cmd = std::process::Command::new(exe);
-        cmd.arg(crate::snip::ARG);
-        cmd.arg(format!("{}{}", crate::snip::OUT_ARG, out_file.display()));
-        Some(cmd)
     }
 
     fn downloads_bridge(&self) -> Option<Box<dyn DownloadsBridge>> {

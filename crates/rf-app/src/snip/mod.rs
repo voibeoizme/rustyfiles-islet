@@ -59,16 +59,12 @@ use overlay::OverlayView;
 use toolbar::ToolbarView;
 
 /// `rustyfiles.exe --snip`.
-pub const ARG: &str = "--snip";
+use rf_islet::host::SNIP_ARG as ARG;
 
 /// `rustyfiles.exe --snip --snip-out=<file>`: Islet's island asks for a snip. There is no notice (the island shows its own card): the
 /// picture is copied as always, saved in the Windows screenshots folder, and that file's path is written to `<file>` (nothing is written when
 /// the snip is cancelled).
-pub const OUT_ARG: &str = "--snip-out=";
-
-fn out_file() -> Option<std::path::PathBuf> {
-    std::env::args().skip(1).find_map(|a| a.strip_prefix(OUT_ARG).map(std::path::PathBuf::from))
-}
+use rf_islet::host::snip_output as out_file;
 
 /// Whether the first command-line argument asks for the standalone snip.
 pub fn is_arg(first: Option<&str>) -> bool {

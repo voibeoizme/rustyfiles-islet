@@ -57,7 +57,11 @@ pub trait Host: Send + Sync {
 
     fn reveal_file(&self, path: PathBuf);
     fn open_tools(&self, tool: Option<rf_tools::Tool>, files: Vec<PathBuf>, cx: &mut App);
-    fn snip_command(&self, out_file: &Path) -> Option<std::process::Command>;
+    fn snip_command(&self, out_file: &Path) -> Option<std::process::Command> {
+        let mut cmd = std::process::Command::new(std::env::current_exe().ok()?);
+        cmd.arg(SNIP_ARG).arg(format!("{SNIP_OUT}{}", out_file.display()));
+        Some(cmd)
+    }
 
     fn downloads_bridge(&self) -> Option<Box<dyn DownloadsBridge>> {
         None
@@ -76,4 +80,11 @@ pub trait Host: Send + Sync {
     fn nearby_why(&self, result: &rf_nearby::TransferResult) -> String {
         result.error.clone().unwrap_or_default()
     }
+}
+
+pub const SNIP_ARG: &str = "--snip";
+const SNIP_OUT: &str = "--snip-out=";
+
+pub fn snip_output() -> Option<PathBuf> {
+    std::env::args().skip(1).find_map(|a| a.strip_prefix(SNIP_OUT).map(PathBuf::from))
 }
