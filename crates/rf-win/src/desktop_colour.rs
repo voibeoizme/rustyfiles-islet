@@ -20,6 +20,37 @@ pub const ORIGINAL_FILE: &str = "desktop-colour-original.txt";
 const COLORS: &str = r"Control Panel\Colors";
 const DESKTOP: &str = r"Control Panel\Desktop";
 
+/// Check the session colour, not the saved RGB string. Only trust it on an
+/// uncovered Windows desktop with no picture. Call from a worker thread.
+pub fn black_desktop_behind(hwnd: isize, area: crate::dock::layout::Rect) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Gdi::{COLOR_BACKGROUND, GetSysColor};
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, SPI_GETDESKWALLPAPER, SystemParametersInfoW};
+
+    let mut path = [0u16; 260];
+    // SPI_GETDESKWALLPAPER takes the buffer length in UTF-16 code units.
+    unsafe {
+        if GetSysColor(COLOR_BACKGROUND) != 0
+            || SystemParametersInfoW(SPI_GETDESKWALLPAPER, path.len() as u32, Some(path.as_mut_ptr().cast()), Default::default()).is_err()
+            || path[0] != 0
+        {
+            return false;
+        }
+    }
+    if crate::dock::covered::window_over(&[area]) {
+        return false;
+    }
+    let x = area.left + area.width() / 2;
+    let y = area.top + area.height() / 2;
+    let under = crate::window::root_window_at_screen_excluding(x, y, hwnd);
+    if under == 0 {
+        return false;
+    }
+    let mut class = [0u16; 64];
+    let n = unsafe { GetClassNameW(HWND(under as *mut _), &mut class) } as usize;
+    matches!(String::from_utf16_lossy(&class[..n]).as_str(), "Progman" | "WorkerW")
+}
+
 /// "r g b" as the registry writes a colour.
 pub fn format(rgb: (u8, u8, u8)) -> String {
     format!("{} {} {}", rgb.0, rgb.1, rgb.2)

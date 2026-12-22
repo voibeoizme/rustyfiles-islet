@@ -402,6 +402,7 @@ pub struct Island {
     bubbles: Vec<BubbleWin>,
     /// The resting pill's width with a timer, a stopwatch or the weather (logical px at 100 %; 0 before it is measured).
     pub(super) rest_w: f32,
+    black_desktop: Option<Rect>,
     /// The music's beat now, 0 to 1 (the output's level, falling slowly): the bars and the progress bar bounce with it.
     pub(super) beat: f32,
     beat_at: u64,
@@ -801,6 +802,17 @@ impl Island {
         let w = self.window_rect();
         let d = self.dev;
         Rect::from_xywh(w.left + (g[0] * d) as i32, w.top + (g[1] * d) as i32, (g[2] * d) as i32, (g[3] * d) as i32)
+    }
+
+    fn desktop_probe_area(&self, now: u64) -> Option<Rect> {
+        if self.hidden || self.tucked || self.view != View::Rest || self.press.is_some() || self.current(now).2 {
+            return None;
+        }
+        let glass = self.glass.borrow();
+        if glass.plain() || glass.fallback() {
+            return None;
+        }
+        Some(self.island_on_screen(now))
     }
 
     fn pointer_on_island(&self, now: u64) -> bool {
@@ -3346,7 +3358,10 @@ impl Render for Island {
         }
         let rest_f = f;
         let f = shape::swollen(f, self.hover, self.k);
-        let (pal, fallback, tone_moving) = {
+        let neutral = self.black_desktop.is_some() && self.black_desktop == self.desktop_probe_area(now);
+        let (pal, fallback, tone_moving) = if neutral {
+            (backdrop::Palette::of(true), true, false)
+        } else {
             let g = self.glass.borrow();
             (g.palette(now), g.fallback() || g.plain(), !g.tone_settled(now))
         };
@@ -3388,7 +3403,7 @@ impl Render for Island {
         } else {
             0.
         };
-        let (out, frames) = super::views::island(self, pal, fallback, f, g, t, now, window, cx);
+        let (out, frames) = super::views::island(self, pal, fallback, neutral, f, g, t, now, window, cx);
         let parts = if frames.is_empty() {
             hit::parts([hg[0] * d, hg[1] * d, hg[2] * d, hg[3] * d], held.r * d, &[], (ww * d).round() as i32, (wh * d).round() as i32)
         } else {
@@ -3755,6 +3770,7 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
         picked: None,
         bubbles: Vec::new(),
         rest_w: 0.,
+        black_desktop: None,
         note_windows: Vec::new(),
         beat: 0.,
         beat_at: 0,
@@ -3884,6 +3900,31 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
                 };
                 if changed && view.update(cx, |_, cx| cx.notify()).is_err() {
                     break;
+                }
+                if shown && settled {
+                    let Ok(area) = view.update(cx, |me, _| me.desktop_probe_area(backdrop::now_ms())) else { break };
+                    let verified = if let Some(r) = area
+                        && backdrop::suspect_on_black(rf_win::glass::backdrop_luma(hwnd))
+                        && cx.background_executor().spawn(async move { rf_win::desktop_colour::black_desktop_behind(hwnd, r) }).await
+                    {
+                        Some(r)
+                    } else {
+                        None
+                    };
+                    if view.update(cx, |me, cx| {
+                        let verified = verified.filter(|r| Some(*r) == me.desktop_probe_area(backdrop::now_ms()));
+                        if me.black_desktop != verified {
+                            // Ask for one fresh capture. Leave the engine running under the
+                            // neutral fill so a corrected frame restores normal glass.
+                            if verified.is_some() {
+                                rf_win::glass::shown(hwnd);
+                            }
+                            me.black_desktop = verified;
+                            cx.notify();
+                        }
+                    }).is_err() {
+                        break;
+                    }
                 }
                 if !shown {
                     if ready {

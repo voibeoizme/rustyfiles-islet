@@ -159,6 +159,12 @@ pub const TO_DARK_TEXT_ABOVE: f32 = 0.58;
 pub const TO_LIGHT_TEXT_BELOW: f32 = 0.46;
 pub const EASE_MS: u64 = 300;
 
+/// A black desktop has zero luminance. Allow for small spill from nearby pixels
+/// in the glass pyramid before treating a bright capture as suspect.
+pub(crate) fn suspect_on_black(luma: Option<f32>) -> bool {
+    luma.is_some_and(|v| v.is_finite() && v > 0.08)
+}
+
 pub fn wants_light_glass(now_light: bool, luma: f32) -> bool {
     if now_light { luma >= TO_LIGHT_TEXT_BELOW } else { luma > TO_DARK_TEXT_ABOVE }
 }
@@ -546,6 +552,14 @@ impl Drop for IslandGlass {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn black_desktop_only_needs_a_check_for_a_bright_capture() {
+        for luma in [None, Some(f32::NAN), Some(0.), Some(0.03)] {
+            assert!(!suspect_on_black(luma));
+        }
+        assert!(suspect_on_black(Some(0.55)));
+    }
 
     #[test]
     fn island_glass_starts_nowhere_and_remembers_shape() {

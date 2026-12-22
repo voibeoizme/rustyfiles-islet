@@ -53,8 +53,11 @@ fn look_of(me: &Island, pal: Palette) -> Look {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn island(me: &mut Island, pal: Palette, fallback: bool, f: Size, g: [f32; 4], t: f32, now: u64, window: &mut Window, cx: &mut Context<Island>) -> (Div, Vec<[f32; 4]>) {
-    let look = look_of(me, pal);
+pub(super) fn island(me: &mut Island, pal: Palette, fallback: bool, neutral: bool, f: Size, g: [f32; 4], t: f32, now: u64, window: &mut Window, cx: &mut Context<Island>) -> (Div, Vec<[f32; 4]>) {
+    let mut look = look_of(me, pal);
+    if neutral {
+        look.panel.a = 1.;
+    }
     let mut body = div()
         .absolute()
         .left(px(g[0]))
