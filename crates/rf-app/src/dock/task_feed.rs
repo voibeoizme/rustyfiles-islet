@@ -24,6 +24,12 @@ pub type Groups = Vec<(String, Vec<Task>)>;
 /// ever, and an island that asks again a second later (a pin list that changed, a rule that changed) wants what the windows are now.
 const FRESH: Duration = Duration::from_secs(1);
 
+// A window can gain a size or an app id after SHOW without another list event. Recheck once
+// after a burst, past the shared cache lifetime. A lost event must not leave stale buttons forever.
+pub fn refresh_timeout(after_event: bool) -> Duration {
+    if after_event { FRESH + Duration::from_millis(250) } else { Duration::from_secs(15) }
+}
+
 struct Feed {
     listeners: Vec<UnboundedSender<()>>,
     /// Kept for as long as the process lives: the watch stops when this is dropped.
@@ -107,6 +113,15 @@ pub fn running_groups(shared: bool) -> Groups {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_window_or_missed_close_is_checked_again_without_an_event() {
+        let settled = refresh_timeout(true);
+        let idle = refresh_timeout(false);
+        assert!(!reusable(5, 5, settled));
+        assert!(!reusable(5, 5, idle));
+        assert!(settled < idle);
+    }
 
     #[test]
     fn a_listing_is_reused_only_when_no_event_came_and_it_is_young() {

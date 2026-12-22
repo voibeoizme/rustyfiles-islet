@@ -399,7 +399,7 @@ fn running_app_with(group: &str, tasks: &[Task], foreground: isize, has_icon: im
 
 /// The middle island's items: the pinned apps in their given order (each with its windows when it is running), then the running apps
 /// that are not pinned in the order of `groups` (the order the windows first appeared in), then a separator, then the Recycle Bin
-/// and the Downloads folder. A group is taken by the first pin that matches it and by no other.
+/// and the Downloads folder. Exact app ids take priority over program matches. Each group goes to one pin.
 pub fn merge(pins: &[PinnedApp], groups: Vec<(String, Vec<Task>)>, foreground: isize) -> Vec<DockItem> {
     let mut items = merge_with(pins, groups, foreground, super::iconload::has_own_icon_cached, &apps_folder_knows);
     use_start_menu_icons(&mut items, super::linkicon::start_menu_icon);
@@ -447,18 +447,25 @@ fn apps_folder_knows(id: &str) -> bool {
 
 fn merge_with(pins: &[PinnedApp], groups: Vec<(String, Vec<Task>)>, foreground: isize, has_icon: impl Fn(&Path) -> bool, knows_id: &dyn Fn(&str) -> bool) -> Vec<DockItem> {
     let mut groups: Vec<Option<(String, Vec<Task>)>> = groups.into_iter().filter(|(_, t)| !t.is_empty()).map(Some).collect();
+    // Reserve all exact ids before trying program paths. Profiles can share an executable,
+    // and neither the pin order nor the foreground window should change their assignment.
+    let mut exact = vec![None; pins.len()];
+    for (slot, pin) in exact.iter_mut().zip(pins) {
+        if let Some(id) = &pin.aumid
+            && let Some(group) = groups.iter_mut().find(|g| g.as_ref().is_some_and(|(k, _)| k == id))
+        {
+            *slot = group.take();
+        }
+    }
     let mut items = Vec::new();
-    for pin in pins {
-        let hit = groups.iter().position(|g| g.as_ref().is_some_and(|(k, t)| pin_matches(pin, k, t)));
+    for (pin, reserved) in pins.iter().zip(exact) {
+        let hit = reserved.or_else(|| {
+            groups.iter_mut().find(|g| g.as_ref().is_some_and(|(k, t)| pin_matches(pin, k, t))).and_then(Option::take)
+        });
         let (key, windows, active, running_icon) = match hit {
-            Some(i) => {
-                let (k, t) = groups[i].take().unwrap_or_default();
-                if t.is_empty() {
-                    (k, Vec::new(), false, None)
-                } else {
-                    let app = running_app_with(&k, &t, foreground, &has_icon, knows_id);
-                    (k, app.windows, app.active, Some(app.icon))
-                }
+            Some((k, t)) => {
+                let app = running_app_with(&k, &t, foreground, &has_icon, knows_id);
+                (k, app.windows, app.active, Some(app.icon))
             }
             None => (pin.aumid.clone().or_else(|| pin.exe.clone()).unwrap_or_else(|| pin.name.to_lowercase()), Vec::new(), false, None),
         };
@@ -837,6 +844,33 @@ mod tests {
         assert_eq!(apps[0].icon, IconSource::Shell("shell:ControlPanelFolder".into()));
         assert_eq!(apps[0].name, "w1", "the window's title, not \"Explorer\"");
         assert_eq!(apps[1].icon, IconSource::File(PathBuf::from(explorer)), "a folder window stays File Explorer");
+    }
+
+    #[test]
+    fn exact_app_ids_win_before_matching_the_shared_program() {
+        let exe = r"C:\Apps\browser.exe";
+        let pins = [pin("Personal", Some(exe), Some("Browser.Home")), pin("Work", Some(exe), Some("Browser.Work"))];
+        let work = group(vec![task(2, exe, Some("Browser.Work")), task(3, exe, Some("Browser.Work"))]);
+        let home = group(vec![task(1, exe, Some("Browser.Home"))]);
+        for groups in [vec![work.clone(), home.clone()], vec![home, work.clone()], vec![work]] {
+            let both = groups.len() == 2;
+            let items = merge(&pins, groups, 3);
+            let a = apps(&items);
+            assert_eq!(a.len(), 2);
+            assert_eq!(a[0].windows, if both { vec![1] } else { vec![] });
+            assert_eq!(a[1].windows, vec![2, 3]);
+            assert!(a[1].active);
+        }
+    }
+
+    #[test]
+    fn exact_app_ids_take_precedence_over_an_earlier_plain_shortcut() {
+        let exe = r"C:\Apps\browser.exe";
+        let pins = [pin("Browser", Some(exe), None), pin("Work", Some(exe), Some("Browser.Work"))];
+        let items = merge(&pins, vec![group(vec![task(7, exe, Some("Browser.Work"))])], 7);
+        let a = apps(&items);
+        assert!(a[0].windows.is_empty());
+        assert_eq!(a[1].windows, vec![7]);
     }
 
     #[test]

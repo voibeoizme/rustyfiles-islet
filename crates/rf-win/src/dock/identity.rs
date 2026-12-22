@@ -156,6 +156,22 @@ pub fn with_implicit_ids(
         .collect()
 }
 
+// An id-less window cannot be assigned to a profile by process enumeration order.
+fn unique_program_id(program: &std::path::Path, matches: impl IntoIterator<Item = (std::path::PathBuf, String)>) -> Option<String> {
+    let key = program_key(program);
+    let mut found: Option<String> = None;
+    for (path, id) in matches {
+        if program_key(&path) != key {
+            continue;
+        }
+        if found.as_ref().is_some_and(|previous| !previous.eq_ignore_ascii_case(&id)) {
+            return None;
+        }
+        found = Some(id);
+    }
+    found
+}
+
 /// The id in `candidates` that some running process of `program` sets explicitly (or through its package): the id belongs to the
 /// program, not merely to a shortcut that names it. Blocks (it walks the processes and opens handles): the dock's listing thread.
 fn id_in_use(program: &std::path::Path, candidates: &[String]) -> Option<String> {
@@ -164,7 +180,7 @@ fn id_in_use(program: &std::path::Path, candidates: &[String]) -> Option<String>
     let name = program.file_name()?.to_string_lossy().into_owned();
     let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.ok()?;
     let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-    let mut found = None;
+    let mut matches = Vec::new();
     unsafe {
         if Process32FirstW(snap, &mut entry).is_ok() {
             loop {
@@ -172,9 +188,9 @@ fn id_in_use(program: &std::path::Path, candidates: &[String]) -> Option<String>
                 if String::from_utf16_lossy(&entry.szExeFile[..end]).eq_ignore_ascii_case(&name)
                     && let Some(id) = process_aumid(entry.th32ProcessID)
                     && let Some(candidate) = candidates.iter().find(|c| c.eq_ignore_ascii_case(&id))
+                    && let Some(path) = tasklist::process_exe_path(entry.th32ProcessID)
                 {
-                    found = Some(candidate.clone());
-                    break;
+                    matches.push((path, candidate.clone()));
                 }
                 if Process32NextW(snap, &mut entry).is_err() {
                     break;
@@ -183,7 +199,7 @@ fn id_in_use(program: &std::path::Path, candidates: &[String]) -> Option<String>
         }
         let _ = CloseHandle(snap);
     }
-    found
+    unique_program_id(program, matches)
 }
 
 /// `NtQueryInformationProcess(ProcessUserModelId = 50)`: the explicit AppUserModelID a classic program set on its process
@@ -402,6 +418,18 @@ mod tests {
         collect_shortcut_ids(&dir.join("not-there"), 1, &mut missing, &read);
         assert!(missing.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shortcut_ids_require_the_same_installation_and_a_unique_profile() {
+        let exe = std::path::Path::new(r"C:\Apps\client.exe");
+        let same = (std::path::PathBuf::from("c:/apps/Client.exe"), "Home".to_string());
+        let other = (std::path::PathBuf::from("D:/Apps/client.exe"), "Work".to_string());
+        assert_eq!(unique_program_id(exe, [other.clone()]), None);
+        assert_eq!(unique_program_id(exe, [other, same.clone(), same.clone()]).as_deref(), Some("Home"));
+        let work = (exe.to_owned(), "Work".to_string());
+        assert_eq!(unique_program_id(exe, [same.clone(), work.clone()]), None);
+        assert_eq!(unique_program_id(exe, [work, same]), None);
     }
 
     #[test]

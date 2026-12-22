@@ -247,7 +247,15 @@ impl MiddleIsland {
         super::task_feed::subscribe(tx);
         cx.spawn(async move |this, cx| {
             use futures::StreamExt;
-            while rx.next().await.is_some() {
+            use futures::future::{Either, select};
+            let mut after_event = true;
+            loop {
+                let timer = cx.background_executor().timer(super::task_feed::refresh_timeout(after_event));
+                after_event = match select(rx.next(), timer).await {
+                    Either::Left((Some(()), _)) => true,
+                    Either::Left((None, _)) => break,
+                    Either::Right(_) => false,
+                };
                 if this.update(cx, |me, cx| me.refresh(cx)).is_err() {
                     break;
                 }
