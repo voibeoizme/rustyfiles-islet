@@ -2,7 +2,7 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
-## Đang phát triển (23/12/2026), chưa đóng gói
+## Release cục bộ 0.14.2 (23/12/2026, tối ưu hiệu năng), chưa phát hành
 
 - Dock dùng lại bố cục khi phóng biểu tượng và kiểm tra cửa sổ che thanh trên luồng nền. Lớp kính của Dock và đảo lọc bớt cửa sổ ẩn, giảm thời gian chờ khi đổi hình dạng.
 - Islet và Islet Next dừng vẽ hiệu ứng rê chuột khi đã đứng yên, ngừng lấy nhịp nhạc khi nội dung khác đang hiển thị, giảm số lần đọc đồng hồ và kiểm tra Bluetooth khi chạy nền. Mở thẻ Pin vẫn cập nhật ngay.
