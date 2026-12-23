@@ -128,6 +128,11 @@ static TOLD: Mutex<Told> = Mutex::new(Told { started: None, keys: None });
 pub struct Keys {
     pub reserve: bool,
     pub position: crate::settings::DockPosition,
+    pub autohide: bool,
+    pub autohide_windows: bool,
+    pub autohide_slide: bool,
+    pub hide_delay: u8,
+    pub reveal_delay: u8,
     pub city: String,
     /// The weather from the PC's position: the running dock must start (or stop) asking Windows for it.
     pub weather_location: bool,
@@ -243,6 +248,11 @@ impl Keys {
         Keys {
             reserve: s.dock_reserve,
             position: s.dock_position,
+            autohide: s.dock_autohide,
+            autohide_windows: s.dock_autohide_windows,
+            autohide_slide: s.dock_autohide_slide,
+            hide_delay: s.dock_autohide_delay,
+            reveal_delay: s.dock_reveal_delay,
             city: s.dock_weather_city.trim().to_string(),
             weather_location: s.dock_weather_location,
             look: [s.hg_frost, s.hg_tint, s.hg_refraction, s.hg_saturation],
@@ -689,7 +699,7 @@ mod tests {
     }
 
     fn keys(reserve: bool, city: &str) -> Keys {
-        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, volume_mixer: false, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, tray_all_icons: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, left_centre: None, seasonal: false, hover_previews: true, hyperisland: false, clip_panel: false, quick_alerts: true, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, window_titles: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, dock_theme: crate::settings::SurfaceTheme::Auto, app_theme: None, start_recommended: true, power_skip_confirmation: false, start_app_overview: false, start_grow: true, start_size: 100, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new(), false, false), shell: [false; 6], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, cursor_blur: (false, rf_win::cursor_blur::Params::default().opacity, rf_win::cursor_blur::Params::default().length, rf_win::cursor_blur::Params::default().min_speed, rf_win::cursor_blur::Params::default().hide, false), icon_shadow: false, keep_thin_on_hover: false, window_title_size: crate::settings::DOCK_WINDOW_TITLE_SIZE, clock_hide_date: false, text_color: String::new(), pins_main_only: false }
+        Keys { reserve, position: crate::settings::DockPosition::Bottom, autohide: false, autohide_windows: false, autohide_slide: false, hide_delay: 9, reveal_delay: 0, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, volume_mixer: false, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, tray_all_icons: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, left_centre: None, seasonal: false, hover_previews: true, hyperisland: false, clip_panel: false, quick_alerts: true, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, window_titles: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, dock_theme: crate::settings::SurfaceTheme::Auto, app_theme: None, start_recommended: true, power_skip_confirmation: false, start_app_overview: false, start_grow: true, start_size: 100, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new(), false, false), shell: [false; 6], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, cursor_blur: (false, rf_win::cursor_blur::Params::default().opacity, rf_win::cursor_blur::Params::default().length, rf_win::cursor_blur::Params::default().min_speed, rf_win::cursor_blur::Params::default().hide, false), icon_shadow: false, keep_thin_on_hover: false, window_title_size: crate::settings::DOCK_WINDOW_TITLE_SIZE, clock_hide_date: false, text_color: String::new(), pins_main_only: false }
     }
 
     #[test]
@@ -820,6 +830,23 @@ mod tests {
             p.set_own_value(&mut off_held, false);
             let mut told = Some(Keys::of(&off));
             assert!(!needs_reload(&mut told, Keys::of(&off_held)), "{p:?}: nothing runs either way");
+        }
+    }
+
+    #[test]
+    fn autohide_settings_notify_the_running_dock_without_waiting_for_the_file_poll() {
+        let base = Settings { dock_enabled: true, dock_autohide: true, ..Default::default() };
+        for change in [
+            Settings { dock_autohide: false, ..base.clone() },
+            Settings { dock_autohide_windows: true, ..base.clone() },
+            Settings { dock_autohide_slide: true, ..base.clone() },
+            Settings { dock_autohide_delay: 0, ..base.clone() },
+            Settings { dock_reveal_delay: 20, ..base.clone() },
+        ] {
+            let mut told = Some(Keys::of(&base));
+            assert!(needs_reload(&mut told, Keys::of(&change)));
+            assert!(!needs_reload(&mut told, Keys::of(&change)));
+            assert!(needs_reload(&mut told, Keys::of(&base)));
         }
     }
 

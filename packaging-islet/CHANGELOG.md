@@ -4,6 +4,7 @@ Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfil
 
 ## Sau bản thử Fast 0.14.2, chưa đóng gói
 
+- Dock nhận ngay thay đổi tự ẩn, độ trễ và hiệu ứng trượt. Đổi cạnh sẽ dừng trượt theo hướng cũ và tính lại thời gian giữ chuột ở mép mới.
 - Sửa Dock tự ẩn ở cạnh trái không hiện khi đưa chuột sát mép màn hình. Vùng kích hoạt nay giống cạnh phải.
 - Islet và Islet Next ẩn Now Playing sau 10 giây tạm dừng liên tục. Đảo trở về trạng thái nghỉ nếu không có hoạt động khác và hiện lại bài hát khi phát tiếp.
 

@@ -1969,7 +1969,7 @@ fn sync_autohide(cx: &mut App) {
         return;
     }
     if !want {
-        let tucked: Vec<MonId> = host.docks.iter().filter(|d| d.tucked).map(|d| d.id).collect();
+        let tucked: Vec<MonId> = host.docks.iter().filter(|d| d.tucked || d.sliding).map(|d| d.id).collect();
         if let Some(h) = host_mut(cx) {
             h.autohide_watch = None;
             for d in &mut h.docks {
@@ -2003,7 +2003,7 @@ fn sync_autohide(cx: &mut App) {
 }
 
 /// What auto-hide does with one dock: `Some(true)` puts it away, `Some(false)` brings it up, `None` leaves it as it is. `at_edge`: the
-/// pointer touches its monitor's bottom edge; `near`: the pointer is over the dock's band; `kept`: a panel, the app menu or a preview of
+/// pointer touches its monitor's configured edge; `near`: the pointer is over the dock's band; `kept`: a panel, the app menu or a preview of
 /// this dock is open; `covered`: a window lies where the dock stands (always true unless the dock hides only for windows,
 /// `Settings::dock_autohide_windows`: then it stays up while nothing covers it and comes back when the last window there goes);
 /// `away_since`: since when the pointer has been away from it.
@@ -2241,13 +2241,32 @@ fn cursor_px() -> Option<(i32, i32)> {
     Some((p.x, p.y))
 }
 
+/// Both the two-pixel reveal strip and the wider keep-open band belong to
+/// this monitor only. A gap in the samples interrupts the continuous hold.
+fn autohide_pointer(
+    screen: Rect, edge: DockEdge, cursor: Option<(i32, i32)>, band: i32,
+    since: &mut Option<Instant>, now: Instant, wait: Duration,
+) -> (bool, bool) {
+    let bounds = layout::edge_axes(screen, edge);
+    let depth = cursor.and_then(|(x, y)| {
+        let (along, inward) = layout::edge_point(x, y, edge);
+        bounds.contains(along, inward).then(|| bounds.bottom - 1 - inward)
+    });
+    if depth.is_some_and(|d| d < 2) {
+        since.get_or_insert(now);
+    } else {
+        *since = None;
+    }
+    (edge_held(*since, now, wait), depth.is_some_and(|d| d < band + 16))
+}
+
 /// One look at the pointer for auto-hide (see [`autohide_decision`]). False when the watch is to stop.
 fn autohide_step(cx: &mut App) -> bool {
     let Some(host) = cx.try_global::<Host>() else { return false };
     if !host.prefs.autohide {
         return false;
     }
-    let Some((x, y)) = cursor_px() else { return true };
+    let cursor = cursor_px();
     let active = host.active_dock().id;
     let busy = super::panel::is_open(cx)
         || super::app_menu::is_open(cx)
@@ -2287,22 +2306,10 @@ fn autohide_step(cx: &mut App) -> bool {
     for (id, r, band, _covered) in looks {
         let covered = any_covered;
         let Some(d) = h.docks.iter_mut().find(|d| d.id == id) else { continue };
-        let edge = h.prefs.position;
-        let r = layout::edge_axes(r, edge);
-        let (x, y) = layout::edge_point(x, y, edge);
-        let in_x = x >= r.left && x < r.right;
-        // (the inward coordinate must still be inside this monitor: on stacked monitors a bare
-        // `y >= bottom - band` also matches every point of the next monitor below, so the upper
-        // dock would think the pointer is at its own edge while the user works underneath it)
-        let in_y = y < r.bottom;
-        let (at_edge, near, kept) = (
-            in_x && in_y && y >= r.bottom - 2,
-            in_x && in_y && y >= r.bottom - band - 16,
-            busy && id == active,
-        );
-        // Only the pointer is made to wait: the Start panel opened by the Windows key (`kept`) still brings the dock up at once.
-        d.edge_since = if at_edge { Some(d.edge_since.unwrap_or(now)) } else { None };
-        let at_edge = edge_held(d.edge_since, now, reveal_after);
+        let (at_edge, near) = autohide_pointer(r, h.prefs.position, cursor, band, &mut d.edge_since, now, reveal_after);
+        let kept = busy && id == active;
+        // An unavailable cursor must not hide a visible dock or stop a panel from opening.
+        let near = near || cursor.is_none();
         if !d.tucked && (near || kept) {
             d.inside_at = Some(now);
         }
@@ -2585,6 +2592,8 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
         }
     }
     let old = cx.global::<Settings>();
+    let edge_changed = old.dock_position != fresh.dock_position;
+    let cancel_slide = edge_changed || (old.dock_autohide_slide && !fresh.dock_autohide_slide);
     let theme_changed = old.dock_surface() != fresh.dock_surface() || (follows_app_theme(&fresh) && old.theme != fresh.theme);
     fresh.apply_side_effects();
     configure_theme(&fresh);
@@ -2610,6 +2619,19 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     super::look::set_text_color(new.text_color);
     host.prefs = new.clone();
     let left = host.home().left.clone();
+    if cancel_slide {
+        // A slide captures its direction and screen. It must never move the new
+        // layout along the old axis, or count time spent at the previous edge.
+        let mut interrupted = Vec::new();
+        for d in &mut host.docks {
+            if edge_changed {
+                d.edge_since = None;
+                d.inside_at = Some(Instant::now());
+            }
+            if d.sliding { interrupted.push(d.id); }
+        }
+        for id in interrupted { apply_visibility(id, cx); }
+    }
     if let Some(env) = cx.try_global::<Env>()
         && (theme_changed || env.accent != rf_win::accent::color())
     {
@@ -3366,6 +3388,75 @@ mod tests {
         let side = [(1, Rect::new(2470, 10, 2552, 300))];
         assert!(slide_enters_other(DockEdge::Right, left, &side, &[Rect::new(2560, 0, 5120, 1440)]));
         assert!(!slide_enters_other(DockEdge::Right, left, &side, &[Rect::new(0, 1440, 2560, 2880)]));
+    }
+
+    #[test]
+    fn auto_hide_reveals_only_on_the_configured_edge_of_the_correct_monitor() {
+        use super::autohide_pointer;
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        for r in [Rect::new(0, 0, 1920, 1080), Rect::new(-2560, -240, 0, 1200), Rect::new(80, -1080, 2000, 0)] {
+            for edge in [DockEdge::Bottom, DockEdge::Left, DockEdge::Right] {
+                let check = |x, y, band| autohide_pointer(r, edge, Some((x, y)), band, &mut None, now, Duration::ZERO);
+                // The top edge alone must never reveal a side or bottom dock.
+                assert_eq!(check(r.left + 500, r.top, 80), (false, false));
+                for band in [32, 80, 180] {
+                    for depth in [-1, 0, 1, 2, band + 15, band + 16] {
+                        let expected = ((0..2).contains(&depth), (0..band + 16).contains(&depth));
+                        for end in [false, true] {
+                            let x = if end { r.right - 1 } else { r.left };
+                            let y = if end { r.bottom - 1 } else { r.top };
+                            let (x, y) = match edge {
+                                DockEdge::Left => (r.left + depth, y),
+                                DockEdge::Right => (r.right - 1 - depth, y),
+                                DockEdge::Bottom => (x, r.bottom - 1 - depth),
+                            };
+                            assert_eq!(check(x, y, band), expected, "{edge:?} at {x},{y}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn auto_hide_requires_a_continuous_hold_but_panels_bypass_it() {
+        use super::{autohide_pointer, autohide_decision};
+        use std::time::{Duration, Instant};
+        let r = Rect::new(0, 0, 1920, 1080);
+        let start = Instant::now();
+        let wait = Duration::from_millis(240);
+        for (edge, pixel) in [(DockEdge::Left, (0, 400)), (DockEdge::Right, (1919, 400)), (DockEdge::Bottom, (400, 1079))] {
+            let mut since = None;
+            let mut sample = |ms, pos, kept, covered| {
+                let now = start + Duration::from_millis(ms);
+                let (held, near) = autohide_pointer(r, edge, pos, 80, &mut since, now, wait);
+                autohide_decision(true, held, near, kept, covered, start, now, Duration::ZERO)
+            };
+            assert_eq!(sample(0, Some(pixel), false, true), None);
+            assert_eq!(sample(160, Some((400, 400)), false, true), None);
+            assert_eq!(sample(240, Some(pixel), false, true), None);
+            assert_eq!(sample(400, None, false, true), None);
+            assert_eq!(sample(480, Some(pixel), false, true), None);
+            assert_eq!(sample(719, Some(pixel), false, true), None);
+            assert_eq!(sample(720, Some(pixel), false, true), Some(false));
+            assert_eq!(sample(800, None, true, true), Some(false));
+            assert_eq!(sample(880, None, false, false), Some(false));
+        }
+    }
+
+    #[test]
+    fn auto_hide_left_slide_mirrors_right_and_never_enters_the_adjacent_screen() {
+        let screen = Rect::new(-1920, 0, 0, 1080);
+        let left = [(1, Rect::new(-1916, 12, -1820, 320))];
+        let right = [(1, Rect::new(-100, 12, -4, 320))];
+        for p in [-0.04, 0., 0.25, 0.5, 1.] {
+            let (dx, dy) = slide_offset(DockEdge::Right, screen, &right, p);
+            assert_eq!(slide_offset(DockEdge::Left, screen, &left, p), (-dx, dy));
+        }
+        assert_eq!(slide_offset(DockEdge::Left, screen, &left, 1.), (-100, 0));
+        assert!(slide_enters_other(DockEdge::Left, screen, &left, &[Rect::new(-3840, 0, -1920, 1080)]));
+        assert!(!slide_enters_other(DockEdge::Left, screen, &left, &[Rect::new(-1920, -1080, 0, 0)]));
     }
 
     #[test]
