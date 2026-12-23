@@ -4,6 +4,38 @@
 //! put there by clicking its bubble) is the pill; the others are small bubbles beside it, the first on the right, the second on the
 //! left. A click on a bubble swaps it with the pill. So music never hides a timer that is running.
 
+/// Windows keeps paused sessions alive and can keep sending metadata updates.
+/// Only playback or losing the session clears the timeout.
+#[derive(Default)]
+pub(super) enum MusicPause {
+    #[default]
+    Clear,
+    Waiting(u64),
+    Expired,
+}
+
+impl MusicPause {
+    pub fn observe(&mut self, paused: bool, now: u64) {
+        if !paused {
+            *self = Self::Clear;
+        } else if matches!(self, Self::Clear) {
+            *self = Self::Waiting(now);
+        }
+    }
+
+    pub fn expire(&mut self, now: u64) -> bool {
+        if matches!(*self, Self::Waiting(start) if now.saturating_sub(start) >= 10_000) {
+            *self = Self::Expired;
+            return true;
+        }
+        false
+    }
+
+    pub fn expired(&self) -> bool {
+        matches!(self, Self::Expired)
+    }
+}
+
 /// One activity on the island.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -44,6 +76,31 @@ pub fn bubble_rects(pill: [f32; 4], sizes: &[(f32, f32)], gap: f32) -> Vec<[f32;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn music_pause_expires_once_even_with_repeated_metadata_updates() {
+        let mut pause = MusicPause::default();
+        pause.observe(true, 500);
+        pause.observe(true, 9_900);
+        assert!(!pause.expire(10_499));
+        assert!(pause.expire(10_500));
+        pause.observe(true, 11_000);
+        assert!(pause.expired());
+        assert!(!pause.expire(25_000));
+        pause.observe(false, 26_000);
+        assert!(!pause.expired());
+    }
+
+    #[test]
+    fn music_pause_restarts_after_resuming_before_the_deadline() {
+        let mut pause = MusicPause::default();
+        pause.observe(true, 0);
+        pause.observe(false, 9_999);
+        assert!(!pause.expire(10_000));
+        pause.observe(true, 11_000);
+        assert!(!pause.expire(20_999));
+        assert!(pause.expire(21_000));
+    }
 
     #[test]
     fn a_running_timer_is_not_hidden_by_the_music() {

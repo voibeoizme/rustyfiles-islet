@@ -290,6 +290,7 @@ pub struct Island {
     media: Option<Media>,
     audio_sub: Option<Subscription>,
     pub(super) snap: MediaSnapshot,
+    music_pause: acts::MusicPause,
     pub(super) audio: AudioSnapshot,
     /// The cover as a picture GPUI draws (made once per artwork) and its average colour.
     pub(super) art: Option<(u64, Arc<RenderImage>, Hsla)>,
@@ -440,7 +441,7 @@ impl Island {
     }
 
     pub(super) fn has_music(&self) -> bool {
-        self.s.music && self.snap.session.as_ref().is_some_and(|m| !m.title.trim().is_empty())
+        self.s.music && !self.music_pause.expired() && self.snap.session.as_ref().is_some_and(|m| !m.title.trim().is_empty())
     }
 
     pub(super) fn playing(&self) -> bool {
@@ -2860,6 +2861,7 @@ impl Island {
         self.media = None;
         self.sync_audio();
         self.snap = MediaSnapshot::default();
+        self.music_pause = acts::MusicPause::default();
         self.art = None;
         self.lyrics_key = None;
         self.lyrics.clear();
@@ -2967,19 +2969,22 @@ impl Island {
                 if key(&snap) != key(&self.snap) {
                     self.track_since = backdrop::now_ms();
                 }
+                self.music_pause.observe(snap.session.as_ref().is_some_and(|s| !s.playing), backdrop::now_ms());
                 self.snap = snap;
                 self.want_lyrics(cx);
-                if !self.has_music() && self.view == View::Big {
-                    // (the music stopped while the big island is open: its tab stays, on the clock card)
-                    self.go(View::Clock, cx);
-                } else if !self.has_music() && matches!(self.view, View::Player | View::Big) {
-                    self.go(View::Rest, cx);
-                } else {
-                    self.retarget(cx);
-                }
+                self.refresh_music_view(cx);
             }
         }
         cx.notify();
+    }
+
+    fn refresh_music_view(&mut self, cx: &mut Context<Self>) {
+        match self.view {
+            // Keep the user's current tab open when only the player goes away.
+            View::Big if !self.has_music() => self.go(View::Clock, cx),
+            View::Player if !self.has_music() => self.go(View::Rest, cx),
+            _ => self.retarget(cx),
+        }
     }
 
     /// Fetches the lyrics of the song playing when it changed (and they are wanted).
@@ -3018,6 +3023,11 @@ impl Island {
     /// Every quarter second: the clock's text, a full-screen program in front, and an open card closing when the pointer has left it.
     fn housekeeping(&mut self, cx: &mut Context<Self>) {
         let now = backdrop::now_ms();
+        if self.music_pause.expire(now) {
+            self.refresh_music_view(cx);
+            // A music bubble can disappear without changing the main island's size.
+            cx.notify();
+        }
         if self.flash.expire(now) {
             cx.notify();
         }
@@ -3747,6 +3757,7 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
         media: None,
         audio_sub: None,
         snap: MediaSnapshot::default(),
+        music_pause: acts::MusicPause::default(),
         audio: AudioSnapshot::default(),
         art: None,
         lyrics_key: None,

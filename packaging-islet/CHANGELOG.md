@@ -2,6 +2,10 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
+## Sau bản thử Fast 0.14.2, chưa đóng gói
+
+- Islet và Islet Next ẩn Now Playing sau 10 giây tạm dừng liên tục. Đảo trở về trạng thái nghỉ nếu không có hoạt động khác và hiện lại bài hát khi phát tiếp.
+
 ## Bản thử Fast 0.14.2 (23/12/2026), chưa phát hành
 
 - Sửa lỗi ChatGPT đã ghim nhưng mở lên xuất hiện thêm biểu tượng thứ hai khi nhiều mục trong cùng gói Windows dùng chung tệp chạy.
