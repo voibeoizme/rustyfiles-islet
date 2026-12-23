@@ -250,6 +250,7 @@ pub struct Island {
     /// Settings › Islet › Size as a factor.
     pub(super) k: f32,
     pub(super) s: IsletSettings,
+    rest_entries: Vec<super::settings::RestEntry>,
     /// The island's offset from the middle of the monitor (device px), moved by a drag: where the pill is.
     offset: i32,
     /// How far the island has slid in from there (device px) so that an open card near the screen's edge is all on it: from, to (with
@@ -280,7 +281,9 @@ pub struct Island {
     hidden: bool,
     /// Tucked away for a window in front that reaches its place (Settings › Islet › "Step aside for other windows": `room.rs`).
     tucked: bool,
+    visibility_pending: bool,
     room: super::room::Room,
+    clock_stamp: (bool, rf_win::dock::clock::ClockTime),
     pub(super) time: String,
     pub(super) date: String,
     /// What the window's region was last made of (sent only when it changes).
@@ -349,7 +352,7 @@ pub struct Island {
     /// The Wi-Fi network and the Bluetooth devices connected, told when they change (`links.rs`).
     wifi_edges: super::links::Edges,
     bt_edges: super::links::Edges,
-    bt_sub: Option<Subscription>,
+    bt_sub: Option<bluetooth::Follower>,
     pub(super) battery: BatterySnapshot,
     /// Connected Bluetooth devices that report a battery: name, percent.
     pub(super) bt_batteries: Vec<(String, u8)>,
@@ -419,6 +422,8 @@ pub struct Island {
     pub(super) hover: f32,
     pub(super) pill_hover: [f32; 3],
     hover_motion: [shape::Hover; 4],
+    // 0 for a single pill, 1..=3 for a split layout.
+    hover_target: Option<usize>,
     // ---- screenshots and recording
     shooting: bool,
     pub(super) rec: Option<rf_win::record::Recorder>,
@@ -491,7 +496,7 @@ impl Island {
     /// Filter unavailable items before both measuring and drawing the pill.
     pub(super) fn idle_items(&self) -> Vec<crate::rest::RestItem> {
         use crate::rest::{self, RestItem::*};
-        rest::visible(&self.s.rest_list(), |item| match item {
+        rest::visible(&self.rest_entries, |item| match item {
             Weather => self.weather.is_some(),
             Battery => rest::battery_part(&self.battery, &self.bt_batteries).is_some(),
             Countdown => self.idle_count().is_some(),
@@ -511,35 +516,25 @@ impl Island {
     }
 
     /// What runs now, in Islet's order: a timer, a stopwatch, the music.
-    fn running_acts(&self) -> Vec<Act> {
-        let mut v = Vec::new();
-        if self.rec.is_some() || self.rec_count.is_some() {
-            v.push(Act::Record);
-        }
-        if self.timer.running() {
-            v.push(Act::Timer);
-        }
-        if self.stopwatch.running() {
-            v.push(Act::Stopwatch);
-        }
-        if self.has_music() {
-            v.push(Act::Music);
-        }
-        if self.s.downloads && !self.downloads.is_empty() {
-            v.push(Act::Download);
-        }
-        v
+    fn running_acts(&self) -> impl Iterator<Item = Act> + Clone {
+        [
+            (self.rec.is_some() || self.rec_count.is_some()).then_some(Act::Record),
+            self.timer.running().then_some(Act::Timer),
+            self.stopwatch.running().then_some(Act::Stopwatch),
+            self.has_music().then_some(Act::Music),
+            (self.s.downloads && !self.downloads.is_empty()).then_some(Act::Download),
+        ].into_iter().flatten()
     }
 
     /// What the pill shows (`None`: the time only).
     pub(super) fn main_act(&self) -> Option<Act> {
-        acts::arrange(&self.running_acts(), self.picked).0
+        acts::slots(self.running_acts(), self.picked).0
     }
 
     /// What bubble `slot` holds and its size (logical px, with `k`).
     pub(super) fn bubble_at(&self, slot: usize, now: u64) -> Option<(Act, Size)> {
         let _ = now;
-        let act = *acts::arrange(&self.running_acts(), self.picked).1.get(slot)?;
+        let act = acts::slots(self.running_acts(), self.picked).1.nth(slot)?;
         // a round bubble, always (a whole, even number of device px across, so that it is round on the screen)
         let d = (36. * self.k * shape::drop_scale(self.merge) * self.dev / 2.).round() * 2.;
         let h = d / self.dev;
@@ -562,6 +557,9 @@ impl Island {
         }
         let show = self.view == View::Rest && !self.hidden && !self.tucked && self.merge < 0.95;
         let sizes: Vec<(f32, f32)> = if show { (0..acts::MAX_BUBBLES).filter_map(|i| self.bubble_at(i, now)).map(|(_, s)| (s.w, s.h)).collect() } else { Vec::new() };
+        if sizes.is_empty() && self.bubbles.iter().all(|b| !matches!(b.placed, Some((_, true)))) {
+            return;
+        }
         let d = self.dev;
         let g = shape::in_window(f, self.k);
         let win = self.window_rect();
@@ -660,6 +658,7 @@ impl Island {
         self.from = self.current(now).0;
         self.prev_view = self.view;
         self.view = view;
+        self.sync_battery_pace();
         self.to = self.size_of(view);
         self.since = now;
         self.slide_from = self.slide_now;
@@ -827,11 +826,19 @@ impl Island {
         Some(self.island_on_screen(now))
     }
 
-    fn pointed_pill(&self) -> Option<usize> {
-        let parts = self.region.as_ref().filter(|r| r.len() > 1)?;
-        let (x, y, _) = rf_win::dock::zoomwatch::pointer()?;
-        let w = self.window_rect();
-        parts.iter().position(|p| hit::takes_pointer(std::slice::from_ref(p), x - w.left, y - w.top))
+    fn hover_hit(&self, now: u64) -> Option<usize> {
+        if let Some(parts) = self.region.as_ref().filter(|r| r.len() > 1) {
+            let (x, y, _) = rf_win::dock::zoomwatch::pointer()?;
+            let w = self.window_rect();
+            return parts.iter().position(|p| hit::takes_pointer(std::slice::from_ref(p), x - w.left, y - w.top)).map(|i| i + 1);
+        }
+        self.pointer_on_island(now).then_some(0)
+    }
+
+    pub(super) fn check_hover(&self, cx: &mut Context<Self>) {
+        if self.view == View::Rest && !self.hidden && !self.tucked && self.hover_target != self.hover_hit(backdrop::now_ms()) {
+            cx.notify();
+        }
     }
 
     fn pointer_on_island(&self, now: u64) -> bool {
@@ -872,6 +879,7 @@ impl Island {
     pub(super) fn on_press(&mut self, cx: &mut Context<Self>) {
         let Some((x, _, _)) = rf_win::dock::zoomwatch::pointer() else { return };
         self.press = Some(Press { x, offset: self.offset, dragging: false });
+        cx.notify();
         // follow the pointer until the button is let go
         cx.spawn(async move |this, cx| {
             loop {
@@ -890,6 +898,7 @@ impl Island {
         let Some(mut press) = self.press else { return false };
         let Some((x, _, down)) = rf_win::dock::zoomwatch::pointer() else {
             self.press = None;
+            cx.notify();
             return false;
         };
         let dx = x - press.x;
@@ -1716,6 +1725,7 @@ impl Island {
         }
         self.prev_tab = self.tab;
         self.tab = tab;
+        self.sync_battery_pace();
         self.away_since = None;
         if tab == Tab::Home {
             self.want_app_icons(cx);
@@ -2532,6 +2542,13 @@ impl Island {
         }
     }
 
+    fn sync_battery_pace(&mut self) {
+        if let Some(bt) = &mut self.bt_sub {
+            let panel = self.s.device_batteries && matches!(self.view, View::Clock | View::Big) && self.tab == Tab::Batteries;
+            bt.set_pace(if panel { bluetooth::Pace::Panel } else { bluetooth::Pace::Background });
+        }
+    }
+
     fn start_batteries(&mut self) {
         let tx = self.events.clone();
         self.power_sub = Some(power::subscribe(move |b| {
@@ -2539,10 +2556,11 @@ impl Island {
         }));
         // (Bluetooth is followed for the devices' batteries, and for the notices of devices coming and going)
         let want_bt = self.s.device_batteries || self.s.notifications || self.s.flash_battery
-            || self.s.rest_list().iter().any(|e| e.on && e.id == "battery");
+            || self.rest_entries.iter().any(|e| e.on && e.id == "battery");
         if want_bt && self.bt_sub.is_none() {
             let tx = self.events.clone();
-            self.bt_sub = Some(bluetooth::subscribe(move |b| {
+            // The island lives all day. Connection events still wake the watcher immediately.
+            self.bt_sub = Some(bluetooth::follow(bluetooth::Pace::Background, move |b| {
                 let _ = tx.unbounded_send(Event::Bluetooth(b.clone()));
             }));
         } else if !want_bt {
@@ -2552,6 +2570,7 @@ impl Island {
         if !want_bt {
             self.bt_batteries.clear();
         }
+        self.sync_battery_pace();
         if self.s.notifications && self.net_sub.is_none() {
             let tx = self.events.clone();
             self.net_sub = Some(rf_win::sysstatus::network::subscribe(move |n| {
@@ -2664,7 +2683,7 @@ impl Island {
         // no city set on the Dock page: where the computer is
         self.weather_args = (city.clone(), location);
         let location = location || city.trim().is_empty();
-        let shown = self.s.home_weather || self.s.rest_list().iter().any(|e| e.on && e.id == "weather");
+        let shown = self.s.home_weather || self.rest_entries.iter().any(|e| e.on && e.id == "weather");
         let want = shown && (!city.trim().is_empty() || location);
         let src = (city.trim().to_string(), location && shown);
         if want && src == self.weather_src && self.weather_gen != 0 {
@@ -2906,6 +2925,10 @@ impl Island {
             Event::Audio(a) => {
                 self.vol_shared.has_device.store(a.available, Ordering::Relaxed);
                 self.audio = a;
+                // Only the player shows the output device. Volume alerts arrive separately.
+                if self.view != View::Player {
+                    return;
+                }
             }
             Event::VolumeKey(k) => {
                 log::info!("islet: volume key {k:?}");
@@ -2950,7 +2973,11 @@ impl Island {
                     self.check_battery("", None, b.percent, b.charging || b.on_ac, cx);
                 }
             }
-            Event::Network(name) => self.wifi_edges.observe(name, backdrop::now_ms()),
+            Event::Network(name) => {
+                self.wifi_edges.observe(name, backdrop::now_ms());
+                // check_links displays the notice once the connection has settled.
+                return;
+            }
             Event::Bluetooth(b) => {
                 self.bt_edges.observe(b.connected.iter().cloned(), backdrop::now_ms());
                 self.bt_batteries = b.devices.iter().filter(|d| d.connected).filter_map(|d| d.battery.map(|p| (d.name.clone(), p))).collect();
@@ -3023,6 +3050,10 @@ impl Island {
     /// Every quarter second: the clock's text, a full-screen program in front, and an open card closing when the pointer has left it.
     fn housekeeping(&mut self, cx: &mut Context<Self>) {
         let now = backdrop::now_ms();
+        // A lost mouse-leave (for example during capture) must not leave a pill raised.
+        if self.hover_target.is_some() {
+            self.check_hover(cx);
+        }
         if self.music_pause.expire(now) {
             self.refresh_music_view(cx);
             // A music bubble can disappear without changing the main island's size.
@@ -3096,31 +3127,22 @@ impl Island {
         if matches!(self.view, View::Rest | View::ClockMini) && (self.timer.running() || self.stopwatch.running()) {
             cx.notify();
         }
-        let lines = clock_lines(self.s.clock_24h);
-        if lines.time != self.time || lines.date != self.date {
-            self.time = lines.time;
-            self.date = lines.date;
-            cx.notify();
+        // The fixed format has no seconds. Keep the system format live for
+        // users with a custom clock, but format at most once per second.
+        let stamp = clock_stamp(self.s.clock_24h, rf_win::dock::clock::local_time());
+        if self.clock_stamp != stamp {
+            self.clock_stamp = stamp;
+            let lines = clock_lines(self.s.clock_24h);
+            if lines.time != self.time || lines.date != self.date {
+                self.time = lines.time;
+                self.date = lines.date;
+                cx.notify();
+            }
         }
-        let full = rf_win::dock::fullscreen::on_monitor(self.mon.rect);
+        self.check_visibility(cx);
         // Keep the hook until it has swallowed the release of a key it took before the switch went off.
         if !self.s.flash_volume && self.vol_keys.is_some() && !self.vol_shared.held.load(Ordering::Acquire) {
             self.vol_keys = None;
-        }
-        let tucked = !full && self.tucks(now);
-        if full != self.hidden || tucked != self.tucked {
-            let was_out = !self.hidden && !self.tucked;
-            self.hidden = full;
-            self.tucked = tucked;
-            self.sync_volume_keys();
-            let out = !full && !tucked;
-            if out != was_out {
-                island::set_visible(self.hwnd, out);
-            }
-            if full && self.view != View::Rest {
-                self.go(View::Rest, cx);
-            }
-            cx.notify();
         }
         let share_holds = match self.view {
             View::Offer | View::Phone => true,
@@ -3156,14 +3178,52 @@ impl Island {
             .detach();
     }
 
+    // Window inspection can involve other processes. Never hold up rendering
+    // or the alarm/clipboard timer, and allow only one query in flight.
+    fn check_visibility(&mut self, cx: &mut Context<Self>) {
+        if self.visibility_pending {
+            return;
+        }
+        self.visibility_pending = true;
+        let monitor = self.mon.rect;
+        cx.spawn(async move |this, cx| {
+            let (full, fg) = cx.background_executor().spawn(async move {
+                rf_win::dock::fullscreen::monitor_status(monitor)
+            }).await;
+            let _ = this.update(cx, |me, cx| {
+                me.visibility_pending = false;
+                if me.mon.rect == monitor {
+                    me.apply_visibility(full, fg, cx);
+                }
+            });
+        }).detach();
+    }
+
+    fn apply_visibility(&mut self, full: bool, fg: Option<rf_win::dock::fullscreen::Foreground>, cx: &mut Context<Self>) {
+        let tucked = !full && self.tucks(backdrop::now_ms(), fg);
+        if full != self.hidden || tucked != self.tucked {
+            let was_out = !self.hidden && !self.tucked;
+            self.hidden = full;
+            self.tucked = tucked;
+            self.sync_volume_keys();
+            let out = !full && !tucked;
+            if out != was_out {
+                island::set_visible(self.hwnd, out);
+            }
+            if full && self.view != View::Rest {
+                self.go(View::Rest, cx);
+            }
+            cx.notify();
+        }
+    }
+
     /// Whether the resting island makes room for the window in front now (`room.rs`).
-    fn tucks(&mut self, now: u64) -> bool {
+    fn tucks(&mut self, now: u64, fg: Option<rf_win::dock::fullscreen::Foreground>) -> bool {
         if !self.s.yield_to_windows || self.view != View::Rest || self.press.is_some() {
             self.room.reset();
             return false;
         }
         let r = |b: Rect| [b.left, b.top, b.right, b.bottom];
-        let fg = rf_win::dock::fullscreen::foreground();
         // (the island's own windows and the desktop make no one tuck; while one of ours is in front nothing changes)
         if fg.as_ref().is_some_and(|f| f.own) {
             return self.tucked;
@@ -3286,6 +3346,7 @@ impl Island {
         }
         let capture_was = self.s.in_capture;
         self.dl_on.store(s.downloads, Ordering::Relaxed);
+        self.rest_entries = s.rest_list();
         self.s = s;
         self.sync_audio();
         self.sync_volume_keys();
@@ -3361,6 +3422,17 @@ mod split_tests {
     }
 }
 
+// The music bubble has its own progress updates. Only the visible player,
+// Home card and main music pill show a beat. Marquees request their own frames.
+fn music_visible(view: View, tab: Tab, main: Option<Act>, overlay: bool) -> bool {
+    match view {
+        View::Rest => !overlay && main == Some(Act::Music),
+        View::Player => true,
+        View::Big | View::Clock => tab == Tab::Home,
+        _ => false,
+    }
+}
+
 impl Render for Island {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.s.surface_theme() == crate::settings::SurfaceTheme::System {
@@ -3376,6 +3448,11 @@ impl Render for Island {
             }
         }
         let now = backdrop::now_ms();
+        if self.hidden || self.tucked {
+            self.hover_target = None;
+            self.sync_bubbles(self.to, now, cx);
+            return div();
+        }
         // the clock card's wheels turn onto their values, frame by frame at the screen's rate
         if self.ease_wheels(now) {
             window.request_animation_frame();
@@ -3383,7 +3460,8 @@ impl Render for Island {
         let (f, t, moving) = self.current(now);
         // the pointer on the resting pill: it swells a little to say it is under the pointer (and sinks a little while pressed); the
         // check uses the swollen shape, so a pointer on its edge does not make it swell and shrink in turn
-        let want: f32 = if self.view == View::Rest && !moving && !self.hidden && self.pointer_on_island(now) {
+        self.hover_target = if self.view == View::Rest && !moving { self.hover_hit(now) } else { None };
+        let want: f32 = if self.hover_target.is_some() {
             if self.press.as_ref().is_some_and(|p| !p.dragging) { -1.0 } else { 1.0 }
         } else {
             0.0
@@ -3393,22 +3471,23 @@ impl Render for Island {
         let drag = if self.press.as_ref().is_some_and(|p| p.dragging) { 1.0 } else { 0.0 };
         let mdt = now.saturating_sub(self.merge_at).min(100) as f32;
         self.merge_at = now;
-        self.merge = if self.host.animations() { self.merge + (drag - self.merge) * (1.0 - (-mdt / 70.0).exp()) } else { drag };
+        let animations = self.host.animations();
+        self.merge = if animations { self.merge + (drag - self.merge) * (1.0 - (-mdt / 70.0).exp()) } else { drag };
         if (drag - self.merge).abs() < 0.01 {
             self.merge = drag;
         } else {
             window.request_animation_frame();
         }
-        let hover_ms = if self.host.animations() {
+        let hover_ms = if animations {
             rf_win::dock::magnify::FADE_MS * 14 / u32::from(self.s.speed.clamp(5, 30))
         } else { 0 };
-        let pointed = if want != 0. { self.pointed_pill() } else { None };
+        let pointed = self.hover_target.and_then(|slot| slot.checked_sub(1));
         self.hover = self.hover_motion[0].update(want, now, hover_ms);
         for (i, amount) in self.pill_hover.iter_mut().enumerate() {
             let target = if pointed == Some(i) { want } else { 0. };
             *amount = self.hover_motion[i + 1].update(target, now, hover_ms);
         }
-        if want != 0. || self.hover_motion.iter().any(|m| m.moving(now)) {
+        if self.hover_motion.iter().any(|m| m.moving(now)) {
             window.request_animation_frame();
         }
         let rest_f = f;
@@ -3446,9 +3525,11 @@ impl Render for Island {
         };
         let hg = shape::in_window(held, k);
         let (ww, wh) = shape::window_size(k);
-        // music on the screen moves by itself (bars, running title, progress): drawn at the screen's rate, frame after frame (a running
-        // title asks for its frames itself, `views::marquee`), and none while hidden
-        if !self.hidden && !self.tucked && self.has_music() && (self.playing() || self.view != View::Rest) {
+        let music = self.playing() && self.has_music() && music_visible(
+            self.view, self.tab, self.main_act(),
+            self.flash_now(now).is_some() || (self.copied_at != 0 && now.saturating_sub(self.copied_at) < 1500),
+        );
+        if music {
             window.request_animation_frame();
         }
         self.sync_bubbles(f, now, cx);
@@ -3456,7 +3537,7 @@ impl Render for Island {
         // (it falls off by time, not by frame: the same at any frame rate)
         let dt = now.saturating_sub(self.beat_at).min(200) as f32;
         self.beat_at = now;
-        self.beat = if !self.hidden && self.playing() && self.has_music() {
+        self.beat = if music {
             let level = rf_win::sysstatus::audio::output_level().sqrt();
             level.max(self.beat * 0.82f32.powf(dt / 33.0))
         } else {
@@ -3717,6 +3798,7 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
     };
     let dev = mon.scale();
     let k = shape::factor(s.scale);
+    let stamp = clock_stamp(s.clock_24h, rf_win::dock::clock::local_time());
     let lines = clock_lines(s.clock_24h);
     let glass = Rc::new(RefCell::new(IslandGlass::new()));
     let (events_tx, mut events_rx) = futures::channel::mpsc::unbounded::<Event>();
@@ -3731,6 +3813,7 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
         dev,
         k,
         s: s.clone(),
+        rest_entries: s.rest_list(),
         offset: 0,
         slide_from: 0,
         slide_to: 0,
@@ -3749,7 +3832,9 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
         outside_down: false,
         hidden: false,
         tucked: false,
+        visibility_pending: false,
         room: Default::default(),
+        clock_stamp: stamp,
         time: lines.time,
         date: lines.date,
         region: None,
@@ -3838,6 +3923,7 @@ pub fn run(host: Arc<dyn Host>, messages: Option<UnboundedReceiver<String>>, cx:
         beat: 0.,
         beat_at: 0,
         hover: 0.,
+        hover_target: None,
         hover_motion: [shape::Hover::new(); 4],
         pill_hover: [0.; 3],
         shooting: false,
@@ -4169,12 +4255,20 @@ async fn apply_capture_hotkeys(keys: &(String, String), sender: UnboundedSender<
 }
 
 /// The time and date the island shows: 24 hours and day/month/year (as Islet), or as Windows writes them.
+fn clock_stamp(h24: bool, mut time: rf_win::dock::clock::ClockTime) -> (bool, rf_win::dock::clock::ClockTime) {
+    time.millisecond = 0;
+    if h24 {
+        time.second = 0;
+    }
+    (h24, time)
+}
+
 fn clock_lines(h24: bool) -> rf_win::dock::clock::ClockLines {
     use rf_win::dock::clock;
     if !h24 {
         return clock::system_lines(false);
     }
-    let f = clock::ClockFormats { time: "HH:mm".into(), date: "dd/MM/yyyy".into(), ..clock::system_formats() };
+    let f = clock::ClockFormats { time: "HH:mm".into(), date: "dd/MM/yyyy".into(), ..Default::default() };
     clock::lines(&clock::local_time(), &f)
 }
 
@@ -4182,6 +4276,36 @@ fn clock_lines(h24: bool) -> rf_win::dock::clock::ClockLines {
 mod tests {
     // (not `super::*`: it brings GPUI's `test` attribute, which `#[test]` would then mean)
     use super::{Tab, View, phone_back};
+
+    #[test]
+    fn clock_formatting_skips_unchanged_ticks_but_tracks_time_and_setting_changes() {
+        use super::clock_stamp;
+        use rf_win::dock::clock::ClockTime;
+        let t = ClockTime { year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0, millisecond: 0 };
+        let later = ClockTime { second: 59, millisecond: 999, ..t };
+        assert_eq!(clock_stamp(true, t), clock_stamp(true, later));
+        assert_ne!(clock_stamp(false, t), clock_stamp(false, later));
+        assert_ne!(clock_stamp(true, t), clock_stamp(false, t));
+        assert_ne!(clock_stamp(true, t), clock_stamp(true, ClockTime { minute: 1, ..t }));
+        assert_ne!(clock_stamp(true, t), clock_stamp(true, ClockTime { day: 2, ..t }));
+    }
+
+    #[test]
+    fn only_visible_music_needs_continuous_beat_frames() {
+        use super::{Act, music_visible};
+        let music = Some(Act::Music);
+        assert!(music_visible(View::Rest, Tab::Clock, music, false));
+        assert!(!music_visible(View::Rest, Tab::Home, music, true));
+        assert!(!music_visible(View::Rest, Tab::Home, Some(Act::Timer), false));
+        assert!(music_visible(View::Player, Tab::Notes, music, false));
+        for view in [View::Clock, View::Big] {
+            assert!(music_visible(view, Tab::Home, music, false));
+            for tab in [Tab::Clipboard, Tab::Notes, Tab::Clock, Tab::Batteries] {
+                assert!(!music_visible(view, tab, music, false));
+            }
+        }
+        assert!(!music_visible(View::Notice, Tab::Home, music, false));
+    }
 
     #[test]
     fn the_phone_cards_x_goes_back_to_where_it_was_opened() {

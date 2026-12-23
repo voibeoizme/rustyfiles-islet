@@ -1992,7 +1992,24 @@ fn sync_autohide(cx: &mut App) {
     let task = cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(AUTOHIDE_EVERY).await;
-            if !cx.update(autohide_step) {
+            // All monitors share the coverage decision. Enumerate Windows once,
+            // off the UI thread, and read the pointer only after the scan.
+            let areas = cx.update(|cx| autohide_areas(cx));
+            let covered = match areas {
+                Some(areas) => {
+                    let (areas, covered) = cx.background_spawn(async move {
+                        let covered = rf_win::dock::covered::window_over(&areas);
+                        (areas, covered)
+                    }).await;
+                    // An edge, monitor or setting may have changed in the meantime.
+                    if cx.update(|cx| autohide_areas(cx)) != Some(areas) {
+                        continue;
+                    }
+                    covered
+                }
+                None => true,
+            };
+            if !cx.update(|cx| autohide_step(covered, cx)) {
                 break;
             }
         }
@@ -2260,8 +2277,20 @@ fn autohide_pointer(
     (edge_held(*since, now, wait), depth.is_some_and(|d| d < band + 16))
 }
 
+// None means unconditional auto-hide. An empty set in window mode means
+// no dock has geometry yet, so none can be covered. Ignore transparent halos.
+fn autohide_areas(cx: &App) -> Option<Vec<Rect>> {
+    let host = cx.try_global::<Host>()?;
+    if !host.prefs.autohide || !cx.try_global::<Settings>().is_some_and(|s| s.dock_autohide_windows) {
+        return None;
+    }
+    Some(host.docks.iter().filter_map(|d| d.geo.as_ref()).flat_map(|g| {
+        [g.islands.left, g.islands.middle, g.islands.right]
+    }).collect())
+}
+
 /// One look at the pointer for auto-hide (see [`autohide_decision`]). False when the watch is to stop.
-fn autohide_step(cx: &mut App) -> bool {
+fn autohide_step(covered: bool, cx: &mut App) -> bool {
     let Some(host) = cx.try_global::<Host>() else { return false };
     if !host.prefs.autohide {
         return false;
@@ -2273,25 +2302,16 @@ fn autohide_step(cx: &mut App) -> bool {
         || super::island_menu::is_open(cx)
         || super::sys_menu::is_open(cx)
         || super::hover_preview::is_shown(cx);
-    let for_windows = cx.try_global::<Settings>().is_some_and(|s| s.dock_autohide_windows);
     let after = cx.try_global::<Settings>().map_or(AUTOHIDE_AFTER, |s| Duration::from_millis(u64::from(s.dock_autohide_delay) * 100));
     let reveal_after = Duration::from_millis(cx.try_global::<Settings>().map_or(0, |s| s.dock_reveal_delay as u64 * 10));
-    let looks: Vec<(MonId, rf_win::dock::layout::Rect, i32, bool)> = host
+    let looks: Vec<(MonId, Rect, i32)> = host
         .docks
         .iter()
         .map(|d| {
             let unit = host.scale_size_of(d).map_or(1.0, |(s, z)| rf_win::dock::size::unit(s, z));
             let side_unit = host.scale_side_size_of(d).map_or(unit, |(s, z)| rf_win::dock::size::unit(s, z));
             let rect = host.area_of(d).map_or(d.monitor.rect, |(m, _)| m.rect);
-            // (where the islands' glass stands when they are up: a window there covers the dock.
-            // Only the glass counts, not the whole placement window: the halo margin around the glass
-            // is transparent and lets the pointer through, so a window merely touching it must not hide the dock.
-            // A dock without geometry counts as not covered: it must not tuck itself, let alone all docks.)
-            let covered = !for_windows
-                || d.geo.as_ref().is_some_and(|g| {
-                    rf_win::dock::covered::window_over(&[g.islands.left, g.islands.middle, g.islands.right])
-                });
-            (d.id, rect, band_thickness_for(unit, side_unit, host.prefs.position != DockEdge::Bottom, false), covered)
+            (d.id, rect, band_thickness_for(unit, side_unit, host.prefs.position != DockEdge::Bottom, false))
         })
         .collect();
     // Auto-hide is one setting for every dock: a window covering the dock on
@@ -2299,12 +2319,10 @@ fn autohide_step(cx: &mut App) -> bool {
     // does not linger up just because its own screen has no covering window.
     // (A dock still untucks on its own edge, a kept panel, or when nothing
     // covers any dock any more — the decision's `!covered` branch.)
-    let any_covered = looks.iter().any(|(_, _, _, covered)| *covered);
     let now = Instant::now();
     let mut changed = Vec::new();
     let Some(h) = host_mut(cx) else { return false };
-    for (id, r, band, _covered) in looks {
-        let covered = any_covered;
+    for (id, r, band) in looks {
         let Some(d) = h.docks.iter_mut().find(|d| d.id == id) else { continue };
         let (at_edge, near) = autohide_pointer(r, h.prefs.position, cursor, band, &mut d.edge_since, now, reveal_after);
         let kept = busy && id == active;

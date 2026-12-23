@@ -1272,7 +1272,13 @@ impl Engine {
         if self.paced() {
             0 // the display paces the turn (`pace`); a frame that is not there yet is taken next turn
         } else if self.shape_moving() {
-            SHAPE_WAIT_MS
+            // A session wakes on the next shape command. Once drawn, there is no
+            // need to poll every 2 ms for the rest of the animation's tail.
+            if self.mode == CaptureMode::Session && !self.wins.values().any(|w| w.active() && w.dirty) {
+                FRAME_WAIT_MS
+            } else {
+                SHAPE_WAIT_MS
+            }
         } else if self.last_activity.elapsed() > QUIET_AFTER {
             let ms = quiet_wait_ms(self.mode, self.wins.values().any(|w| w.active() && w.lenses.occupied()));
             // Seen glass but none in front: nothing it would notice in time needs a shorter wait (`rest.rs`). Only for a capture session,
@@ -1917,6 +1923,17 @@ impl Engine {
         }
     }
 
+    // The UI already supplied the next shape. Take a queued frame if there is
+    // one, but never wait for a new desktop image before reusing the backdrop.
+    // Keep the normal post-draw wait in step(), even if a draw couldn't finish.
+    fn capture_budget_ms(&self, now: Instant) -> u32 {
+        if self.mode == CaptureMode::Session && self.wins.values().any(|w| w.active() && w.dirty && !w.stale && w.shape_moving(now)) {
+            0
+        } else {
+            self.frame_wait_ms()
+        }
+    }
+
     /// Takes the frames the monitors have. Returns whether a wait for a frame happened (the turn did not spin).
     fn pump(&mut self) -> bool {
         self.throttle = None;
@@ -1938,7 +1955,7 @@ impl Engine {
         }
         // only monitors with a glass that is seen are looked at; the others hold their session for a while (`parked`)
         let in_use: BTreeSet<isize> = self.wins.values().filter(|w| w.active()).filter_map(|w| w.geo).flat_map(|g| g.monitors().collect::<Vec<_>>()).collect();
-        let mut budget = self.frame_wait_ms(); // the first monitor that is waited on waits, the others only look
+        let mut budget = self.capture_budget_ms(Instant::now()); // the first monitor that is waited on waits, the others only look
         // A frame on another monitor ends that wait too, or a long quiet wait (`quiet_wait_ms`) would delay the notice of it by as much.
         // With one monitor this is an empty list and costs nothing.
         let others: Vec<Receiver<()>> = if in_use.len() > 1 { self.mons.iter().filter(|(h, _)| in_use.contains(h)).filter_map(|(_, m)| m.wake().cloned()).collect() } else { Vec::new() };
@@ -2329,6 +2346,25 @@ mod tests {
         e.wins.get_mut(&1).unwrap().visible = false;
         e.wins.get_mut(&1).unwrap().shape_changed = Some(Instant::now());
         assert!(!e.shape_moving(), "a hidden window does not keep the loop running");
+    }
+
+    #[test]
+    fn a_session_draws_a_new_shape_before_waiting_and_sleeps_afterwards() {
+        let mut e = idle_engine(CaptureMode::Session);
+        let mut w = Win::new(1, GlassOptions::window(true));
+        w.visible = true;
+        w.shape_changed = Some(Instant::now());
+        w.dirty = true;
+        w.stale = false;
+        e.wins.insert(1, w);
+        assert_eq!(e.capture_budget_ms(Instant::now()), 0);
+        e.mode = CaptureMode::Affinity;
+        assert_eq!(e.capture_budget_ms(Instant::now()), SHAPE_WAIT_MS);
+        e.mode = CaptureMode::Session;
+        e.wins.get_mut(&1).unwrap().stale = true;
+        assert_eq!(e.capture_budget_ms(Instant::now()), SHAPE_WAIT_MS);
+        e.wins.get_mut(&1).unwrap().dirty = false;
+        assert_eq!(e.capture_budget_ms(Instant::now()), FRAME_WAIT_MS);
     }
 
     /// On a quiet desktop the quiet wait is long (main's rule); a shape that moves still cuts it to the short one in both capture modes,

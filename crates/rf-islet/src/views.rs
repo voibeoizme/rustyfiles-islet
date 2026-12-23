@@ -74,10 +74,8 @@ pub(super) fn island(me: &mut Island, pal: Palette, fallback: bool, neutral: boo
         .on_scroll(cx.listener(|me, e: &ScrollEvent, _, cx| me.wheel_island(e, cx)))
         // dragging the progress bar: followed while the button is held, the track goes there when it is let go
         .on_mouse_move(cx.listener(|me, ev: &MouseMoveEvent, _, cx| {
-            // (the pointer came onto the resting pill: a frame, where it starts to swell)
-            if me.hover == 0.0 && me.view == View::Rest {
-                cx.notify();
-            }
+            // Moving between split pills can stay inside the same window.
+            me.check_hover(cx);
             if me.seeking.is_some() {
                 if ev.pressed_button == Some(MouseButton::Left) {
                     me.seeking = me.bar_fraction(f32::from(ev.position.x)).or(me.seeking);
@@ -91,7 +89,9 @@ pub(super) fn island(me: &mut Island, pal: Palette, fallback: bool, neutral: boo
         .on_mouse_up_out(MouseButton::Left, cx.listener(|me, _, _, cx| me.seek_end(cx)))
         // files dragged onto the island: sent to a device on the network
         .on_drag_move::<ExternalPaths>(cx.listener(|me, _: &DragMoveEvent<ExternalPaths>, _, cx| me.drag_over(cx)))
-        .on_drop(cx.listener(|me, paths: &ExternalPaths, _, cx| me.dropped(paths.paths().to_vec(), cx)));
+        .on_drop(cx.listener(|me, paths: &ExternalPaths, _, cx| me.dropped(paths.paths().to_vec(), cx)))
+        .id("islet-body")
+        .on_hover(cx.listener(|me, _: &bool, _, cx| me.check_hover(cx)));
     // Use the split layout from the first frame back to rest, including during a resize.
     if me.view == View::Rest && me.s.idle_layout != IdleLayout::Single
         && me.main_act().is_none() && me.flash_now(now).is_none()
@@ -1074,7 +1074,7 @@ fn music_card(me: &Island, w: f32, h: f32, look: Look, now: u64, window: &mut Wi
     let art = 88. * k;
     let text_w = iw - art - 14. * k;
     let since = now.saturating_sub(me.track_since);
-    let m = me.snap.session.clone().filter(|_| me.has_music());
+    let m = me.snap.session.as_ref().filter(|_| me.has_music());
     let (title, artist) = match &m {
         Some(m) => (m.title.clone(), m.artist.clone()),
         None => (t!("No music").to_string(), t!("Press play to go on with the last song").to_string()),
@@ -1091,8 +1091,8 @@ fn music_card(me: &Island, w: f32, h: f32, look: Look, now: u64, window: &mut Wi
                 .child(marquee(window, &title, text_w, 17. * k, true, look.text, since))
                 .child(marquee(window, &artist, text_w, 13. * k, false, look.dim, since)),
         );
-    let playing = m.as_ref().is_some_and(|m| m.playing);
-    let can = |f: fn(&media::MediaSession) -> bool| m.as_ref().is_some_and(f);
+    let playing = m.is_some_and(|m| m.playing);
+    let can = |f: fn(&media::MediaSession) -> bool| m.is_some_and(f);
     let seek = me.position().is_some();
     // The same buttons as the music card the first click opens (`player`): one look for the music controls everywhere.
     // Play stays live with nothing playing, since it goes on with the last song.
@@ -2080,7 +2080,7 @@ mod music_layout_tests {
 
 fn music_pill(me: &Island, size: Size, look: Look, now: u64, window: &mut Window) -> Div {
     let k = me.k;
-    let (title, artist, playing) = me.snap.session.as_ref().map_or((String::new(), String::new(), false), |m| (m.title.clone(), m.artist.trim().to_string(), m.playing));
+    let (title, artist, playing) = me.snap.session.as_ref().map_or(("", "", false), |m| (m.title.as_str(), m.artist.trim(), m.playing));
     let art = 22. * k;
     // (in from the round ends: the cover and the bars keep clear of the edge)
     let pad = 12. * k;
@@ -2089,8 +2089,8 @@ fn music_pill(me: &Island, size: Size, look: Look, now: u64, window: &mut Window
     let bars_w = 4. * 3. * k + 3. * 2. * k;
     let text_w = (size.w - 2. * pad - art - bars_w - 2. * gap - 4. * k).max(10.);
     let since = now.saturating_sub(me.track_since);
-    let title_w = text_width(window, &title, fs, true);
-    let artist_w = if artist.is_empty() { 0. } else { text_width(window, &artist, fs, false) };
+    let title_w = text_width(window, title, fs, true);
+    let artist_w = if artist.is_empty() { 0. } else { text_width(window, artist, fs, false) };
     let between = 6. * k;
     let (room_title, room_artist) = music_text_rooms(text_w, title_w, artist_w, between);
     let text = h_flex()
@@ -2098,9 +2098,9 @@ fn music_pill(me: &Island, size: Size, look: Look, now: u64, window: &mut Window
         .gap(px(between))
         .items_center()
         .overflow_hidden()
-        .child(marquee(window, &title, room_title, fs, true, look.text, since))
+        .child(measured_marquee(window, title, title_w, room_title, fs, true, look.text, since))
         .when(room_artist > 0., |d| {
-            d.child(div().w(px(room_artist)).flex_shrink_0().text_size(px(fs)).line_height(px(fs * MARQUEE_LINE)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(artist.clone()))
+            d.child(div().w(px(room_artist)).flex_shrink_0().text_size(px(fs)).line_height(px(fs * MARQUEE_LINE)).text_color(look.dim).whitespace_nowrap().overflow_hidden().text_ellipsis().child(artist.to_string()))
         });
     h_flex()
         .size_full()
@@ -2564,7 +2564,7 @@ fn ring(inset: f32, stroke: f32, fraction: f32, color: Hsla, track: Hsla) -> imp
 #[allow(clippy::too_many_arguments)]
 fn player(me: &Island, size: Size, pad: f32, look: Look, now: u64, window: &mut Window, cx: &mut Context<Island>) -> Div {
     let k = me.k;
-    let Some(m) = me.snap.session.clone() else { return div() };
+    let Some(m) = me.snap.session.as_ref() else { return div() };
     let iw = size.w - 2. * pad;
     let art = 64. * k;
     let text_w = iw - art - 14. * k;
@@ -2818,6 +2818,12 @@ fn measure(window: &Window, text: &str, size: f32, bold: bool) -> f32 {
 const MARQUEE_LINE: f32 = 1.5;
 
 fn marquee(window: &Window, text: &str, w: f32, size: f32, bold: bool, color: Hsla, ms: u64) -> AnyElement {
+    let tw = text_width(window, text, size, bold);
+    measured_marquee(window, text, tw, w, size, bold, color, ms)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn measured_marquee(window: &Window, text: &str, tw: f32, w: f32, size: f32, bold: bool, color: Hsla, ms: u64) -> AnyElement {
     // One line height for the still and the running text, and the running text's clip exactly that tall. It used to be GPUI's own
     // (about 1.62 × the size) inside a clip 1.4 × the size, pinned to the clip's top: the running title sat lower than the still
     // one and its feet were cut (an emoji's most of all).
@@ -2826,7 +2832,6 @@ fn marquee(window: &Window, text: &str, w: f32, size: f32, bold: bool, color: Hs
         let d = d.text_size(px(size)).line_height(px(line)).text_color(color).whitespace_nowrap();
         if bold { d.font_weight(gpui::FontWeight::SEMIBOLD) } else { d }
     };
-    let tw = text_width(window, text, size, bold);
     if tw <= w {
         return style(div().w(px(w)).overflow_hidden()).child(text.to_string()).into_any_element();
     }

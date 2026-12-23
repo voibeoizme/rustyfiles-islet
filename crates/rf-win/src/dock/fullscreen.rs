@@ -324,17 +324,26 @@ pub fn foreground() -> Option<Foreground> {
 /// 2. Spatial O(1) probe: samples `WindowFromPoint` at monitor center.
 /// 3. Bounded Z-order walk: if needed, walks at most 15 top windows using `GetTopWindow`.
 pub fn on_monitor(monitor: Rect) -> bool {
+    monitor_status(monitor).0
+}
+
+/// Use the same foreground window for full-screen detection and making room
+/// for a window under the island. The foreground can change between two reads.
+pub fn monitor_status(monitor: Rect) -> (bool, Option<Foreground>) {
+    if monitor.width() <= 0 || monitor.height() <= 0 {
+        return (false, None);
+    }
+    let hwnd = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    let fg = window_info(hwnd);
+    (on_monitor_with(monitor, hwnd, fg.as_ref()), fg)
+}
+
+fn on_monitor_with(monitor: Rect, fg_hwnd: windows::Win32::Foundation::HWND, fg: Option<&Foreground>) -> bool {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, WindowFromPoint};
 
-    if monitor.width() <= 0 || monitor.height() <= 0 {
-        return false;
-    }
-
     // 1. Fast path: if the active foreground window covers this monitor and is full screen
-    let fg_hwnd = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-    let fg = window_info(fg_hwnd);
-    if let Some(ref fg) = fg {
+    if let Some(fg) = fg {
         if fg.rect.covers(&monitor) {
             return is_fullscreen(Some(fg), monitor);
         }
@@ -344,7 +353,7 @@ pub fn on_monitor(monitor: Rect) -> bool {
     // then an ordinary window has active focus on this monitor, so it is not full screen — unless it is a
     // popup/dialog belonging to a full-screen window of the same app on this monitor (e.g. PotPlayer settings
     // opened over a full-screen video). Unrelated apps brought over a game never match and show the dock.
-    if let Some(ref fg) = fg {
+    if let Some(fg) = fg {
         if !fg.shell && !fg.own && crate::dock::covered::meets(fg.rect, monitor) {
             let overlap_w = fg.rect.right.min(monitor.right) - fg.rect.left.max(monitor.left);
             let overlap_h = fg.rect.bottom.min(monitor.bottom) - fg.rect.top.max(monitor.top);

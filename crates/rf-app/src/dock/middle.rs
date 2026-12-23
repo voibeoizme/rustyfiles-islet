@@ -191,6 +191,8 @@ pub struct MiddleIsland {
     /// Counts the showings of a level: the timer that ends one ends only its own.
     vol_serial: u64,
     rest_items: Vec<(f32, f32)>,
+    // Available width, task-button mode, fitted width. Rebuilt on item changes.
+    rest_layout: Option<(f32, bool, f32)>,
     /// What the minimize targets were last told for (see `tell_min_targets`): the glass's place, the unit and whether the dock is
     /// away; `None` asks for a telling.
     min_told: Option<(i32, i32, i32, u32, bool, bool)>,
@@ -315,6 +317,7 @@ impl MiddleIsland {
             vol_rest: (String::new(), 0.0),
             vol_serial: 0,
             rest_items: Vec::new(),
+            rest_layout: None,
             min_told: None,
             last_glass: [0.0; 4],
             last_icons: Vec::new(),
@@ -521,6 +524,7 @@ impl MiddleIsland {
             }
         }
         self.slots = model::slots(&self.items);
+        self.rest_layout = None;
         let icon_srcs = icon_sources(&self.items);
         // An app whose chain changed what the icon can come from (a lone window became a group, a pin's picture gave way to the
         // running program) is asked for again. The key is the app's own and does not change with that, so the change is noticed here;
@@ -1663,10 +1667,23 @@ impl Render for MiddleIsland {
         let (physical_w, physical_h) = (f32::from(size.width) / k, f32::from(size.height) / k);
         let (vw, vh) = if vertical { (physical_h, physical_w) } else { (physical_w, physical_h) };
         let real = vw - ml - mr;
-        let rest_width = if real > 0.0 { real.min(self.width()) } else { self.width() };
-        let rest = if titles { plan::task_rest_layout(&self.slots, &self.running_flags(), rest_width) } else { plan::rest_layout(&self.slots, rest_width) };
+        // Only the magnified frame depends on the pointer. Reuse the unscaled
+        // spans through the entire hover, drag, and thin-bar animation.
+        let rest_width = match self.rest_layout {
+            Some((available, mode, width)) if available == real && mode == titles => width,
+            _ => {
+                let natural = self.width();
+                let width = if real > 0.0 { real.min(natural) } else { natural };
+                self.rest_items = if titles { plan::task_rest_layout(&self.slots, &self.running_flags(), width) } else { plan::rest_layout(&self.slots, width) };
+                self.rest_layout = Some((real, titles, width));
+                self.min_told = None;
+                width
+            }
+        };
         let compact = !titles && cx.try_global::<Settings>().is_some_and(|s| s.dock_compact_when_thin);
-        let entry_width = compact.then(|| (rest_width - rf_win::dock::thin::Squeeze::at(0.0).removed_width(&self.slots, &rest)) * host::env_on(mon, cx).unit());
+        self.tell_min_targets(rest_width, &sq, compact, cx);
+        let rest = &self.rest_items;
+        let entry_width = compact.then(|| (rest_width - rf_win::dock::thin::Squeeze::at(0.0).removed_width(&self.slots, rest)) * host::env_on(mon, cx).unit());
         super::thin::set_entry_width(mon, entry_width, cx);
         // (a pressed button holds the sizes it went down with)
         let (pointer, height) = match self.frozen {
@@ -1685,10 +1702,10 @@ impl Render for MiddleIsland {
         };
         let frame = match pointer {
             Some(x) if height > 0.0 && strength != magnify::Strength::Off => {
-                let x = if compact { sq.rest_pointer_x(x, rest_width, &self.slots, &rest) } else { x };
-                magnify::frame(&self.slots, &rest, rest_width, x, height, strength, rest_width + 2.0 * inset.growth)
+                let x = if compact { sq.rest_pointer_x(x, rest_width, &self.slots, rest) } else { x };
+                magnify::frame(&self.slots, rest, rest_width, x, height, strength, rest_width + 2.0 * inset.growth)
             }
-            _ => Frame::at_rest(&rest, rest_width),
+            _ => Frame::at_rest(rest, rest_width),
         };
         // with the names under the icons the icons stand a line higher (issue 137)
         let labels = !titles && cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_labels);
@@ -1709,11 +1726,6 @@ impl Render for MiddleIsland {
         } else {
             super::thin::picture(&frame, &self.slots, inset.margins, baseline, &sq)
         };
-        if self.rest_items != rest {
-            self.min_told = None;
-        }
-        self.rest_items.clone_from(&rest);
-        self.tell_min_targets(rest_width, &sq, compact, cx);
         // (what a drag measures the pointer against)
         self.last_slots.clone_from(&pic.items);
         // what a right click is judged by: the glass and the icons as they are drawn in this frame

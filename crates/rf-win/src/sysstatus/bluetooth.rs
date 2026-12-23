@@ -116,6 +116,7 @@ fn adapter_version() -> Option<&'static str> {
 }
 
 enum Msg {
+    Pace(Pace),
     Read,
     Quit,
 }
@@ -186,6 +187,27 @@ pub fn subscribe(callback: impl Fn(&BluetoothSnapshot) + Send + Sync + 'static) 
 /// Follows Bluetooth (see the module docs): `callback` is called from the thread of its own, at once with the first reading and at
 /// every change after it.
 pub fn subscribe_paced(pace: Pace, callback: impl Fn(&BluetoothSnapshot) + Send + Sync + 'static) -> Subscription {
+    follow(pace, callback).subscription
+}
+
+/// A long-lived surface can open and close its device list without restarting
+/// the WinRT watchers, dropping the last good reading or replaying connections.
+pub struct Follower {
+    subscription: Subscription,
+    tx: Sender<Msg>,
+    pace: Pace,
+}
+
+impl Follower {
+    pub fn set_pace(&mut self, pace: Pace) {
+        if self.pace != pace {
+            self.pace = pace;
+            let _ = self.tx.send(Msg::Pace(pace));
+        }
+    }
+}
+
+pub fn follow(pace: Pace, callback: impl Fn(&BluetoothSnapshot) + Send + Sync + 'static) -> Follower {
     let (tx, rx) = channel::<Msg>();
     let wake = tx.clone();
     let spawned = std::thread::Builder::new().name("rf-bluetooth".into()).spawn(move || {
@@ -214,6 +236,7 @@ pub fn subscribe_paced(pace: Pace, callback: impl Fn(&BluetoothSnapshot) + Send 
         };
         read_and_tell(&mut shown, &mut good, &mut held);
         let mut heard = std::time::Instant::now();
+        let mut pace = pace;
         loop {
             // (a reading that was not believed is looked at again soon)
             let wait = if held > 0 && held < HOLD_READS { HOLD_WAIT } else { wait_for(pace, heard.elapsed()) };
@@ -226,8 +249,16 @@ pub fn subscribe_paced(pace: Pace, callback: impl Fn(&BluetoothSnapshot) + Send 
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
             };
-            if matches!(msg, Msg::Quit) {
-                break;
+            match msg {
+                Msg::Quit => break,
+                Msg::Pace(next) => {
+                    pace = next;
+                    if pace == Pace::Panel {
+                        read_and_tell(&mut shown, &mut good, &mut held);
+                    }
+                    continue;
+                }
+                Msg::Read => {}
             }
             heard = std::time::Instant::now();
             loop {
@@ -236,6 +267,7 @@ pub fn subscribe_paced(pace: Pace, callback: impl Fn(&BluetoothSnapshot) + Send 
                         keep.stop();
                         return;
                     }
+                    Ok(Msg::Pace(next)) => pace = next,
                     Ok(Msg::Read) => continue,
                     Err(_) => break,
                 }
@@ -249,9 +281,11 @@ pub fn subscribe_paced(pace: Pace, callback: impl Fn(&BluetoothSnapshot) + Send 
     if let Err(e) = spawned {
         log::warn!("bluetooth: the thread did not start: {e}");
     }
-    Subscription::new(move || {
-        let _ = tx.send(Msg::Quit);
-    })
+    let stop = tx.clone();
+    let subscription = Subscription::new(move || {
+        let _ = stop.send(Msg::Quit);
+    });
+    Follower { subscription, tx, pace }
 }
 
 /// Reads once on the calling thread (a probe). Blocks.
@@ -525,6 +559,20 @@ mod tests {
     }
 
     /// Issue 3184: the follower that runs all day (HyperIsland) must not read every 3 s for ever.
+    #[test]
+    fn switching_the_panel_only_wakes_the_follower_on_a_change() {
+        let (tx, rx) = channel();
+        let mut f = Follower { subscription: Subscription::new(|| {}), tx, pace: Pace::Background };
+        f.set_pace(Pace::Background);
+        assert!(rx.try_recv().is_err());
+        f.set_pace(Pace::Panel);
+        f.set_pace(Pace::Panel);
+        f.set_pace(Pace::Background);
+        assert!(matches!(rx.try_recv(), Ok(Msg::Pace(Pace::Panel))));
+        assert!(matches!(rx.try_recv(), Ok(Msg::Pace(Pace::Background))));
+        assert!(rx.try_recv().is_err());
+    }
+
     #[test]
     fn a_background_follower_looks_often_only_just_after_a_word_from_windows() {
         let s = Duration::from_secs;

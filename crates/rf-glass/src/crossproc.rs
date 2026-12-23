@@ -40,7 +40,7 @@
 //! HOW A PROCESS KNOWS THE OTHERS. Every glass window carries a window property (`PROP`, the value is its process id) from the moment
 //! it is attached until its glass ends. A window property lives and dies with its window, so there is nothing to clean up after a crash
 //! and a handle that is handed to another window later does not carry it. The engine looks at the top-level windows (`scan`, one
-//! `GetPropW` per window and only a rectangle for the few that carry the property) every `SCAN_EVERY` while some glass is seen.
+//! `GetPropW` per visible, non-minimized window and only a rectangle for the few that carry the property) every `SCAN_EVERY` while some glass is seen.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -248,6 +248,11 @@ struct Walk<'a> {
 
 unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> BOOL {
     let w = unsafe { &mut *(lp.0 as *mut Walk) };
+    // Most top-level windows are hidden helpers. Skip both the class and
+    // property lookups for them on every dock and island capture pass.
+    if unsafe { !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() } {
+        return BOOL(1);
+    }
     let key = h.0 as isize;
     let mine = w.mine.contains(&key);
     unsafe {
@@ -256,11 +261,7 @@ unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> BOOL {
         // process. Without this the glass shows the menu again, bent, around the menu (seen with
         // DirectLook's tray menu over the dock).
         let menu = !mine && GetClassLongPtrW(h, GCW_ATOM) & 0xFFFF == MENU_CLASS_ATOM;
-        // the property first: it is the cheap test that rules out nearly every window of the desktop
         if !mine && !menu && !is_marked(h) {
-            return BOOL(1);
-        }
-        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
             return BOOL(1);
         }
         if menu {

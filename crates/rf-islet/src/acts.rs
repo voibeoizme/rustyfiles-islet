@@ -53,9 +53,15 @@ pub const MAX_BUBBLES: usize = 2;
 
 /// The pill's activity (`None`: only the time) and the bubbles', from the activities running (in their order) and the one picked.
 pub fn arrange(running: &[Act], picked: Option<Act>) -> (Option<Act>, Vec<Act>) {
-    let main = picked.filter(|p| running.contains(p)).or_else(|| running.first().copied());
-    let bubbles = running.iter().copied().filter(|a| Some(*a) != main).take(MAX_BUBBLES).collect();
-    (main, bubbles)
+    let (main, bubbles) = slots(running.iter().copied(), picked);
+    (main, bubbles.collect())
+}
+
+// The renderer often needs just the main activity, or one bubble. No temporary
+// lists for the other slots on every animation frame.
+pub(super) fn slots(running: impl Iterator<Item = Act> + Clone, picked: Option<Act>) -> (Option<Act>, impl Iterator<Item = Act>) {
+    let main = picked.filter(|p| running.clone().any(|a| a == *p)).or_else(|| running.clone().next());
+    (main, running.filter(move |a| Some(*a) != main).take(MAX_BUBBLES))
 }
 
 /// Where the bubbles go beside the pill (x, y, w, h; any unit): the first on the right, the second on the left, `gap` from it and
