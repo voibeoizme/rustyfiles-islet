@@ -2,30 +2,22 @@
 
 Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfiles) của Özer Güzel (giấy phép MIT, xem `current/LICENSE`).
 
-## Release cục bộ 0.14.2 (23/12/2026, tối ưu hiệu năng), chưa phát hành
+## Islet 0.14.2 (23/12/2026), trên rustyfiles 1.3.2
 
 - Dock dùng lại bố cục khi phóng biểu tượng và kiểm tra cửa sổ che thanh trên luồng nền. Lớp kính của Dock và đảo lọc bớt cửa sổ ẩn, giảm thời gian chờ khi đổi hình dạng.
 - Islet và Islet Next dừng vẽ hiệu ứng rê chuột khi đã đứng yên, ngừng lấy nhịp nhạc khi nội dung khác đang hiển thị, giảm số lần đọc đồng hồ và kiểm tra Bluetooth khi chạy nền. Mở thẻ Pin vẫn cập nhật ngay.
 
-## Bản thử Fast 0.14.2 (23/12/2026, Auto Hide và Now Playing), chưa phát hành
-
 - Dock nhận ngay thay đổi tự ẩn, độ trễ và hiệu ứng trượt. Đổi cạnh sẽ dừng trượt theo hướng cũ và tính lại thời gian giữ chuột ở mép mới.
 - Sửa Dock tự ẩn ở cạnh trái không hiện khi đưa chuột sát mép màn hình. Vùng kích hoạt nay giống cạnh phải.
 - Islet và Islet Next ẩn Now Playing sau 10 giây tạm dừng liên tục. Đảo trở về trạng thái nghỉ nếu không có hoạt động khác và hiện lại bài hát khi phát tiếp.
-
-## Bản thử Fast 0.14.2 (23/12/2026), chưa phát hành
 
 - Sửa lỗi ChatGPT đã ghim nhưng mở lên xuất hiện thêm biểu tượng thứ hai khi nhiều mục trong cùng gói Windows dùng chung tệp chạy.
 - Thông báo chuyển đổi và tải tệp tách tên, trạng thái và hàng nút. Thẻ giữ nguyên khi đang rê chuột lên để chọn thao tác.
 - Islet và Islet Next có thể chỉnh sửa trước khi sao chép, khảm điểm ảnh và tắt tự động lưu. Khi chỉnh trước, nhấn Enter hoặc Ctrl+C để xác nhận, Ctrl+Z để hoàn tác, Esc để hủy. Từ thẻ kết quả có thể lấy chữ hoặc lưu và gửi.
 - Chọn giao diện riêng cho Dock và Islet hoặc đặt từng phần theo RustyFiles. Có thể chọn tự động theo nền, theo Windows, sáng, tối hoặc đen OLED. Islet Next có thể theo giao diện riêng của ứng dụng. Giữ lựa chọn sáng tối cũ khi nâng cấp.
 
-## Bản thử Fast 0.14.2 (22/12/2026), chưa phát hành
-
 - Khi Dock gộp thành một thanh, Start, lịch, âm lượng, Wi-Fi và khay hệ thống dùng cùng tông sáng hoặc tối với thanh trên từng màn hình. Khi tách ra, mỗi cụm lại tự chọn tông theo nền nếu đã bật tự động điều chỉnh.
 - Trên đảo nhạc, tên nghệ sĩ dùng hết khoảng trống sau tên bài hát. Chỉ rút gọn khi không đủ chỗ trước cột sóng nhạc.
-
-## Islet 0.14.2 (22/12/2026), trên rustyfiles 1.3.2
 
 - Sửa lỗi Dock dưới luôn to từ 0.14.1. Khi bật thu nhỏ, cụm giữa co bằng hai bên khi phóng to ứng dụng và trở lại cỡ lớn khi khôi phục cửa sổ. Với “Luôn luôn một thanh”, Dock giữ cỡ nhỏ cả khi rê chuột hoặc mở menu. Dock trái và phải giữ nguyên.
 - Dock ưu tiên mã ứng dụng Windows trước đường dẫn chương trình khi ghép cửa sổ vào biểu tượng ghim. Kiểm tra lại sau khi mở hoặc đóng cửa sổ để cập nhật thông tin đến muộn và tránh sót cửa sổ khi Windows bỏ lỡ sự kiện.
