@@ -66,7 +66,29 @@ pub fn edge_point(x: i32, y: i32, edge: DockEdge) -> (i32, i32) {
     match edge {
         DockEdge::Bottom => (x, y),
         DockEdge::Right => (y, x),
-        DockEdge::Left => (y, -x),
+        // A pixel spans [x, x + 1). Its mirror starts at -1 - x, so the
+        // leftmost pixel stays inside the exclusive boundary used by auto-hide.
+        DockEdge::Left => (y, -1 - x),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn left_dock_reveals_on_the_same_two_pixels_as_the_right_dock() {
+    for screen in [Rect::new(0, 0, 1920, 1080), Rect::new(-1920, -80, 0, 1000), Rect::new(1920, 80, 3840, 1160)] {
+        for y in [screen.top - 1, screen.top, screen.top + 500, screen.bottom - 1, screen.bottom] {
+            for depth in -1..=2 {
+                let reveal = |x, edge| {
+                    let bounds = edge_axes(screen, edge);
+                    let (along, inward) = edge_point(x, y, edge);
+                    bounds.contains(along, inward) && inward >= bounds.bottom - 2
+                };
+                let left = reveal(screen.left + depth, DockEdge::Left);
+                let right = reveal(screen.right - 1 - depth, DockEdge::Right);
+                assert_eq!(left, right, "{screen:?}, y={y}, depth={depth}");
+                assert_eq!(left, (screen.top..screen.bottom).contains(&y) && (0..2).contains(&depth));
+            }
+        }
     }
 }
 

@@ -4,6 +4,7 @@ Bản cá nhân, dựa trên [rustyfiles](https://github.com/gelenmedya/rustyfil
 
 ## Sau bản thử Fast 0.14.2, chưa đóng gói
 
+- Sửa Dock tự ẩn ở cạnh trái không hiện khi đưa chuột sát mép màn hình. Vùng kích hoạt nay giống cạnh phải.
 - Islet và Islet Next ẩn Now Playing sau 10 giây tạm dừng liên tục. Đảo trở về trạng thái nghỉ nếu không có hoạt động khác và hiện lại bài hát khi phát tiếp.
 
 ## Bản thử Fast 0.14.2 (23/12/2026), chưa phát hành
